@@ -9,9 +9,9 @@ module Workspace
     TOOLS = {
       "Codex App" => /codex\s*(?:app|desktop|桌面版)/i,
       "Codex CLI" => /codex\s*(?:cli|命令行)/i,
-      "Claude Code" => /\bclaude(?:\s*code)?\b/i,
-      "OMP" => /\bomp\b|oh.my.pi/i,
-      "DeepSeek Harness" => /deepseek\s*harness|\bdsh\b/i
+      "Claude Code" => /(?<![a-z])claude(?:\s*code)?(?![a-z])/i,
+      "OMP" => /(?<![a-z])omp(?![a-z])|oh.my.pi/i,
+      "DeepSeek Harness" => /deepseek\s*harness|(?<![a-z])dsh(?![a-z])/i
     }.freeze
     CONTINUE = /\A(?:请|帮我|请帮我)?\s*(?:继续|接着|接续|恢复上次|resume\b|continue\b)/i
 
@@ -28,7 +28,7 @@ module Workspace
 
       if @request["intent"] == "chat"
         authorize("chat")
-      elsif @request["ref"] || @prompt.match?(CONTINUE)
+      elsif @request["ref"] || (@prompt.match?(CONTINUE) && !@prompt.match?(/继续(?:聊|解释|说|回答)/))
         resume
       else
         authorize("chat")
@@ -60,6 +60,13 @@ module Workspace
       choices = @sessions
       if @request["project"]
         choices = choices.select { |s| s["project"] == @request["project"] }
+      else
+        projects = choices.map { |s| s["project"] }.compact.uniq.select do |project|
+          project.length > 1 && @prompt.downcase.include?(project.downcase)
+        end
+        unless projects.empty?
+          choices = choices.select { |s| projects.include?(s["project"]) }
+        end
       end
       tools = TOOLS.select { |_, pattern| pattern.match?(@prompt) }.keys
       tools = ["Codex App", "Codex CLI"] if tools.empty? && @prompt.match?(/codex/i)

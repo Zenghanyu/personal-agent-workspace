@@ -84,6 +84,18 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(mobile.get("/api/tasks/" + job["id"]).status_code, 404)
             self.assertEqual(mobile.post(f"/api/tasks/{job['id']}/cancel", json={}).status_code, 404)
 
+    def test_route_is_not_authorization(self):
+        candidate = dict(
+            ref="f" * 32, tool="Codex CLI", state="idle", project="project", updated=40, resumable=True
+        )
+        _, self.client.headers["Authorization"] = self.login("sessions")
+        reply = self.client.post("/api/route", json=dict(prompt="继续刚才的工作", sessions=[candidate]))
+        self.assertEqual(reply.json().get("ref"), candidate["ref"])
+        self.assertEqual(self.client.get("/api/tasks").json(), [])
+        self.assertEqual(
+            self.client.post("/api/tasks", json=request(ref=candidate["ref"])).status_code, 409
+        )
+
     def test_assisted_custom_and_scope(self):
         waiting = self.submit(mode="assisted")
         self.assertEqual(waiting["state"], "waiting")

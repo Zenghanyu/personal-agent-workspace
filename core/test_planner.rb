@@ -20,6 +20,9 @@ class PlannerTest < Minitest::Test
     assert_equal({ "action" => "resume", "ref" => "abc", "approval" => false }, plan)
     assert_equal "chat", plan("分析一下这个项目")["action"]
     assert_equal "def", plan("继续 OMP 任务")["ref"]
+    assert_equal "def", plan("继续OMP任务")["ref"]
+    assert_equal "def", plan("继续 iOS 项目")["ref"]
+    assert_equal "chat", plan("继续解释")["action"]
     assert_equal "def", plan("继续", "project" => "ios")["ref"]
     assert_equal "session_missing", plan("继续 Codex CLI")["reason"]
   end

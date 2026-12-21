@@ -35,6 +35,31 @@ class Submission(BaseModel):
         return value.strip()
 
 
+class Candidate(BaseModel):
+    ref: str = Field(pattern=r"^[a-f0-9]{32}$")
+    tool: Literal["Codex App", "Codex CLI", "Claude Code", "OMP", "DeepSeek Harness"]
+    state: Literal["busy", "unknown", "idle"]
+    project: str = Field(max_length=255)
+    updated: float = Field(ge=0, allow_inf_nan=False)
+    resumable: bool
+
+
+class Routing(BaseModel):
+    prompt: str = Field(min_length=1, max_length=16000)
+    sessions: list[Candidate] = Field(max_length=400)
+
+
+@router.post("/api/route")
+async def route(body: Routing, client=Depends(authenticated)):
+    # A suggestion only. The chosen node rescans and checks grants on submission.
+    if not {"chat", "sessions"}.intersection(client["grants"]):
+        raise HTTPException(403, "not_granted")
+    try:
+        return await execution.ruby("planner.rb", {**body.model_dump(), "grants": ["chat", "resume"]})
+    except (execution.ExecutionError, ValueError, TimeoutError) as exc:
+        raise HTTPException(503, "planner_unavailable") from exc
+
+
 class Engine:
     def __init__(self, store, settings, catalog):
         self.jobs = Jobs(store)
