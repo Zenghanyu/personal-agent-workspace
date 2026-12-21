@@ -1,0 +1,63 @@
+"""Per-user configuration. Services listen on one tailnet address or loopback."""
+
+import ipaddress
+import json
+import os
+import platform
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    name: str = Field(default_factory=platform.node, max_length=80, min_length=1)
+    role: Literal["primary", "secondary", "host"] = "secondary"
+    address: str = "127.0.0.1"
+    port: int = Field(default=17443, ge=1024, le=65535)
+    directory: Path = Field(default_factory=lambda: Path.home() / ".paw" / "deliveries")
+    projects: dict[str, Path] = Field(default_factory=dict)
+    previews: dict[str, str] = Field(default_factory=dict)
+    gateway: Path | None = None
+    capture: Path | None = None
+    terminal: bool = False
+    resume: bool = False
+
+    @field_validator("address")
+    @classmethod
+    def private_address(cls, value):
+        ip = ipaddress.IPv4Address(value)
+        if ip != ipaddress.IPv4Address("127.0.0.1") and ip not in ipaddress.IPv4Network("100.64.0.0/10"):
+            raise ValueError("Choose this machine's Tailscale IPv4 address or loopback")
+        return str(ip)
+
+    @property
+    def endpoint(self):
+        return f"https://{self.address}:{self.port}"
+
+    @classmethod
+    def load(cls, home: Path):
+        return cls.model_validate_json((home / "config.json").read_text())
+
+    def initialize(self, home: Path):
+        ensure_private(home)
+        with (home / "config.json").open("x") as file:
+            json.dump(self.model_dump(mode="json"), file, indent=2, ensure_ascii=False)
+        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+
+def ensure_private(home: Path):
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix" and (home.is_symlink() or home.stat().st_mode & 0o077):
+        raise PermissionError(f"Expected a private directory (0700): {home}")
+
+
+def tailnet_ip():
+    result = subprocess.run(
+        ["tailscale", "ip", "-4"], check=True, timeout=10, text=True, capture_output=True
+    )
+    return str(ipaddress.IPv4Address(result.stdout.strip()))

@@ -1,0 +1,116 @@
+"""Local operator commands for the PAW node."""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import qrcode
+import uvicorn
+
+from .api import create_app
+from .config import Settings, tailnet_ip
+from .identity import Store, certificate
+
+
+def capabilities(settings):
+    grants = {"sessions", "files", "upload"}
+    if settings.gateway:
+        grants.add("chat")
+    if settings.resume:
+        grants.add("resume")
+    if settings.terminal and shutil.which("tmux"):
+        grants.add("terminal")
+    if settings.capture:
+        grants.add("screen")
+    if settings.previews:
+        grants.add("preview")
+    return grants
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="python -m device")
+    parser.add_argument("--home", type=Path, default=Path.home() / ".paw")
+    commands = parser.add_subparsers(required=True, dest="action")
+    init = commands.add_parser("init")
+    init.add_argument("--role", choices=["primary", "secondary", "host"], required=True)
+    init.add_argument("--name", required=True)
+    init.add_argument("--port", type=int, default=17443)
+    init.add_argument("--loopback", action="store_true", help="Development on this device only")
+    init.add_argument("--terminal", action="store_true")
+    init.add_argument("--resume", action="store_true")
+    init.add_argument("--project", type=Path, action="append", default=[])
+    init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
+    commands.add_parser("serve")
+    commands.add_parser("clients")
+    revoke = commands.add_parser("revoke")
+    revoke.add_argument("id")
+    invite = commands.add_parser("invite")
+    invite.add_argument("--grants", help="Comma-separated capabilities")
+    invite.add_argument("--json", action="store_true", help="Private, one-use pairing data")
+    args = parser.parse_args()
+    home = args.home.expanduser().absolute()
+    if args.action == "init":
+        projects = {path.resolve().name: path.resolve(strict=True) for path in args.project}
+        if len(projects) != len(args.project) or not all(path.is_dir() for path in projects.values()):
+            parser.error("Use distinct project directory names")
+        settings = Settings(
+            name=args.name,
+            role=args.role,
+            port=args.port,
+            projects=projects,
+            address="127.0.0.1" if args.loopback else tailnet_ip(),
+            gateway=args.gateway.resolve(strict=True) if args.gateway else None,
+            terminal=args.terminal,
+            resume=args.resume,
+            directory=home / "deliveries",
+        )
+        settings.initialize(home)
+        certificate(home, settings)
+        print(f"Created {home / 'config.json'}")
+        return
+    settings = Settings.load(home)
+    store = Store(home)
+    if args.action == "clients":
+        print(json.dumps(store.clients(), indent=2, ensure_ascii=False))
+    elif args.action == "revoke":
+        if not store.revoke(args.id):
+            parser.error("No active client with that ID")
+    elif args.action == "invite":
+        available = capabilities(settings)
+        grants = set(args.grants.split(",")) if args.grants else available
+        if not grants <= available:
+            parser.error(f"Available grants: {sorted(available)}")
+        payload = store.invite(settings, grants)
+        encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        if args.json:
+            print(encoded)
+        else:
+            if not sys.stdout.isatty():
+                parser.error("Use a private terminal to display this QR code")
+            print("Single use · expires in 5 minutes · " + ", ".join(sorted(grants)))
+            qr = qrcode.QRCode(border=2)
+            qr.add_data(encoded)
+            qr.print_ascii(invert=True)
+    elif args.action == "serve":
+        if settings.address != "127.0.0.1" and settings.address != tailnet_ip():
+            parser.error("Connect to the configured Tailscale device first")
+        certificate(home, settings)
+        uvicorn.run(
+            create_app(home, settings),
+            host=settings.address,
+            port=settings.port,
+            ssl_keyfile=str(home / "identity.key"),
+            ssl_certfile=str(home / "identity.pem"),
+            proxy_headers=False,
+            access_log=False,
+            server_header=False,
+            ws_max_size=262144,
+        )
+
+
+if __name__ == "__main__":
+    main()

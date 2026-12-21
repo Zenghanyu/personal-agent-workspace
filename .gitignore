@@ -9,3 +9,14 @@ secrets/
 .build/
 DerivedData/
 xcuserdata/
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.paw/
+*.sqlite*
+*.mobileprovision
+*.ipa
+*.xcarchive
+*.xcresult
