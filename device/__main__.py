@@ -69,6 +69,8 @@ def main():
         grants = set(args.grants.split(",")) if args.grants else available
         if not grants <= available:
             parser.error(f"Available grants: {sorted(available)}")
+        if "resume" in grants and "sessions" not in grants:
+            parser.error("The resume grant also needs sessions")
         payload = store.invite(settings, grants)
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         if args.json:
@@ -77,6 +79,8 @@ def main():
             if not sys.stdout.isatty():
                 parser.error("Use a private terminal to display this QR code")
             print("Single use · expires in 5 minutes · " + ", ".join(sorted(grants)))
+            if "terminal" in grants:
+                print("Terminal grants full shell access as this operating system user.")
             qr = qrcode.QRCode(border=2)
             qr.add_data(encoded)
             qr.print_ascii(invert=True)

@@ -39,11 +39,11 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(api.get("/api/status").status_code, 401)
         expired = self.store.invite(self.settings, [], ttl=-1)
         self.assertEqual(api.post("/api/pair", json=expired).status_code, 401)
-        invite = self.store.invite(self.settings, ["files"])
+        invite = self.store.invite(self.settings, ["sessions"])
         response = api.post("/api/pair", json=invite)
         self.assertEqual(response.status_code, 200)
         api.headers["Authorization"] = "Bearer " + response.json()["token"]
-        self.assertEqual(api.get("/api/status").json()["grants"], ["files"])
+        self.assertEqual(api.get("/api/status").json()["grants"], ["sessions"])
         self.assertEqual(api.post("/api/pair", json=invite).status_code, 401)
         self.assertEqual(api.delete("/api/pair").status_code, 204)
         self.assertEqual(api.get("/api/status").status_code, 401)

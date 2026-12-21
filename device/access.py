@@ -7,17 +7,13 @@ from fastapi import Depends, HTTPException, Request
 
 
 def capabilities(settings):
-    grants = {"sessions", "files", "upload"}
+    grants = {"sessions"}
     if settings.gateway:
         grants.add("chat")
     if settings.resume and settings.projects:
         grants.add("resume")
     if settings.terminal and os.name == "posix" and shutil.which("tmux"):
         grants.add("terminal")
-    if settings.capture:
-        grants.add("screen")
-    if settings.previews:
-        grants.add("preview")
     return grants
 
 
