@@ -1,0 +1,223 @@
+import CryptoKit
+import Foundation
+import Security
+
+enum NodeError: LocalizedError {
+    case invite, duplicate, identity, expired, unauthorized, forbidden, offline, reply, integrity
+    case response(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invite: "配对信息不完整。请扫描设备生成的二维码，或粘贴完整的配对信息。"
+        case .duplicate: "此设备已配对。如需更换授权，请先解除原来的配对。"
+        case .identity: "设备证书或身份不匹配，已停止连接。请在设备上核实后重新配对。"
+        case .expired: "配对码已过期或已使用。请在设备上生成新码。"
+        case .unauthorized: "授权已撤销，请重新配对。"
+        case .forbidden: "此次配对没有授予该权限。"
+        case .offline: "连接失败。请确认两端的 Tailscale 和设备端服务已开启。"
+        case .reply: "设备返回的内容不完整。"
+        case .integrity: "文件校验失败，请重新下载。"
+        case .response(let code, _): "设备暂时无法处理请求（\(code)）。"
+        }
+    }
+}
+
+struct NodeAddress: Codable, Hashable, Sendable {
+    let endpoint: String
+    let pin: String
+
+    func checkedURL() throws -> URL {
+        guard let url = URL(string: endpoint), let host = url.host, let port = url.port,
+              (1024...65535).contains(port), endpoint == "https://\(host):\(port)",
+              pin.utf8.count == 64, pin.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { throw NodeError.invite }
+        let bytes = host.split(separator: ".").compactMap { UInt8($0) }
+        guard bytes.count == 4, bytes.map(String.init).joined(separator: ".") == host,
+              host == "127.0.0.1" || (bytes[0] == 100 && (64...127).contains(bytes[1]))
+        else { throw NodeError.invite }
+        return url
+    }
+}
+
+struct Invitation: Decodable, Sendable {
+    let version: Int
+    let endpoint, pin, code, name: String
+    var address: NodeAddress { .init(endpoint: endpoint, pin: pin) }
+
+    static func parse(_ text: String) throws -> Invitation {
+        guard text.utf8.count < 2048, let invite = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)),
+              invite.version == 1, (1...80).contains(invite.name.count),
+              invite.code.utf8.count == 43, invite.code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+        else { throw NodeError.invite }
+        _ = try invite.address.checkedURL()
+        return invite
+    }
+}
+
+struct Device: Codable, Identifiable, Hashable, Sendable {
+    let id, name, role, platform, client: String
+    let address: NodeAddress
+    var grants: [String]
+    var group = ""
+    var tags: [String] = []
+
+    var credential: Credential { Credential(account: "paw:\(id):\(client)") }
+    var label: String {
+        switch role {
+        case "host": "智能体主机"
+        case "primary": "主设备"
+        default: "副设备"
+        }
+    }
+    var icon: String {
+        if role == "host" { return "server.rack" }
+        switch platform {
+        case "Darwin": return "laptopcomputer"
+        case "Windows": return "pc"
+        default: return "desktopcomputer"
+        }
+    }
+}
+
+struct DeviceStatus: Codable, Sendable {
+    let id, name, role, platform: String
+    let version: Int
+    let grants: [String]
+    let timestamp, cpu, memory, disk, uptime: Double
+    let freeBytes: Int64
+    let projects: [String]
+}
+
+struct Enrollment: Decodable {
+    let id, device, token: String
+    let grants: [String]
+}
+
+private final class PinDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let host: String
+    let pin: String
+
+    init(host: String, pin: String) {
+        self.host = host
+        self.pin = pin
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              space.host == host, let trust = space.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first,
+              SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == pin,
+              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil)
+        else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+final class Node: Sendable {
+    let base: URL
+    let session: URLSession
+    private let bearer: String?
+
+    init(_ address: NodeAddress, token: String? = nil) throws {
+        let base = try address.checkedURL()
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForResource = 3600
+        self.base = base
+        self.session = URLSession(configuration: config, delegate: PinDelegate(host: base.host!, pin: address.pin),
+                                  delegateQueue: nil)
+        self.bearer = token
+    }
+
+    convenience init(_ device: Device) throws {
+        try self.init(device.address, token: device.credential.read())
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
+
+    func request(_ path: String, method: String = "GET", query: [URLQueryItem] = []) -> URLRequest {
+        let url = base.appending(path: "api").appending(path: path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
+        request.httpMethod = method
+        if let bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    func validate(_ response: URLResponse, _ data: Data = Data()) throws {
+        guard let response = response as? HTTPURLResponse else { throw NodeError.reply }
+        switch response.statusCode {
+        case 200...299: return
+        case 401: throw bearer == nil ? NodeError.expired : NodeError.unauthorized
+        case 403: throw NodeError.forbidden
+        default:
+            let reason = (try? JSONDecoder().decode([String: String].self, from: data))?["detail"] ?? ""
+            throw NodeError.response(response.statusCode, reason)
+        }
+    }
+
+    func execute(_ request: URLRequest) async throws -> Data {
+        do {
+            let (data, response) = try await session.data(for: request)
+            try validate(response, data)
+            return data
+        } catch let error as URLError {
+            if Task.isCancelled { throw CancellationError() }
+            switch error.code {
+            case .cancelled, .userCancelledAuthentication, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+                 .serverCertificateHasUnknownRoot, .secureConnectionFailed: throw NodeError.identity
+            default: throw NodeError.offline
+            }
+        }
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try JSONDecoder().decode(T.self, from: await execute(request(path, query: query)))
+    }
+
+    func post<T: Decodable>(_ path: String, _ body: some Encodable) async throws -> T {
+        var request = request(path, method: "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
+        return try JSONDecoder().decode(T.self, from: await execute(request))
+    }
+
+    func delete(_ path: String) async throws {
+        _ = try await execute(request(path, method: "DELETE"))
+    }
+
+    func status() async throws -> DeviceStatus { try await get("status") }
+
+    static func enroll(_ invite: Invitation, name: String) async throws -> (Device, String, DeviceStatus) {
+        let registration: Enrollment = try await Node(invite.address).post("pair", ["code": invite.code, "name": name])
+        let node = try Node(invite.address, token: registration.token)
+        do {
+            let status = try await node.status()
+            guard registration.device == status.id, status.version == 1, UUID(uuidString: status.id) != nil
+            else { throw NodeError.identity }
+            let device = Device(id: status.id, name: status.name, role: status.role, platform: status.platform,
+                                client: registration.id, address: invite.address, grants: status.grants)
+            return (device, registration.token, status)
+        } catch {
+            try? await node.delete("pair")
+            throw error
+        }
+    }
+}

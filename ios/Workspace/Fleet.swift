@@ -1,0 +1,290 @@
+import SwiftUI
+
+@MainActor
+final class Fleet: ObservableObject {
+    @Published private(set) var devices: [Device] = []
+    @Published private(set) var online: [String: DeviceStatus] = [:]
+    @Published private(set) var errors: [String: String] = [:]
+    @Published var pairing = false
+    @Published var selection = 0
+
+    private let defaults: UserDefaults
+    private var refreshing = Set<String>()
+    private static let key = "workspace.pairedDevices.v1"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([Device].self, from: data) {
+            devices = saved
+        }
+    }
+
+    var host: Device? {
+        devices.first { $0.role == "host" && $0.grants.contains("chat") }
+    }
+
+    private func save(_ value: [Device]) {
+        devices = value
+        defaults.set(try? JSONEncoder().encode(devices), forKey: Self.key)
+    }
+
+    func categorize(_ device: Device, group: String, tags: String) {
+        guard let index = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        var updated = devices
+        updated[index].group = String(group.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        updated[index].tags = tags.split(whereSeparator: { ",， ".contains($0) }).prefix(10).map { String($0.prefix(24)) }
+        save(updated)
+    }
+
+    func pair(_ invite: Invitation) async throws {
+        guard !devices.contains(where: { $0.address == invite.address }) else { throw NodeError.duplicate }
+        let (device, token, status) = try await Node.enroll(invite, name: UIDevice.current.model)
+        do {
+            guard !devices.contains(where: { $0.id == device.id }) else { throw NodeError.duplicate }
+            try device.credential.save(token)
+        } catch {
+            try? await Node(device.address, token: token).delete("pair")
+            throw error
+        }
+        save(devices + [device])
+        online[device.id] = status
+    }
+
+    func unpair(_ device: Device, localOnly: Bool = false) async throws {
+        if !localOnly {
+            do { try await Node(device).delete("pair") }
+            catch NodeError.unauthorized { /* Already revoked on the computer. */ }
+        }
+        try device.credential.remove()
+        save(devices.filter { $0.id != device.id })
+        online.removeValue(forKey: device.id)
+        errors.removeValue(forKey: device.id)
+    }
+
+    func refresh() async {
+        await withTaskGroup(of: Void.self) { group in
+            for device in devices {
+                group.addTask { await self.refresh(device) }
+            }
+        }
+    }
+
+    func refresh(_ device: Device) async {
+        guard refreshing.insert(device.id).inserted else { return }
+        defer { refreshing.remove(device.id) }
+        do {
+            let status = try await Node(device).status()
+            guard status.id == device.id, status.version == 1 else { throw NodeError.identity }
+            guard let index = devices.firstIndex(where: { $0.client == device.client }) else { return }
+            online[device.id] = status
+            errors.removeValue(forKey: device.id)
+            if status.grants != devices[index].grants {
+                var updated = devices
+                updated[index].grants = status.grants
+                save(updated)
+            }
+        } catch {
+            guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
+            online.removeValue(forKey: device.id)
+            errors[device.id] = error.localizedDescription
+        }
+    }
+
+    func observe() async {
+        while !Task.isCancelled {
+            await refresh()
+            do { try await Task.sleep(for: .seconds(15)) } catch { break }
+        }
+    }
+}
+
+struct DeviceMark: View {
+    let device: Device
+    @EnvironmentObject private var fleet: Fleet
+
+    var body: some View {
+        Image(systemName: device.icon)
+            .font(.title3.weight(.medium))
+            .foregroundStyle(.tint).frame(width: 46, height: 46)
+            .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(alignment: .bottomTrailing) {
+                Circle().fill(fleet.online[device.id] != nil ? Color.green : Color.secondary)
+                    .frame(width: 11, height: 11).overlay(Circle().stroke(.background, lineWidth: 2))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+struct DevicesPage: View {
+    @EnvironmentObject private var fleet: Fleet
+    @State private var search = ""
+    private var filtered: [Device] {
+        fleet.devices.filter { device in
+            search.isEmpty || ([device.name, device.group, device.label, device.platform] + device.tags)
+                .joined(separator: " ").localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !fleet.devices.isEmpty {
+                    Section {
+                        HStack(spacing: 10) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.title3).foregroundStyle(.tint)
+                            Text("\(fleet.online.count) / \(fleet.devices.count) 台设备在线")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Button("刷新", systemImage: "arrow.clockwise") {
+                                Task { await fleet.refresh() }
+                            }.labelStyle(.iconOnly)
+                        }
+                    }
+                    ForEach(["primary", "host", "secondary"], id: \.self) { role in
+                        let group = filtered.filter { $0.role == role }
+                        if let first = group.first {
+                            Section(first.label) {
+                                ForEach(group) { device in
+                                    NavigationLink {
+                                        DevicePage(device: device)
+                                    } label: {
+                                        HStack(spacing: 14) {
+                                            DeviceMark(device: device)
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                Text(device.name).font(.headline)
+                                                Text(subtitle(device)).font(.footnote).foregroundStyle(.secondary)
+                                            }
+                                        }.padding(.vertical, 5)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if fleet.devices.isEmpty {
+                    ContentUnavailableView {
+                        Label("连接你的设备", systemImage: "laptopcomputer.and.iphone")
+                    } description: {
+                        Text("把工作电脑和 VPS 加入同一个 Tailscale 网络，再扫描设备端的配对码。")
+                    } actions: {
+                        Button("添加设备") { fleet.pairing = true }.buttonStyle(.borderedProminent)
+                    }
+                } else if filtered.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                }
+            }
+            .navigationTitle("设备")
+            .searchable(text: $search, prompt: "设备、分组或标签")
+            .refreshable { await fleet.refresh() }
+            .toolbar {
+                Button("添加设备", systemImage: "plus") { fleet.pairing = true }
+            }
+        }
+    }
+
+    func subtitle(_ device: Device) -> String {
+        let state = fleet.online[device.id] != nil ? "在线" : (fleet.errors[device.id] == nil ? "正在连接" : "离线")
+        return [state, device.platform == "Darwin" ? "macOS" : device.platform, device.group]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct DevicePage: View {
+    let device: Device
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.dismiss) private var dismiss
+    @State private var group = ""
+    @State private var tags = ""
+    @State private var confirming = false
+    @State private var busy = false
+    @State private var failure: String?
+
+    static let capabilities = [
+        "chat": "智能体对话", "sessions": "发现会话", "resume": "接续工作", "terminal": "交互终端",
+        "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览"
+    ]
+
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    DeviceMark(device: device)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(device.name).font(.headline)
+                        Text(device.label + " · " + (device.platform == "Darwin" ? "macOS" : device.platform))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if let error = fleet.errors[device.id] { Text(error).font(.callout).foregroundStyle(.orange) }
+                LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
+                    .textSelection(.enabled)
+            }
+            if let status = fleet.online[device.id] {
+                Section("实时资源") {
+                    meter("CPU", status.cpu)
+                    meter("内存", status.memory)
+                    meter("磁盘", status.disk)
+                    LabeledContent("剩余空间", value: ByteCountFormatter.string(fromByteCount: status.freeBytes, countStyle: .file))
+                    LabeledContent("已运行", value: Duration.seconds(status.uptime).formatted(.units(allowed: [.days, .hours, .minutes], maximumUnitCount: 2)))
+                }
+                if !status.projects.isEmpty {
+                    Section("项目") {
+                        ForEach(status.projects, id: \.self) { Label($0, systemImage: "folder") }
+                    }
+                }
+            }
+            Section("设备权限") {
+                ForEach(fleet.online[device.id]?.grants ?? device.grants, id: \.self) {
+                    Label(Self.capabilities[$0] ?? $0, systemImage: "checkmark.shield")
+                }
+            }
+            Section("归类") {
+                TextField("分组", text: $group)
+                TextField("标签，用逗号分隔", text: $tags)
+            }
+            Section {
+                if let failure { Text(failure).foregroundStyle(.red) }
+                Button("解除配对", role: .destructive) { confirming = true }.disabled(busy)
+            } footer: {
+                Text("解除配对会撤销这台手机的设备权限。设备离线时，也可以只移除手机上的密钥。")
+            }
+        }
+        .task {
+            group = device.group
+            tags = device.tags.joined(separator: "，")
+            await fleet.refresh(device)
+        }
+        .onDisappear { fleet.categorize(device, group: group, tags: tags) }
+        .navigationTitle("设备详情").navigationBarTitleDisplayMode(.inline)
+        .refreshable { await fleet.refresh(device) }
+        .confirmationDialog("确认解除配对？", isPresented: $confirming, titleVisibility: .visible) {
+            Button("撤销权限并移除", role: .destructive) { forget(local: false) }
+            if fleet.errors[device.id] != nil {
+                Button("仅从手机移除，保留远端授权", role: .destructive) { forget(local: true) }
+            }
+        }
+    }
+
+    func meter(_ title: String, _ value: Double) -> some View {
+        ProgressView(value: min(max(value, 0), 100), total: 100) {
+            Text(title)
+        } currentValueLabel: {
+            Text("\(Int(value.rounded()))%").monospacedDigit()
+        }.padding(.vertical, 3)
+    }
+
+    func forget(local: Bool) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await fleet.unpair(device, localOnly: local)
+                dismiss()
+            } catch { failure = error.localizedDescription }
+        }
+    }
+}

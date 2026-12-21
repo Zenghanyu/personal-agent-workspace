@@ -28,10 +28,16 @@ struct Gateway {
         self.url = url
     }
 
+    func token() throws -> String { try Credential(account: url.absoluteString).read() }
+    func save(_ token: String) throws { try Credential(account: url.absoluteString).save(token) }
+}
+
+struct Credential {
+    let account: String
     private var key: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "app.personalagent.workspace",
-         kSecAttrAccount as String: url.absoluteString]
+         kSecAttrAccount as String: account]
     }
 
     func save(_ token: String) throws {
@@ -44,7 +50,12 @@ struct Gateway {
         } else if status != errSecSuccess { throw GatewayError.storage }
     }
 
-    func token() throws -> String {
+    func remove() throws {
+        let status = SecItemDelete(key as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound { throw GatewayError.storage }
+    }
+
+    func read() throws -> String {
         var query = key
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -53,7 +64,9 @@ struct Gateway {
         else { throw GatewayError.storage }
         return value
     }
+}
 
+extension Gateway {
     func request(_ path: String, bearer: String, body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: url.appending(path: path))
         request.timeoutInterval = body == nil ? 12 : 180

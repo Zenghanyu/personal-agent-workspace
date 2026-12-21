@@ -13,5 +13,26 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接已配对的个人设备和智能体网关
+        INFOPLIST_KEY_NSCameraUsageDescription: 扫描电脑或服务器上生成的单次设备配对码
+        INFOPLIST_KEY_CFBundleDisplayName: Workspace
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         SWIFT_VERSION: "5.0"
+  WorkspaceTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [WorkspaceTests]
+    dependencies:
+      - target: Workspace
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace.tests
+        SWIFT_VERSION: "5.0"
+schemes:
+  Workspace:
+    build:
+      targets:
+        Workspace: all
+    test:
+      targets:
+        - WorkspaceTests

@@ -1,0 +1,136 @@
+import AVFoundation
+import SwiftUI
+import VisionKit
+
+struct PairDevice: View {
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.dismiss) private var dismiss
+    @State private var scanning = false
+    @State private var text = ""
+    @State private var busy = false
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Label("在电脑或 VPS 上生成配对码", systemImage: "terminal")
+                    Text("python -m device invite")
+                        .font(.subheadline.monospaced()).textSelection(.enabled)
+                    Text("确保这台 iPhone 能通过 Tailscale 访问设备。每个配对码只能使用一次，5 分钟内有效。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button {
+                        Task { await requestCamera() }
+                    } label: {
+                        Label("扫描二维码", systemImage: "qrcode.viewfinder")
+                    }
+                    SecureField("或粘贴完整的配对信息", text: $text)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: text) { failure = nil }
+                } footer: {
+                    Text("无图形界面的 VPS 可使用 invite --json 输出配对信息。请勿分享配对码。")
+                }
+                if let invite = try? Invitation.parse(text) {
+                    Section("核对设备") {
+                        LabeledContent("名称", value: invite.name)
+                        LabeledContent("地址", value: invite.endpoint.replacingOccurrences(of: "https://", with: ""))
+                        Text("指纹  \(invite.pin.prefix(12))…\(invite.pin.suffix(12))")
+                            .font(.footnote.monospaced()).foregroundStyle(.secondary)
+                    }
+                }
+                if let failure { Text(failure).foregroundStyle(.red) }
+                Button {
+                    Task { await pair() }
+                } label: {
+                    if busy { ProgressView().frame(maxWidth: .infinity) }
+                    else { Text("确认配对").fontWeight(.semibold).frame(maxWidth: .infinity) }
+                }.disabled(text.isEmpty)
+            }
+            .navigationTitle("添加设备").navigationBarTitleDisplayMode(.inline)
+            .disabled(busy)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }.disabled(busy)
+                }
+            }
+            .interactiveDismissDisabled(busy)
+            .fullScreenCover(isPresented: $scanning) {
+                NavigationStack {
+                    Scanner { result in
+                        scanning = false
+                        if let result { text = result }
+                        else { failure = "无法打开相机，请粘贴配对信息。" }
+                    }
+                    .navigationTitle("扫描设备配对码").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("关闭") { scanning = false } }
+                }
+            }
+        }
+    }
+
+    @MainActor private func requestCamera() async {
+        guard DataScannerViewController.isSupported,
+              await AVCaptureDevice.requestAccess(for: .video), DataScannerViewController.isAvailable
+        else {
+            failure = "相机暂不可用，请检查相机权限，或直接粘贴配对信息。"
+            return
+        }
+        scanning = true
+    }
+
+    @MainActor private func pair() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await fleet.pair(Invitation.parse(text))
+            text = ""
+            dismiss()
+        } catch { failure = error.localizedDescription }
+    }
+}
+
+private struct Scanner: UIViewControllerRepresentable {
+    let receive: (String?) -> Void
+
+    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let receive: (String?) -> Void
+        var delivered = false
+        init(_ receive: @escaping (String?) -> Void) { self.receive = receive }
+
+        func dataScanner(_ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem],
+                         allItems: [RecognizedItem]) {
+            for item in addedItems where !delivered {
+                if case .barcode(let barcode) = item, let text = barcode.payloadStringValue {
+                    delivered = true
+                    dataScanner.stopScanning()
+                    receive(text)
+                }
+            }
+        }
+
+        func dataScanner(_ dataScanner: DataScannerViewController, becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable) {
+            if !delivered {
+                delivered = true
+                receive(nil)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { .init(receive) }
+
+    func makeUIViewController(context: Context) -> DataScannerViewController {
+        let controller = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])],
+                                                   recognizesMultipleItems: false, isHighlightingEnabled: true)
+        controller.delegate = context.coordinator
+        do { try controller.startScanning() }
+        catch { DispatchQueue.main.async { receive(nil) } }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: DataScannerViewController, context: Context) {}
+    static func dismantleUIViewController(_ controller: DataScannerViewController, coordinator: Coordinator) {
+        controller.stopScanning()
+    }
+}

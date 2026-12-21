@@ -2,7 +2,22 @@ import SwiftUI
 
 @main
 struct WorkspaceApp: App {
-    var body: some Scene { WindowGroup { Home() } }
+    @StateObject private var fleet = Fleet()
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            TabView(selection: $fleet.selection) {
+                Home().tabItem { Label("助手", systemImage: "bubble.left.and.bubble.right.fill") }.tag(0)
+                DevicesPage().tabItem { Label("设备", systemImage: "desktopcomputer") }.tag(1)
+            }
+            .tint(.indigo)
+            .sheet(isPresented: $fleet.pairing) { PairDevice() }
+            .environmentObject(fleet)
+            .task(id: phase) {
+                if phase == .active { await fleet.observe() }
+            }
+        }
+    }
 }
 
 struct Message: Identifiable {
