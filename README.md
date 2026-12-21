@@ -2,7 +2,7 @@
 
 面向个人电脑与多台 VPS 的移动工作空间。用户从 iPhone 向长期在线的 Personal Agent 表达意图，由它发现设备与工作会话、协作执行任务，并交付结果。
 
-## 产品核心
+## 产品目标
 
 - 一个主设备和多个副设备，指定长期在线的副设备承载 Personal Agent。
 - 第一版使用 Tailscale 进行跨网络连接，使用 OpenClaw 作为智能体运行时。
@@ -14,25 +14,25 @@
 
 - [产品需求](docs/product-requirements.md)
 - [架构与开发路线](docs/architecture.md)
+- [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
 
 ## 开发预览
 
-当前版本包含 SwiftUI 对话客户端与独立的设备会话索引工具。首次连接面向自托管网关的所有者。设备配对、手机端会话接管、远程终端、屏幕和成果传输仍在开发计划中。
+当前版本支持一次性配对、设备状态、助手对话、任务确认与取消、会话发现和交互式终端。Ruby 负责路由和权限模式，FastAPI 负责节点接口与任务持久化，iOS 使用 SwiftUI 和 SwiftTerm。当前为开发预览版，屏幕观看、网页预览和成果传输仍待开发。
 
 ### iPhone 客户端
 
-1. 在自己的 OpenClaw Gateway 启用 [Chat Completions](https://docs.openclaw.ai/gateway/openai-http-api) 和令牌认证，使用 [Tailscale Serve](https://docs.openclaw.ai/gateway/tailscale) 提供私网 HTTPS 入口。
-2. 用 Xcode 打开 [Workspace.xcodeproj](ios/Workspace.xcodeproj)，选择 iOS 17 或更高版本的模拟器运行。真机需在 Xcode 选择签名团队。修改工程定义后可用 `xcodegen generate --spec ios/project.yml` 重新生成。
-3. 在「连接网关」填写 HTTPS 根地址和 OpenClaw 的网关令牌。该令牌拥有网关所有者权限，验证通过后由本机钥匙串保管。仅在本机调试时支持 127.0.0.1 的 HTTP 隧道。
-4. 对话使用当前线程标识保持服务端上下文。新对话会切换标识。客户端重启后只保留连接地址和线程标识，消息列表暂存于内存。
+1. 先按[节点说明](docs/iphone-checkpoint.md)在自有电脑或 VPS 上配置设备服务。
+2. 用 Xcode 打开 [Workspace.xcodeproj](ios/Workspace.xcodeproj)，选择 Workspace，运行到 iOS 17 及以上系统。真机需要签名团队。
+3. 在 iPhone 打开「添加设备」，扫描设备生成的单次二维码，或粘贴完整配对信息。核对名称与证书指纹后连接。手机密钥存入本机钥匙串。
+4. 在「助手」发起任务，在「动态」查看任务和会话，在「工作台」选择一台已授权终端的设备。高级选项中的 OpenClaw 直连只供网关所有者调试。
 
 ### 本地会话发现
 
-在需要检查的设备运行 Python 3.9+。默认仅输出工具与条数。加上 `--sessions` 可在本机列出会话 ID、项目目录名和时间。该工具独立运行，索引留在本机。
+独立扫描只依赖 Python 标准库。默认仅输出工具与条数。加上 `--sessions` 可在本机列出会话 ID、项目目录名和时间。节点接口只列出允许访问的项目。
 
 ```sh
 python3 device/catalog.py
-python3 -B -m unittest discover -s device -v
 ```
 
 | 来源 | 识别依据 |
@@ -42,4 +42,4 @@ python3 -B -m unittest discover -s device -v
 | OMP | OMP 会话头，兼容首行标题 |
 | DeepSeek Harness | DSH_HOME 下的 JSONL 和 .segments/sessions.sqlite 索引 |
 
-发现历史记录只代表存在本地会话。运行状态、写入授权和能否恢复原线程仍需由各工具的适配器确认。
+检测到明确结束事件、用户授予接续权限且对应工具可用时，节点才允许接续。已实现五套命令适配，仍需逐个在真实项目验证。工作中的会话不会被强制接管。
