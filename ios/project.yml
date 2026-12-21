@@ -1,0 +1,17 @@
+name: Workspace
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Workspace:
+    type: application
+    platform: iOS
+    sources: [Workspace]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接已配对的个人设备和智能体网关
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        SWIFT_VERSION: "5.0"
