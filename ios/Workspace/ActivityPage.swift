@@ -115,6 +115,7 @@ struct ActivityPage: View {
                 }
             }
             .navigationTitle("动态")
+            .onAppear { if fleet.displaySessions { segment = 1; fleet.displaySessions = false } }
             .toolbar {
                 if segment == 0 {
                     Button(activeOnly ? "显示全部" : "仅未完成", systemImage: activeOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
@@ -167,6 +168,15 @@ struct Preferences: View {
                     Button("直连 OpenClaw 网关") { direct = true }
                 } footer: {
                     Text("高级选项需要网关管理员令牌，并使用网关自身的权限策略。常规使用请通过设备配对。")
+                }
+                if let url = Bundle.main.url(forResource: "SwiftTerm-LICENSE", withExtension: "txt"),
+                   let license = try? String(contentsOf: url, encoding: .utf8) {
+                    Section("开源许可") {
+                        NavigationLink("SwiftTerm") {
+                            ScrollView { Text(verbatim: license).font(.footnote).textSelection(.enabled).padding() }
+                                .navigationTitle("SwiftTerm").navigationBarTitleDisplayMode(.inline)
+                        }
+                    }
                 }
             }
             .navigationTitle("个人设置")

@@ -1,0 +1,89 @@
+import SwiftUI
+
+struct WorkspacePage: View {
+    @EnvironmentObject private var fleet: Fleet
+    @State private var selectedID: String?
+    var selected: Device? {
+        fleet.devices.first { $0.id == selectedID } ??
+            fleet.devices.first { $0.role == "primary" } ?? fleet.host ?? fleet.devices.first
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let device = selected {
+                    List {
+                        Section {
+                            Menu {
+                                ForEach(fleet.devices) { device in
+                                    Button { selectedID = device.id } label: {
+                                        Label(device.name, systemImage: selected?.id == device.id ? "checkmark" : device.icon)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    DeviceMark(device: device)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(device.name).font(.headline).foregroundStyle(.primary)
+                                        Text(device.label + (fleet.online[device.id] != nil ? " · 在线" : " · 离线"))
+                                            .foregroundStyle(.secondary).font(.subheadline)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.up.chevron.down")
+                                }.padding(.vertical, 5)
+                            }
+                            if let error = fleet.errors[device.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                        }
+                        DeviceTools(device: device)
+                    }.refreshable { await fleet.refresh() }
+                } else {
+                    ContentUnavailableView {
+                        Label("开始远程工作", systemImage: "desktopcomputer.and.macbook")
+                    } description: {
+                        Text("连接工作电脑或 VPS 后，在这里打开终端和项目。")
+                    } actions: {
+                        Button("添加设备") { fleet.pairing = true }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+            .navigationTitle("工作台")
+            .toolbar { Button("添加设备", systemImage: "plus") { fleet.pairing = true } }
+        }
+    }
+}
+
+struct DeviceTools: View {
+    let device: Device
+    @EnvironmentObject private var fleet: Fleet
+    var status: DeviceStatus? { fleet.online[device.id] }
+    var grants: [String] { status?.grants ?? device.grants }
+
+    var body: some View {
+        Section("远程工作") {
+            if grants.contains("terminal") {
+                NavigationLink { ShellList(device: device) } label: {
+                    Label("终端", systemImage: "terminal.fill")
+                }
+            }
+            if grants.contains("sessions") {
+                Button {
+                    fleet.selection = 3
+                    fleet.displaySessions = true
+                } label: { Label("智能体会话", systemImage: "bubble.left.and.bubble.right") }
+            }
+        }
+        if let projects = status?.projects, !projects.isEmpty {
+            Section("项目") {
+                ForEach(projects, id: \.self) { project in
+                    if grants.contains("terminal") {
+                        NavigationLink { ShellList(device: device, project: project) } label: {
+                            Label(project, systemImage: "folder")
+                        }
+                    } else {
+                        Label(project, systemImage: "folder")
+                    }
+                }
+            }
+        }
+    }
+}

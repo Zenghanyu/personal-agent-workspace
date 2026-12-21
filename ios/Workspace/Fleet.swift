@@ -7,6 +7,7 @@ final class Fleet: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     @Published var pairing = false
     @Published var selection = 0
+    @Published var displaySessions = false
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
     @Published private(set) var history: [String: [WorkItem]] = [:]
     @Published var conversation = Conversation() {

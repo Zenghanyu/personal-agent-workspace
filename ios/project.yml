@@ -1,4 +1,8 @@
 name: Workspace
+packages:
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    revision: b1262db5b6bea699a8260a8c66999436c508ca56
 options:
   deploymentTarget:
     iOS: "17.0"
@@ -7,6 +11,8 @@ targets:
     type: application
     platform: iOS
     sources: [Workspace]
+    dependencies:
+      - package: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace
