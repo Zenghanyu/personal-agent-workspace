@@ -7,6 +7,11 @@ final class Fleet: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     @Published var pairing = false
     @Published var selection = 0
+    @Published private(set) var catalogs: [String: SessionCatalog] = [:]
+    @Published private(set) var history: [String: [WorkItem]] = [:]
+    @Published var conversation = Conversation() {
+        didSet { defaults.set(try? JSONEncoder().encode(conversation), forKey: "workspace.currentThread") }
+    }
 
     private let defaults: UserDefaults
     private var refreshing = Set<String>()
@@ -17,6 +22,11 @@ final class Fleet: ObservableObject {
         if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
             devices = saved
+        }
+        if let data = defaults.data(forKey: "workspace.currentThread"),
+           let last = try? JSONDecoder().decode(Conversation.self, from: data),
+           devices.contains(where: { $0.id == last.deviceID }) {
+            conversation = last
         }
     }
 
@@ -49,6 +59,7 @@ final class Fleet: ObservableObject {
         }
         save(devices + [device])
         online[device.id] = status
+        await refresh(device)
     }
 
     func unpair(_ device: Device, localOnly: Bool = false) async throws {
@@ -60,6 +71,9 @@ final class Fleet: ObservableObject {
         save(devices.filter { $0.id != device.id })
         online.removeValue(forKey: device.id)
         errors.removeValue(forKey: device.id)
+        catalogs.removeValue(forKey: device.id)
+        history.removeValue(forKey: device.id)
+        if conversation.deviceID == device.id { conversation = Conversation() }
     }
 
     func refresh() async {
@@ -74,7 +88,8 @@ final class Fleet: ObservableObject {
         guard refreshing.insert(device.id).inserted else { return }
         defer { refreshing.remove(device.id) }
         do {
-            let status = try await Node(device).status()
+            let node = try Node(device)
+            let status = try await node.status()
             guard status.id == device.id, status.version == 1 else { throw NodeError.identity }
             guard let index = devices.firstIndex(where: { $0.client == device.client }) else { return }
             online[device.id] = status
@@ -83,6 +98,16 @@ final class Fleet: ObservableObject {
                 var updated = devices
                 updated[index].grants = status.grants
                 save(updated)
+            }
+            if status.grants.contains("sessions") {
+                let list: SessionCatalog? = try? await node.get("sessions")
+                guard devices.contains(where: { $0.client == device.client }) else { return }
+                catalogs[device.id] = list
+            } else {
+                catalogs.removeValue(forKey: device.id)
+            }
+            if let jobs = try? await node.jobs(), devices.contains(where: { $0.client == device.client }) {
+                history[device.id] = jobs
             }
         } catch {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
@@ -94,8 +119,14 @@ final class Fleet: ObservableObject {
     func observe() async {
         while !Task.isCancelled {
             await refresh()
-            do { try await Task.sleep(for: .seconds(15)) } catch { break }
+            let delay = jobs.contains { $0.item.active } ? 4 : 15
+            do { try await Task.sleep(for: .seconds(delay)) } catch { break }
         }
+    }
+
+    func record(_ item: WorkItem, on device: Device) {
+        guard devices.contains(where: { $0.client == device.client }) else { return }
+        history[device.id] = [item] + (history[device.id] ?? []).filter { $0.id != item.id }
     }
 }
 

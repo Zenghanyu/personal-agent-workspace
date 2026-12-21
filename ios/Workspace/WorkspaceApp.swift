@@ -7,8 +7,9 @@ struct WorkspaceApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $fleet.selection) {
-                Home().tabItem { Label("助手", systemImage: "bubble.left.and.bubble.right.fill") }.tag(0)
+                AssistantPage().tabItem { Label("助手", systemImage: "bubble.left.and.bubble.right.fill") }.tag(0)
                 DevicesPage().tabItem { Label("设备", systemImage: "desktopcomputer") }.tag(1)
+                ActivityPage().tabItem { Label("动态", systemImage: "clock.arrow.circlepath") }.tag(3)
             }
             .tint(.indigo)
             .sheet(isPresented: $fleet.pairing) { PairDevice() }
@@ -26,7 +27,7 @@ struct Message: Identifiable {
     let outgoing: Bool
 }
 
-struct Home: View {
+struct DirectChat: View {
     @AppStorage("gateway") private var address = ""
     @AppStorage("thread") private var thread = ""
     @State private var messages: [Message] = []
@@ -73,7 +74,7 @@ struct Home: View {
                     }.accessibilityLabel("发送").disabled(busy || address.isEmpty || prompt.isEmpty)
                 }.padding().background(.regularMaterial)
             }
-            .navigationTitle("Workspace")
+            .navigationTitle("直连 OpenClaw")
             .toolbar {
                 Button("新对话", systemImage: "square.and.pencil") { reset() }.disabled(busy || messages.isEmpty)
                 Button("网关设置", systemImage: "server.rack") { settings = true }.disabled(busy)

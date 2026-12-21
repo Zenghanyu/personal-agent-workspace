@@ -8,10 +8,14 @@
 
 /* Begin PBXBuildFile section */
 		01A32B8982F78C91BB938FE0 /* Node.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9577C5701A3BD530EBA02205 /* Node.swift */; };
+		0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C47A07945D756E852EE17C0 /* Work.swift */; };
+		0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */; };
 		0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D38FF7BADECCBE0936BE32D /* PairDevice.swift */; };
 		8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6E4240D9A427CA664F05E1 /* Fleet.swift */; };
+		98A965D22B33AD8F93F9C464 /* HostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBF950D5B2A3555EE7A30CD /* HostTests.swift */; };
 		B821247B877B3DE6F1185345 /* WorkspaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */; };
 		E04503637A0424FC76CCA942 /* Gateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */; };
+		E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */; };
 		E840D5AA977EA6204B6EC0CE /* PairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C445106A67D5462D5F021F4 /* PairTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -26,12 +30,16 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantPage.swift; sourceTree = "<group>"; };
 		0C445106A67D5462D5F021F4 /* PairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairTests.swift; sourceTree = "<group>"; };
 		1CA61207D6A9531D857F64FF /* Workspace.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Workspace.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		57769EA75070E55EC81C1632 /* WorkspaceTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceApp.swift; sourceTree = "<group>"; };
+		6C47A07945D756E852EE17C0 /* Work.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Work.swift; sourceTree = "<group>"; };
+		6FBF950D5B2A3555EE7A30CD /* HostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTests.swift; sourceTree = "<group>"; };
 		77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gateway.swift; sourceTree = "<group>"; };
 		7D38FF7BADECCBE0936BE32D /* PairDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairDevice.swift; sourceTree = "<group>"; };
+		846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityPage.swift; sourceTree = "<group>"; };
 		9577C5701A3BD530EBA02205 /* Node.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Node.swift; sourceTree = "<group>"; };
 		FB6E4240D9A427CA664F05E1 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -49,6 +57,7 @@
 		D2C757ED7957268495615E3B /* WorkspaceTests */ = {
 			isa = PBXGroup;
 			children = (
+				6FBF950D5B2A3555EE7A30CD /* HostTests.swift */,
 				0C445106A67D5462D5F021F4 /* PairTests.swift */,
 			);
 			path = WorkspaceTests;
@@ -57,10 +66,13 @@
 		EB4B7555C21E25FC93A950E1 /* Workspace */ = {
 			isa = PBXGroup;
 			children = (
+				846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */,
+				0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */,
 				FB6E4240D9A427CA664F05E1 /* Fleet.swift */,
 				77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */,
 				9577C5701A3BD530EBA02205 /* Node.swift */,
 				7D38FF7BADECCBE0936BE32D /* PairDevice.swift */,
+				6C47A07945D756E852EE17C0 /* Work.swift */,
 				696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */,
 			);
 			path = Workspace;
@@ -149,6 +161,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				98A965D22B33AD8F93F9C464 /* HostTests.swift in Sources */,
 				E840D5AA977EA6204B6EC0CE /* PairTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -157,10 +170,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */,
+				E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */,
 				8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */,
 				E04503637A0424FC76CCA942 /* Gateway.swift in Sources */,
 				01A32B8982F78C91BB938FE0 /* Node.swift in Sources */,
 				0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */,
+				0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */,
 				B821247B877B3DE6F1185345 /* WorkspaceApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

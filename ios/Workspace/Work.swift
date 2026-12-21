@@ -1,0 +1,223 @@
+import SwiftUI
+
+struct AgentSession: Codable, Identifiable, Equatable, Sendable {
+    let ref, tool, project, state: String
+    let updated: Double
+    let resumable: Bool
+    var id: String { ref }
+    var label: String {
+        if state == "busy" { return "工作中" }
+        if state == "unknown" { return "状态未确认" }
+        return resumable ? "可接续" : "只读"
+    }
+}
+
+struct SessionCatalog: Decodable, Sendable {
+    struct AgentTool: Decodable, Identifiable {
+        let name: String
+        let installed: Bool
+        let count: Int
+        var id: String { name }
+    }
+    let sessions: [AgentSession]
+    let tools: [AgentTool]
+}
+
+struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
+    let id, thread, prompt, action, mode, state: String
+    let ref, project, result, error: String?
+    let created, updated: Double
+    let started: Double?
+    let tokens: Int?
+    var active: Bool { ["waiting", "queued", "running"].contains(state) }
+    var title: String {
+        switch state {
+        case "waiting": "待确认"
+        case "queued": "排队中"
+        case "running": "执行中"
+        case "completed": "已完成"
+        case "failed": "未完成"
+        case "cancelled": "已取消"
+        case "interrupted": "已中断"
+        default: "状态未知"
+        }
+    }
+    var icon: String {
+        switch state {
+        case "waiting": "hand.raised"
+        case "running": "waveform"
+        case "completed": "checkmark.circle.fill"
+        case "failed", "interrupted": "exclamationmark.triangle"
+        case "cancelled": "xmark.circle"
+        default: "clock"
+        }
+    }
+    var tint: Color {
+        switch state {
+        case "waiting", "interrupted": .orange
+        case "failed": .red
+        case "completed": .green
+        case "cancelled": .secondary
+        default: .indigo
+        }
+    }
+    var summary: String {
+        var values: [String] = []
+        if let started, !active { values.append("\(Int(max(0, updated - started).rounded())) 秒") }
+        if let tokens { values.append("\(tokens.formatted()) tokens") }
+        return values.joined(separator: " · ")
+    }
+}
+
+enum Autonomy: String, CaseIterable, Identifiable, Codable {
+    case autonomous, assisted, custom
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .autonomous: "自主模式"
+        case .assisted: "辅助模式"
+        case .custom: "自定义"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .autonomous: "已授权的对话与会话接续可直接执行。"
+        case .assisted: "每次发送后先向你确认，再交给助手执行。"
+        case .custom: "分别选择允许自动执行的操作。"
+        }
+    }
+}
+
+struct Conversation: Codable, Hashable {
+    var thread = UUID().uuidString.lowercased()
+    var deviceID: String?
+    var ref: String?
+}
+
+struct Submission: Encodable, Sendable {
+    var id = UUID().uuidString.lowercased()
+    let thread, prompt: String
+    let ref: String?
+    let mode: Autonomy
+    let automatic: [String]
+    var intent: String { ref == nil ? "chat" : "auto" }
+
+    func encode(to encoder: Encoder) throws {
+        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent }
+        var values = encoder.container(keyedBy: Keys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(thread, forKey: .thread)
+        try values.encode(prompt, forKey: .prompt)
+        try values.encodeIfPresent(ref, forKey: .ref)
+        try values.encode(mode, forKey: .mode)
+        try values.encode(automatic, forKey: .automatic)
+        try values.encode(intent, forKey: .intent)
+    }
+}
+
+struct Route: Decodable {
+    let action: String
+    let ref, reason: String?
+}
+
+struct Routing: Encodable {
+    let prompt: String
+    let sessions: [AgentSession]
+}
+
+struct LocatedSession: Identifiable {
+    let device: Device
+    let session: AgentSession
+    var id: String { session.id }
+}
+
+struct LocatedJob: Identifiable {
+    let device: Device
+    let item: WorkItem
+    var id: String { device.id + item.id }
+}
+
+struct WorkFailure: LocalizedError {
+    let code: String
+    var errorDescription: String? {
+        switch code {
+        case "ambiguous_session": "有多个最近使用的会话，请选一个继续。"
+        case "session_missing": "没有找到对应的会话，请确认工作电脑在线且已授权项目目录。"
+        case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
+        case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
+        case "not_granted": "当前设备没有授予此操作权限。"
+        case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
+        case "host_missing": "请先添加已开启助手对话权限的智能体主机。"
+        case "device_missing": "原设备当前不可用，请先检查设备连接。"
+        case "tool_failed": "工作工具未能接续，请在电脑上核对登录状态和项目权限。"
+        case "check_before_retry": "未能确认远端操作是否结束。请先核对工作状态，再决定是否重试。"
+        case "gateway_policy", "gateway_unavailable": "请在主机上检查 Workspace 助手的配置。"
+        case "gateway_failed", "gateway_refused": "助手未能响应，请检查 OpenClaw 和模型服务。"
+        case "timeout": "响应超时，请核对远端状态后重试。"
+        default: "任务未完成（\(code)）。"
+        }
+    }
+
+    static func describe(_ error: Error) -> String {
+        if case NodeError.response(_, let code) = error, !code.isEmpty {
+            return WorkFailure(code: code).localizedDescription
+        }
+        return error.localizedDescription
+    }
+}
+
+extension Node {
+    func jobs(thread: String? = nil) async throws -> [WorkItem] {
+        try await get("tasks", query: thread.map { [URLQueryItem(name: "thread", value: $0)] } ?? [])
+    }
+    func job(_ id: String) async throws -> WorkItem { try await get("tasks/\(id)") }
+    func submit(_ body: Submission) async throws -> WorkItem { try await post("tasks", body) }
+    func update(_ id: String, approve: Bool) async throws -> WorkItem {
+        try await post("tasks/\(id)/" + (approve ? "approve" : "cancel"), [String: String]())
+    }
+}
+
+extension Fleet {
+    var sessions: [LocatedSession] {
+        devices.flatMap { device in
+            (catalogs[device.id]?.sessions ?? []).map { LocatedSession(device: device, session: $0) }
+        }.sorted { $0.session.updated > $1.session.updated }
+    }
+    var jobs: [LocatedJob] {
+        devices.flatMap { device in
+            (history[device.id] ?? []).map { LocatedJob(device: device, item: $0) }
+        }.sorted { $0.item.updated > $1.item.updated }
+    }
+
+    func open(_ job: LocatedJob) {
+        conversation = Conversation(thread: job.item.thread, deviceID: job.device.id, ref: job.item.ref)
+        selection = 0
+    }
+
+    func open(_ work: LocatedSession) {
+        conversation = Conversation(deviceID: work.device.id, ref: work.session.ref)
+        selection = 0
+    }
+
+    func route(_ prompt: String, from previous: Conversation) async throws -> (Device, Conversation) {
+        if let id = previous.deviceID {
+            guard let device = devices.first(where: { $0.id == id }) else { throw WorkFailure(code: "device_missing") }
+            if previous.ref != nil { return (device, previous) }
+        }
+        guard let coordinator = host ?? devices.first(where: { $0.grants.contains("sessions") }) else {
+            throw WorkFailure(code: "host_missing")
+        }
+        let candidates = sessions.filter { online[$0.device.id] != nil }.prefix(400)
+        let route: Route = try await Node(coordinator).post("route",
+            Routing(prompt: prompt, sessions: candidates.map(\.session)))
+        if route.action == "resume", let ref = route.ref, let target = candidates.first(where: { $0.id == ref }),
+           target.session.resumable, target.device.grants.contains("resume") {
+            return (target.device, Conversation(deviceID: target.device.id, ref: ref))
+        }
+        if route.action == "chat" {
+            guard let host else { throw WorkFailure(code: "host_missing") }
+            return (host, Conversation(thread: previous.thread, deviceID: host.id))
+        }
+        throw WorkFailure(code: route.reason ?? "session_missing")
+    }
+}

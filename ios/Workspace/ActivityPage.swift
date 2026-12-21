@@ -1,0 +1,177 @@
+import SwiftUI
+
+struct JobRow: View {
+    let job: LocatedJob
+    var body: some View {
+        let item = job.item
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: item.icon).font(.title3).foregroundStyle(item.tint)
+                .frame(width: 26, height: 24)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.prompt).font(.body.weight(.medium)).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack {
+                    Text("\(job.device.name) · \(item.title)").lineLimit(1)
+                    Spacer()
+                    Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                }.font(.caption).foregroundStyle(.secondary)
+            }
+        }.contentShape(Rectangle()).padding(.vertical, 5)
+    }
+}
+
+struct SessionList: View {
+    @EnvironmentObject private var fleet: Fleet
+    let select: (LocatedSession) -> Void
+    @State private var search = ""
+    var body: some View {
+        List {
+            if !fleet.sessions.isEmpty {
+                Section {
+                    ForEach(fleet.sessions.filter { work in
+                        let names = [work.device.name, work.session.tool, work.session.project]
+                        return search.isEmpty || names.joined(separator: " ").localizedCaseInsensitiveContains(search)
+                    }) { work in
+                        let item = work.session
+                        let connected = fleet.online[work.device.id] != nil
+                        Button { select(work) } label: {
+                            VStack(alignment: .leading, spacing: 7) {
+                                HStack {
+                                    Text(item.project).font(.headline).foregroundStyle(.primary)
+                                    Spacer()
+                                    Text(connected ? item.label : "设备离线")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(item.resumable && connected ? Color.indigo : .secondary)
+                                }
+                                Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
+                                Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 4).contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(!item.resumable || !connected)
+                    }
+                } footer: {
+                    Text("仅显示已授权项目。电脑上的会话结束当前操作后，手机才可接续。")
+                }
+            }
+            ForEach(fleet.devices) { device in
+                if let catalog = fleet.catalogs[device.id], search.isEmpty {
+                    Section(device.name) {
+                        ForEach(catalog.tools) { tool in
+                            LabeledContent(tool.name, value: tool.installed ? "\(tool.count) 个会话" : "命令不可用")
+                                .font(.subheadline)
+                        }
+                    }
+                }
+            }
+        }
+        .overlay {
+            if fleet.catalogs.isEmpty {
+                ContentUnavailableView("未发现已授权会话", systemImage: "terminal",
+                                       description: Text("检查工作电脑是否在线，并在设备端配置项目目录。"))
+            }
+        }
+        .searchable(text: $search, prompt: "项目、工具或设备")
+        .refreshable { await fleet.refresh() }
+    }
+}
+
+struct ActivityPage: View {
+    @EnvironmentObject private var fleet: Fleet
+    @State private var segment = 0
+    @State private var search = ""
+    @State private var activeOnly = false
+
+    private var filtered: [LocatedJob] {
+        fleet.jobs.filter { job in
+            let values = [job.item.prompt, job.item.result ?? "", job.device.name, job.item.project ?? ""]
+            return (!activeOnly || job.item.active) &&
+                (search.isEmpty || values.joined(separator: " ").localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("动态分类", selection: $segment) {
+                    Text("任务").tag(0)
+                    Text("会话").tag(1)
+                }.pickerStyle(.segmented).padding()
+                if segment == 0 {
+                    List {
+                        ForEach(filtered) { job in
+                            Button { fleet.open(job) } label: { JobRow(job: job) }.buttonStyle(.plain)
+                        }
+                    }
+                    .overlay {
+                        if filtered.isEmpty {
+                            ContentUnavailableView("暂无任务", systemImage: "checklist",
+                                                   description: Text("助手的执行进度、待确认操作和结果会显示在这里。"))
+                        }
+                    }
+                    .searchable(text: $search, prompt: "搜索任务和结果")
+                    .refreshable { await fleet.refresh() }
+                } else {
+                    SessionList { fleet.open($0) }
+                }
+            }
+            .navigationTitle("动态")
+            .toolbar {
+                if segment == 0 {
+                    Button(activeOnly ? "显示全部" : "仅未完成", systemImage: activeOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                        activeOnly.toggle()
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Preferences: View {
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("mode") private var mode: Autonomy = .autonomous
+    @AppStorage("automaticChat") private var automaticChat = true
+    @AppStorage("automaticResume") private var automaticResume = false
+    @State private var direct = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(Autonomy.allCases) { value in
+                        Button { mode = value } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(value.title).foregroundStyle(.primary)
+                                    Text(value.detail).font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if value == mode { Image(systemName: "checkmark") }
+                            }.padding(.vertical, 4)
+                        }
+                    }
+                } header: { Text("执行模式") } footer: {
+                    Text("执行模式适用于助手发起的任务。设备端的授权始终生效。")
+                }
+                if mode == .custom {
+                    Section("自动执行") {
+                        Toggle("助手对话", isOn: $automaticChat)
+                        Toggle("续接已有会话", isOn: $automaticResume)
+                    }
+                }
+                Section("主机") {
+                    LabeledContent("OpenClaw", value: fleet.host?.name ?? "未连接")
+                    Button("管理设备") { dismiss(); fleet.selection = 1 }
+                }
+                Section {
+                    Button("直连 OpenClaw 网关") { direct = true }
+                } footer: {
+                    Text("高级选项需要网关管理员令牌，并使用网关自身的权限策略。常规使用请通过设备配对。")
+                }
+            }
+            .navigationTitle("个人设置")
+            .toolbar { Button("完成") { dismiss() } }
+            .sheet(isPresented: $direct) { DirectChat() }
+        }
+    }
+}
