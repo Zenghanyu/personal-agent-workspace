@@ -1,5 +1,6 @@
 """Enforce runtime capabilities in addition to the grants on the invite."""
 
+import os
 import shutil
 
 from fastapi import Depends, HTTPException, Request
@@ -11,7 +12,7 @@ def capabilities(settings):
         grants.add("chat")
     if settings.resume and settings.projects:
         grants.add("resume")
-    if settings.terminal and shutil.which("tmux"):
+    if settings.terminal and os.name == "posix" and shutil.which("tmux"):
         grants.add("terminal")
     if settings.capture:
         grants.add("screen")
