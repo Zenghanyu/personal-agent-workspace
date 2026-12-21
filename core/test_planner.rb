@@ -34,6 +34,7 @@ class PlannerTest < Minitest::Test
   end
 
   def test_grants_bound_all_modes
+    assert_equal "chat", plan("继续聊天", "intent" => "chat")["action"]
     assert plan("继续", "mode" => "assisted")["approval"]
     assert plan("继续", "mode" => "custom", "automatic" => ["chat"])["approval"]
     refute plan("继续", "mode" => "custom", "automatic" => ["resume"])["approval"]

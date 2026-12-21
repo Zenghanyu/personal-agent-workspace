@@ -1,0 +1,175 @@
+"""Durable requests. The client's UUID is the idempotency key, not a retry signal."""
+
+import hashlib
+import json
+import sqlite3
+import time
+
+from fastapi import HTTPException
+
+ACTIVE = ("waiting", "queued", "running")
+FINAL = ("completed", "failed", "cancelled", "interrupted")
+
+
+def public(row, include_text=True):
+    data = dict(row)
+    for key in ("owner", "fingerprint", "snapshot"):
+        data.pop(key, None)
+    if not include_text:
+        data["prompt"] = data["prompt"][:128]
+        data["result"] = data["result"][:128] if data["result"] else None
+    return data
+
+
+def digest(body):
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+class Jobs:
+    def __init__(self, store):
+        self.db = store.db
+        with self.db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS jobs (
+                    owner TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    thread TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    ref TEXT,
+                    project TEXT,
+                    mode TEXT NOT NULL,
+                    snapshot REAL,
+                    state TEXT NOT NULL,
+                    created REAL NOT NULL,
+                    updated REAL NOT NULL,
+                    started REAL,
+                    result TEXT,
+                    error TEXT,
+                    tokens INTEGER,
+                    PRIMARY KEY(owner,id)
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS thread_writer ON jobs(owner,thread)
+                  WHERE state IN ('waiting','queued','running');
+                CREATE UNIQUE INDEX IF NOT EXISTS session_writer ON jobs(ref)
+                  WHERE ref IS NOT NULL AND state IN ('waiting','queued','running');
+                CREATE INDEX IF NOT EXISTS mobile_history ON jobs(owner,updated);
+                CREATE TABLE IF NOT EXISTS events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner TEXT NOT NULL, item TEXT NOT NULL,
+                    kind TEXT NOT NULL, timestamp REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS event_history ON events(owner,seq);
+            """)
+
+    @staticmethod
+    def event(db, owner, item, kind):
+        db.execute(
+            "INSERT INTO events(owner,item,kind,timestamp) VALUES(?,?,?,?)",
+            (owner, item, kind, time.time()),
+        )
+
+    def get(self, owner, identifier):
+        with self.db() as db:
+            row = db.execute("SELECT * FROM jobs WHERE owner=? AND id=?", (owner, identifier)).fetchone()
+            if row is not None:
+                return dict(row)
+        raise HTTPException(404, "task_not_found")
+
+    def existing(self, owner, body):
+        try:
+            item = self.get(owner, body["id"])
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            return None
+        if item["fingerprint"] != digest(body):
+            raise HTTPException(409, "id_already_used")
+        return item
+
+    def insert(self, owner, body, plan, session):
+        identifier = body["id"]
+        now = time.time()
+        state = "waiting" if plan["approval"] else "queued"
+        try:
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    """INSERT INTO jobs(owner,id,fingerprint,thread,prompt,action,ref,project,mode,
+                       snapshot,state,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        owner,
+                        identifier,
+                        digest(body),
+                        body["thread"],
+                        body["prompt"],
+                        plan["action"],
+                        plan.get("ref"),
+                        session.project if session else body.get("project"),
+                        body["mode"],
+                        session.updated if session else None,
+                        state,
+                        now,
+                        now,
+                    ),
+                )
+                self.event(db, owner, identifier, state)
+        except sqlite3.IntegrityError as exc:
+            previous = self.existing(owner, body)
+            if previous:
+                return previous
+            raise HTTPException(409, "writer_busy") from exc
+        return self.get(owner, identifier)
+
+    def move(self, owner, identifier, states, target, *, result=None, error=None, tokens=None):
+        now = time.time()
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            changed = db.execute(
+                f"""UPDATE jobs SET state=?,updated=?,result=?,error=?,tokens=?,
+                started=CASE WHEN ?='running' THEN ? ELSE started END
+                WHERE owner=? AND id=? AND state IN ({",".join("?" for _ in states)})""",
+                (target, now, result, error, tokens, target, now, owner, identifier, *states),
+            ).rowcount
+            if changed:
+                self.event(db, owner, identifier, target)
+        return bool(changed)
+
+    def history(self, owner, thread, before, limit):
+        with self.db() as db:
+            rows = db.execute(
+                """SELECT * FROM jobs WHERE owner=? AND (? IS NULL OR thread=?) AND created<?
+                   ORDER BY created DESC LIMIT ?""",
+                (owner, thread, thread, before, limit),
+            )
+            return [public(r, include_text=thread is not None) for r in rows]
+
+    def events(self, owner, after):
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    "SELECT seq,item,kind,timestamp FROM events WHERE owner=? AND seq>? ORDER BY seq LIMIT 250",
+                    (owner, after),
+                )
+            ]
+
+    def pending(self, owner=None):
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    """SELECT owner,id,state FROM jobs WHERE (? IS NULL OR owner=?)
+                   AND state IN ('waiting','queued','running')""",
+                    (owner, owner),
+                )
+            ]
+
+    def allowed(self, owner, action):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (owner,)
+            ).fetchone()
+        return bool(row and action in json.loads(row["grants"]))

@@ -1,0 +1,181 @@
+import asyncio
+import json
+import os
+import sys
+import time
+import unittest
+import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from device import execution
+from device.api import create_app
+from device.config import Settings
+from device.tasks import Submission
+
+
+def request(**options):
+    return dict({"id": str(uuid.uuid4()), "thread": str(uuid.uuid4()), "prompt": "hello"}, **options)
+
+
+class TaskTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.settings = Settings(
+            directory=self.root / "files",
+            gateway=self.root / "stub.json",
+            projects={"test": self.root},
+            resume=True,
+        )
+        self.source = self.root / "omp"
+        self.source.mkdir()
+        self.enterContext(patch("device.catalog.roots", return_value={"OMP": self.source}))
+        self.chat = self.enterContext(
+            patch("device.execution.chat", new_callable=AsyncMock, return_value=("reply", 4))
+        )
+        self.app = create_app(self.root, self.settings)
+        self.client = self.enterContext(TestClient(self.app))
+        self.owner, self.client.headers["Authorization"] = self.login("chat", "sessions", "resume")
+
+    def login(self, *grants):
+        store = self.app.state.store
+        invite = store.invite(self.settings, grants)
+        client = store.enroll(invite["code"], "test")
+        return client["id"], "Bearer " + client["token"]
+
+    def submit(self, **kw):
+        response = self.client.post("/api/tasks", json=request(**kw))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def wait(self, job, expected="completed"):
+        for _ in range(150):
+            result = self.client.get("/api/tasks/" + job["id"]).json()
+            if result["state"] == expected:
+                return result
+            time.sleep(0.02)
+        self.fail(f"Expected {expected}, received {result['state']}: {result.get('error')}")
+
+    def test_deduplication_isolation_and_reconnect(self):
+        body = request()
+        job = self.submit(**body)
+        completed = self.wait(job)
+        self.assertEqual(completed["result"], "reply")
+        self.assertEqual(completed["tokens"], 4)
+        self.assertEqual(self.submit(**body), completed)
+        self.chat.assert_awaited_once()
+        response = self.client.post("/api/tasks", json={**body, "prompt": "unrelated"})
+        self.assertEqual(response.status_code, 409)
+        events = self.client.get("/api/events").json()
+        self.assertEqual([e["kind"] for e in events], ["queued", "running", "completed"])
+        self.assertEqual(
+            self.client.get("/api/events?after=" + str(events[0]["seq"])).json(), events[1:]
+        )
+        with TestClient(create_app(self.root, self.settings)) as mobile:
+            mobile.headers["Authorization"] = self.client.headers["Authorization"]
+            self.assertEqual(mobile.get("/api/tasks?thread=" + job["thread"]).json(), [completed])
+            _, mobile.headers["Authorization"] = self.login("chat")
+            self.assertEqual(mobile.get("/api/tasks").json(), [])
+            self.assertEqual(mobile.get("/api/tasks/" + job["id"]).status_code, 404)
+            self.assertEqual(mobile.post(f"/api/tasks/{job['id']}/cancel", json={}).status_code, 404)
+
+    def test_assisted_custom_and_scope(self):
+        waiting = self.submit(mode="assisted")
+        self.assertEqual(waiting["state"], "waiting")
+        busy = self.client.post("/api/tasks", json=request(thread=waiting["thread"]))
+        self.assertEqual(busy.json()["detail"], "writer_busy")
+        self.chat.assert_not_called()
+        self.client.post(f"/api/tasks/{waiting['id']}/approve", json={}).raise_for_status()
+        self.wait(waiting)
+        self.wait(self.submit(mode="custom", automatic=["chat"]))
+        guarded = self.submit(mode="custom", automatic=[])
+        self.assertEqual(guarded["state"], "waiting")
+        self.client.post(f"/api/tasks/{guarded['id']}/cancel", json={}).raise_for_status()
+        self.wait(guarded, "cancelled")
+        self.assertEqual(self.chat.await_count, 2)
+        _, self.client.headers["Authorization"] = self.login("sessions")
+        self.assertEqual(self.client.post("/api/tasks", json=request()).status_code, 403)
+
+    def test_cancel_on_revoke(self):
+        async def slow(*args):
+            await asyncio.sleep(60)
+
+        self.chat.side_effect = slow
+        job = self.submit()
+        self.wait(job, "running")
+        self.assertEqual(self.client.delete("/api/pair").status_code, 204)
+        saved = self.app.state.engine.jobs.get(self.owner, job["id"])
+        self.assertEqual(saved["state"], "cancelled")
+        self.assertEqual(self.client.get("/api/tasks").status_code, 401)
+
+    def test_recover_interrupted_without_replaying(self):
+        jobs = self.app.state.engine.jobs
+        body = Submission(**request()).model_dump(mode="json")
+        jobs.insert(self.owner, body, dict(action="chat", approval=False), None)
+        jobs.move(self.owner, body["id"], ("queued",), "running")
+        with TestClient(create_app(self.root, self.settings)) as mobile:
+            mobile.headers["Authorization"] = self.client.headers["Authorization"]
+            (record,) = mobile.get("/api/tasks").json()
+            self.assertEqual(record["state"], "interrupted")
+            self.assertEqual(record["error"], "check_before_retry")
+            self.chat.assert_not_called()
+
+    def test_bounded_errors(self):
+        self.chat.side_effect = RuntimeError("private secret")
+        failure = self.wait(self.submit(), "failed")
+        self.assertNotIn("private secret", json.dumps(failure))
+        self.assertEqual(failure["error"], "execution_failed")
+        self.assertEqual(
+            self.client.post("/api/tasks", json=request(prompt="继续 OMP 任务")).json()["detail"],
+            "session_missing",
+        )
+        self.assertEqual(self.client.post("/api/tasks", json=request(project="other")).status_code, 403)
+
+    def test_resume_and_no_overwrite(self):
+        path = self.source / "a.jsonl"
+        path.write_text(
+            "\n".join(
+                map(
+                    json.dumps,
+                    [
+                        dict(type="session", id="omp-test", cwd=str(self.root)),
+                        dict(type="message", message=dict(role="assistant", stopReason="stop")),
+                    ],
+                )
+            )
+            + "\n"
+        )
+        os.utime(path, (time.time() - 60,) * 2)
+        with (
+            patch("device.sessions.shutil.which", return_value=sys.executable),
+            patch(
+                "device.execution.resume", new_callable=AsyncMock, return_value=("ok", None)
+            ) as invoke,
+        ):
+            job = self.wait(self.submit(prompt="继续 OMP 任务"))
+            self.assertEqual(job["action"], "resume")
+            self.assertEqual(invoke.await_args.args[0].identifier, "omp-test")
+            waiting = self.submit(prompt="继续 OMP", mode="assisted")
+            path.write_text(path.read_text() + '{"type":"message","message":{"role":"user"}}\n')
+            self.client.post(f"/api/tasks/{waiting['id']}/approve", json={}).raise_for_status()
+            self.assertEqual(self.wait(waiting, "failed")["error"], "session_changed")
+            invoke.assert_awaited_once()
+
+
+class CommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_input_and_limits(self):
+        out = await execution.command(
+            [sys.executable, "-c", "import sys;print(sys.stdin.read())"], "中文 $()".encode()
+        )
+        self.assertEqual(out.decode().strip(), "中文 $()")
+        with self.assertRaisesRegex(execution.ExecutionError, "output_limit"):
+            await execution.command([sys.executable, "-c", "print('x'*1000)"], b"", limit=10)
+        with self.assertRaises(TimeoutError):
+            await execution.command(
+                [sys.executable, "-c", "import time;time.sleep(10)"], b"", timeout=0.2
+            )

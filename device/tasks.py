@@ -1,0 +1,223 @@
+"""Client-owned task queue and event timeline. One worker process per node."""
+
+import asyncio
+import logging
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from . import execution
+from .access import authenticated, capabilities
+from .jobs import ACTIVE, Jobs, public
+
+router = APIRouter()
+log = logging.getLogger(__name__)
+
+
+class Submission(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    thread: UUID
+    prompt: str = Field(min_length=1, max_length=16000)
+    ref: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    project: str | None = Field(None, min_length=1, max_length=255)
+    mode: Literal["autonomous", "assisted", "custom"] = "autonomous"
+    automatic: list[Literal["chat", "resume"]] = Field(default_factory=list, max_length=2)
+    intent: Literal["auto", "chat"] = "auto"
+
+    @field_validator("prompt")
+    @classmethod
+    def valid_text(cls, value):
+        if not value.strip() or "\0" in value:
+            raise ValueError("empty_prompt")
+        return value.strip()
+
+
+class Engine:
+    def __init__(self, store, settings, catalog):
+        self.jobs = Jobs(store)
+        self.settings = settings
+        self.catalog = catalog
+        self.workers = {}
+        self.slots = asyncio.Semaphore(4)
+        self.closing = False
+        self.observer = None
+
+    async def start(self):
+        self.closing = False
+        self.observer = asyncio.create_task(self.check_revocations())
+        for job in self.jobs.pending():
+            owner, identifier = job["owner"], job["id"]
+            if job["state"] == "running":
+                # A remote operation could have succeeded despite losing its response.
+                self.jobs.move(
+                    owner, identifier, ("running",), "interrupted", error="check_before_retry"
+                )
+            elif job["state"] == "queued":
+                self.schedule(owner, identifier)
+
+    async def stop(self):
+        self.closing = True
+        if self.observer:
+            self.observer.cancel()
+            await asyncio.gather(self.observer, return_exceptions=True)
+        workers = list(self.workers.values())
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+
+    async def check_revocations(self):
+        # The operator can revoke a pairing from a separate process via the CLI.
+        while True:
+            await asyncio.sleep(2)
+            for owner, identifier in list(self.workers):
+                job = self.jobs.get(owner, identifier)
+                if not self.jobs.allowed(owner, job["action"]):
+                    await self.cancel(owner, identifier)
+
+    def schedule(self, owner, identifier):
+        key = (owner, identifier)
+        if self.closing or key in self.workers:
+            return
+        worker = asyncio.create_task(self.run(owner, identifier))
+        self.workers[key] = worker
+        worker.add_done_callback(lambda _: self.workers.pop(key, None))
+
+    async def submit(self, client, request):
+        body = request.model_dump(mode="json")
+        owner = client["id"]
+        existing = self.jobs.existing(owner, body)
+        if existing:
+            return existing
+        if request.project and request.project not in self.settings.projects:
+            raise HTTPException(403, "project_not_granted")
+        if request.intent == "chat" and request.ref:
+            raise HTTPException(422, "invalid_intent")
+        snapshot = await self.catalog.snapshot(client["grants"]) if request.intent == "auto" else []
+        try:
+            plan = await execution.ruby(
+                "planner.rb", {**body, "grants": client["grants"], "sessions": snapshot}
+            )
+        except (execution.ExecutionError, ValueError, TimeoutError) as exc:
+            raise HTTPException(503, "planner_unavailable") from exc
+        if plan["action"] == "blocked":
+            raise HTTPException(403 if plan["reason"] == "not_granted" else 409, plan["reason"])
+        action = plan["action"]
+        if action not in ("chat", "resume") or action not in client["grants"]:
+            raise HTTPException(403, "not_granted")
+        session = None
+        if action == "resume":
+            session = self.catalog.entries.get(plan.get("ref"))
+            if not session or "sessions" not in client["grants"]:
+                raise HTTPException(409, "session_missing")
+            if request.project and session.project != request.project:
+                raise HTTPException(409, "session_changed")
+            planned = next((s for s in snapshot if s["ref"] == session.ref), None)
+            if not planned or session.updated != planned["updated"]:
+                raise HTTPException(409, "session_changed")
+        job = self.jobs.insert(owner, body, plan, session)
+        if job["state"] == "queued":
+            self.schedule(owner, job["id"])
+        return job
+
+    async def cancel(self, owner, identifier):
+        job = self.jobs.get(owner, identifier)
+        if job["state"] not in ACTIVE:
+            return job
+        worker = self.workers.get((owner, identifier))
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        self.jobs.move(owner, identifier, ACTIVE, "cancelled")
+        return self.jobs.get(owner, identifier)
+
+    async def revoke(self, owner):
+        for job in self.jobs.pending(owner):
+            await self.cancel(owner, job["id"])
+
+    async def execute(self, job):
+        owner, action = job["owner"], job["action"]
+        if action not in capabilities(self.settings) or not self.jobs.allowed(owner, action):
+            raise execution.ExecutionError("not_granted")
+        if action == "chat":
+            return await execution.chat(self.settings, owner, job["thread"], job["prompt"])
+        ref = job["ref"]
+        current = (await self.catalog.refresh(force=True)).get(ref)
+        if not current or current.updated != job["snapshot"] or current.project != job["project"]:
+            raise execution.ExecutionError("session_changed")
+        if not current.public(True, ref in self.catalog.active)["resumable"]:
+            raise execution.ExecutionError("session_busy")
+        self.catalog.active.add(ref)
+        try:
+            return await execution.resume(current, job["prompt"])
+        finally:
+            self.catalog.active.discard(ref)
+            self.catalog.scanned = 0
+
+    async def run(self, owner, identifier):
+        key = (owner, identifier)
+        async with self.slots:
+            if not self.jobs.move(*key, ("queued",), "running"):
+                return
+            try:
+                job = self.jobs.get(*key)
+                result, tokens = await self.execute(job)
+                self.jobs.move(*key, ("running",), "completed", result=result, tokens=tokens)
+            except asyncio.CancelledError:
+                state = "interrupted" if self.closing else "cancelled"
+                self.jobs.move(*key, ("running",), state, error="check_before_retry")
+                raise
+            except (execution.ExecutionError, TimeoutError) as exc:
+                code = "timeout" if isinstance(exc, TimeoutError) else str(exc)
+                self.jobs.move(*key, ("running",), "failed", error=code)
+            except Exception as exc:
+                log.warning("Task failed with %s", type(exc).__name__)
+                self.jobs.move(*key, ("running",), "failed", error="execution_failed")
+
+
+def engine(request: Request) -> Engine:
+    return request.app.state.engine
+
+
+@router.post("/api/tasks")
+async def submit(body: Submission, runner=Depends(engine), client=Depends(authenticated)):
+    return public(await runner.submit(client, body))
+
+
+@router.get("/api/tasks")
+def history(
+    thread: UUID | None = None,
+    before: float = 1e15,
+    limit: int = Query(40, ge=1, le=100),
+    runner=Depends(engine),
+    client=Depends(authenticated),
+):
+    return runner.jobs.history(client["id"], str(thread) if thread else None, before, limit)
+
+
+@router.get("/api/tasks/{identifier}")
+def task(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
+    return public(runner.jobs.get(client["id"], str(identifier)))
+
+
+@router.post("/api/tasks/{identifier}/approve")
+async def approve(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
+    owner, item = client["id"], str(identifier)
+    job = runner.jobs.get(owner, item)
+    if job["action"] not in client["grants"]:
+        raise HTTPException(403, "not_granted")
+    if runner.jobs.move(owner, item, ("waiting",), "queued"):
+        runner.schedule(owner, item)
+    return public(runner.jobs.get(owner, item))
+
+
+@router.post("/api/tasks/{identifier}/cancel")
+async def cancel(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
+    return public(await runner.cancel(client["id"], str(identifier)))
+
+
+@router.get("/api/events")
+def events(after: int = Query(0, ge=0), runner=Depends(engine), client=Depends(authenticated)):
+    return runner.jobs.events(client["id"], after)

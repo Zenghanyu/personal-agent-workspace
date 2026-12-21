@@ -2,6 +2,7 @@
 
 import platform
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psutil
@@ -15,6 +16,8 @@ from .config import Settings
 from .identity import Store
 from .sessions import Catalog
 from .sessions import router as sessions_router
+from .tasks import Engine
+from .tasks import router as task_router
 
 
 class PairRequest(BaseModel):
@@ -23,12 +26,22 @@ class PairRequest(BaseModel):
 
 
 def create_app(home: Path, settings: Settings):
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(app):
+        await app.state.engine.start()
+        try:
+            yield
+        finally:
+            await app.state.engine.stop()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     store = Store(home)
     app.state.store = store
     app.state.settings = settings
     app.state.catalog = Catalog(settings)
+    app.state.engine = Engine(store, settings, app.state.catalog)
     app.include_router(sessions_router)
+    app.include_router(task_router)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -56,8 +69,9 @@ def create_app(home: Path, settings: Settings):
         return dict(device=settings.id, **registration)
 
     @app.delete("/api/pair", status_code=204)
-    def forget(client=Depends(authenticated)):
+    async def forget(client=Depends(authenticated)):
         store.revoke(client["id"])
+        await app.state.engine.revoke(client["id"])
         return Response(status_code=204)
 
     @app.get("/api/status")

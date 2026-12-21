@@ -26,7 +26,9 @@ module Workspace
       return blocked("invalid_mode") unless MODES.include?(@mode)
       return blocked("empty_prompt") if @prompt.empty?
 
-      if @request["ref"] || @prompt.match?(CONTINUE)
+      if @request["intent"] == "chat"
+        authorize("chat")
+      elsif @request["ref"] || @prompt.match?(CONTINUE)
         resume
       else
         authorize("chat")
