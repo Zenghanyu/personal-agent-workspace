@@ -3,31 +3,16 @@
 import argparse
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 
 import qrcode
 import uvicorn
 
+from .access import capabilities
 from .api import create_app
 from .config import Settings, tailnet_ip
 from .identity import Store, certificate
-
-
-def capabilities(settings):
-    grants = {"sessions", "files", "upload"}
-    if settings.gateway:
-        grants.add("chat")
-    if settings.resume:
-        grants.add("resume")
-    if settings.terminal and shutil.which("tmux"):
-        grants.add("terminal")
-    if settings.capture:
-        grants.add("screen")
-    if settings.previews:
-        grants.add("preview")
-    return grants
 
 
 def main():

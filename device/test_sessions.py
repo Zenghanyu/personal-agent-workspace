@@ -1,0 +1,147 @@
+import json
+import os
+import sqlite3
+import time
+import unittest
+import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from device.api import create_app
+from device.config import Settings
+from device.sessions import COMMANDS, latest_state, scan
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.project = self.root / "allowed"
+        self.project.mkdir()
+        self.settings = Settings(
+            directory=self.root / "files", projects={"mobile": self.project}, resume=True
+        )
+        self.roots = {
+            name: self.root / name for name in ("Codex", "Claude Code", "OMP", "DeepSeek Harness")
+        }
+        for root in self.roots.values():
+            root.mkdir()
+
+    def write(self, agent, name, *rows):
+        path = self.roots[agent] / (name + ".jsonl")
+        path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        os.utime(path, (time.time() - 15,) * 2)
+        return path
+
+    def create_sessions(self):
+        for origin in ("codex_cli_rs", "Codex Desktop"):
+            self.write(
+                "Codex",
+                origin,
+                dict(
+                    type="session_meta",
+                    payload=dict(id=str(uuid.uuid4()), originator=origin, cwd=str(self.project)),
+                ),
+                dict(
+                    type="event_msg", payload=dict(type="task_complete", last_agent_message="classified")
+                ),
+            )
+        self.write(
+            "Claude Code",
+            "c",
+            dict(
+                type="assistant",
+                cwd=str(self.project),
+                sessionId=str(uuid.uuid4()),
+                message=dict(stop_reason="end_turn", content="classified"),
+            ),
+        )
+        self.write(
+            "OMP",
+            "o",
+            dict(type="session", id="omp-session", cwd=str(self.project)),
+            dict(type="message", message=dict(role="assistant", stopReason="stop", text="classified")),
+        )
+        self.write(
+            "DeepSeek Harness",
+            "session.v3",
+            dict(type="session", id="dsh-a", cwd=str(self.project)),
+            dict(type="turn/end"),
+        )
+
+    def test_grants_and_discovery(self):
+        self.create_sessions()
+        api = create_app(self.root, self.settings)
+        with (
+            patch("device.catalog.roots", return_value=self.roots),
+            patch("shutil.which", return_value="agent"),
+            TestClient(api) as client,
+        ):
+            for grants in (["files"], ["sessions"], ["sessions", "resume"]):
+                invite = api.state.store.invite(self.settings, grants)
+                token = api.state.store.enroll(invite["code"], "phone")["token"]
+                r = client.get("/api/sessions", headers={"Authorization": f"Bearer {token}"})
+                if "sessions" not in grants:
+                    self.assertEqual(r.status_code, 403)
+                    continue
+                self.assertEqual(r.status_code, 200)
+                self.assertNotIn(str(self.project), r.text)
+                self.assertNotIn("classified", r.text)
+                self.assertNotIn("omp-session", r.text)
+                sessions = r.json()["sessions"]
+                self.assertCountEqual([s["tool"] for s in sessions], COMMANDS)
+                self.assertTrue(all(s["resumable"] == ("resume" in grants) for s in sessions))
+                self.assertTrue(all(s["project"] == "mobile" for s in sessions))
+            self.settings.resume = False
+            self.assertNotIn(
+                "resume",
+                client.get("/api/status", headers={"Authorization": f"Bearer {token}"}).json()["grants"],
+            )
+
+    def test_busy_and_unknown(self):
+        self.assertEqual(latest_state("OMP", [dict(type="message", message=dict(role="user"))]), "busy")
+        self.assertEqual(
+            latest_state("Codex App", [dict(type="event_msg", payload=dict(type="task_started"))]),
+            "busy",
+        )
+        self.assertEqual(latest_state("DeepSeek Harness", [dict(type="turn/start")]), "busy")
+        self.assertEqual(
+            latest_state("Claude Code", [dict(type="assistant", message=dict(stop_reason="tool_use"))]),
+            "busy",
+        )
+        self.assertEqual(latest_state("Claude Code", []), "unknown")
+        self.create_sessions()
+        os.utime(self.roots["OMP"] / "o.jsonl", None)
+        record = next(s for s in scan(self.settings, self.roots).values() if s.tool == "OMP")
+        self.assertFalse(record.public(True)["resumable"])
+
+    def test_outside_project_and_option_injection(self):
+        other = self.root / "other"
+        other.mkdir()
+        link = self.project / "escape"
+        link.symlink_to(other, target_is_directory=True)
+        for index, (identifier, cwd) in enumerate(
+            [("id1", other), ("id2", link), ("--help", self.project)]
+        ):
+            self.write("OMP", f"o{index}", dict(type="session", id=identifier, cwd=str(cwd)))
+        self.assertEqual(scan(self.settings, self.roots), {})
+
+    def test_sqlite_segments(self):
+        root = self.roots["DeepSeek Harness"] / ".segments"
+        root.mkdir()
+        db = sqlite3.connect(root / "sessions.sqlite")
+        db.executescript("""
+            CREATE TABLE sessions(session_id, cwd, created_at, parent_session, last_opened_at, head_segment_id);
+            CREATE TABLE events(segment_id, seq, type, time);
+            INSERT INTO events VALUES (2,1,'turn/start',2000),(2,2,'turn/end',3000),(3,3,'turn/start',5000);
+        """)
+        db.execute("INSERT INTO sessions VALUES ('dsh-id',?,1000,NULL,0,2)", (str(self.project),))
+        db.commit()
+        db.close()
+        (session,) = scan(self.settings, self.roots).values()
+        self.assertEqual(session.state, "idle")
+        self.assertEqual(session.updated, 3)

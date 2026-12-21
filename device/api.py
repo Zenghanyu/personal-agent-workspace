@@ -10,8 +10,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from .access import authenticated
 from .config import Settings
 from .identity import Store
+from .sessions import Catalog
+from .sessions import router as sessions_router
 
 
 class PairRequest(BaseModel):
@@ -19,27 +22,13 @@ class PairRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
-def authenticated(request: Request):
-    client = request.app.state.store.authenticate(request.headers.get("authorization"))
-    if not client:
-        raise HTTPException(401, "pairing_required")
-    return client
-
-
-def requires(grant):
-    def check(client=Depends(authenticated)):
-        if grant not in client["grants"]:
-            raise HTTPException(403, "permission_denied")
-        return client
-
-    return check
-
-
 def create_app(home: Path, settings: Settings):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     store = Store(home)
     app.state.store = store
     app.state.settings = settings
+    app.state.catalog = Catalog(settings)
+    app.include_router(sessions_router)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
