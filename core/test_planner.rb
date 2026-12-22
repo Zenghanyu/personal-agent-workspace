@@ -49,6 +49,31 @@ class PlannerTest < Minitest::Test
     assert_empty Workspace::Planner.matching_names(%w[web Mac], "webkit machine sample-web")
   end
 
+  def test_busy_identity_is_available_only_in_an_eligible_preview
+    @recent.merge!("state" => "busy", "resumable" => false, "canWaitForIdle" => true)
+    expected = { "action" => "blocked", "reason" => "session_busy" }
+    assert_equal expected, plan
+    assert_equal expected, plan("继续", "preview" => true, "grants" => ["chat"])
+    assert_equal expected.merge("busyRef" => "abc"), plan("继续", "preview" => true)
+    assert_equal "def", plan("继续 OMP", "preview" => true)["ref"]
+    @older["updated"] = 495
+    assert_equal({ "action" => "blocked", "reason" => "ambiguous_session" }, plan("继续", "preview" => true))
+    @recent["canWaitForIdle"] = false
+    assert_equal expected, plan("继续 Codex", "preview" => true)
+  end
+
+  def test_tool_ambiguity_does_not_select_the_latest_or_an_unrelated_tool
+    ["继续 Codex 和 OMP", "Continue Codex App and Codex CLI", "继续ClaudeCode和OMP"].each do |prompt|
+      assert_equal "ambiguous_tool", plan(prompt)["reason"]
+    end
+    assert_equal "abc", plan("继续 Codex")["ref"]
+    assert_equal "def", plan("继续 Oh My Pi")["ref"]
+    assert_empty Workspace::Planner.matching_tools("omp-server app_codex mydsh example")
+    assert_equal ["DeepSeek Harness"], Workspace::Planner.matching_tools("继续 DeepSeek Harness")
+    assert_equal ["Codex CLI"], Workspace::Planner.matching_tools("继续Codex命令行")
+    assert_equal ["Claude Code"], Workspace::Planner.matching_tools("继续ClaudeCode")
+  end
+
   def test_grants_bound_all_modes
     assert_equal "chat", plan("继续聊天", "intent" => "chat")["action"]
     assert plan("继续", "mode" => "assisted")["approval"]

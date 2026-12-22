@@ -75,8 +75,7 @@ module Workspace
     end
 
     def candidate(text)
-      tools = Planner::TOOLS.select { |_, regex| regex.match?(text) }.keys
-      tools = ["Codex App", "Codex CLI"] if tools.empty? && text.match?(/codex/i)
+      tools = Planner.matching_tools(text)
       tools << "OpenClaw" if text.match?(ASSISTANT)
       projects = matching_names("project", text)
       devices = matching_names("device", text)

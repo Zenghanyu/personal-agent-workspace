@@ -50,6 +50,7 @@ class Candidate(BaseModel):
     project: str = Field(max_length=255)
     updated: float = Field(ge=0, allow_inf_nan=False)
     resumable: bool
+    canWaitForIdle: StrictBool = False
 
 
 class Routing(BaseModel):
@@ -63,7 +64,9 @@ async def route(body: Routing, client=Depends(authenticated)):
     if not {"chat", "sessions"}.intersection(client["grants"]):
         raise HTTPException(403, "not_granted")
     try:
-        return await execution.ruby("planner.rb", {**body.model_dump(), "grants": ["chat", "resume"]})
+        return await execution.ruby(
+            "planner.rb", {**body.model_dump(), "grants": ["chat", "resume"], "preview": True}
+        )
     except (execution.ExecutionError, ValueError, TimeoutError) as exc:
         raise HTTPException(503, "planner_unavailable") from exc
 

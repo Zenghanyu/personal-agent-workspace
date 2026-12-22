@@ -123,6 +123,32 @@ class TaskTests(unittest.TestCase):
             self.client.post("/api/tasks", json=request(ref=candidate["ref"])).status_code, 409
         )
 
+    def test_busy_preview_identifies_a_candidate_but_cannot_grant_or_enqueue(self):
+        candidate = dict(
+            ref="b" * 32, tool="OMP", state="busy", project="example", updated=200, resumable=False
+        )
+        _, self.client.headers["Authorization"] = self.login("chat")
+
+        def preview(*rows):
+            return self.client.post("/api/route", json=dict(prompt="继续 OMP", sessions=rows))
+
+        self.assertEqual(preview(candidate).json(), {"action": "blocked", "reason": "session_busy"})
+        waiting = dict(candidate, canWaitForIdle=True)
+        idle = dict(candidate, state="idle", updated=100, ref="a" * 32, resumable=True)
+        self.assertEqual(
+            preview(idle, waiting).json(),
+            {"action": "blocked", "reason": "session_busy", "busyRef": candidate["ref"]},
+        )
+        self.assertEqual(
+            preview(waiting, dict(idle, updated=199)).json(),
+            {"action": "blocked", "reason": "ambiguous_session"},
+        )
+        self.assertEqual(preview(dict(waiting, canWaitForIdle="true")).status_code, 422)
+        self.assertEqual(self.client.get("/api/tasks").json(), [])
+        self.assertEqual(
+            self.client.post("/api/tasks", json=request(ref=candidate["ref"])).status_code, 409
+        )
+
     def test_assisted_custom_and_scope(self):
         waiting = self.submit(mode="assisted")
         self.assertEqual(waiting["state"], "waiting")
