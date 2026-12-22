@@ -11,6 +11,8 @@ def capabilities(settings):
     grants = {"sessions"}
     if settings.projects:
         grants.add("review")
+    if settings.previews or settings.web_projects:
+        grants.add("preview")
     if settings.gateway:
         grants.add("chat")
     if settings.resume and settings.projects:

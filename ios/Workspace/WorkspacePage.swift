@@ -60,6 +60,11 @@ struct DeviceTools: View {
 
     var body: some View {
         Section("远程工作") {
+            if grants.contains("preview") {
+                NavigationLink { ProjectSites(device: device) } label: {
+                    Label("网页预览", systemImage: "safari")
+                }
+            }
             if grants.contains("screen") {
                 NavigationLink { ScreenPage(device: device) } label: {
                     Label("实时屏幕", systemImage: "display")

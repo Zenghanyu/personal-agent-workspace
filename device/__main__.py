@@ -40,6 +40,10 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    web = commands.add_parser("web", help="Manage explicit loopback web previews")
+    web.add_argument("operation", choices=["add", "discover", "remove", "list"])
+    web.add_argument("name", nargs="?")
+    web.add_argument("port", nargs="?", type=int)
     revoke = commands.add_parser("revoke")
     revoke.add_argument("id")
     edit = commands.add_parser(
@@ -83,7 +87,27 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
-    if args.action == "clients":
+    if args.action == "web":
+        previews = dict(settings.previews)
+        projects = set(settings.web_projects)
+        if args.operation == "list":
+            print(json.dumps(dict(previews=previews, discover=sorted(projects)), ensure_ascii=False))
+            return
+        if not args.name or (args.operation == "add") != (args.port is not None):
+            parser.error("Use web add NAME PORT, web discover PROJECT or web remove NAME")
+        if args.operation == "add":
+            previews[args.name] = f"http://127.0.0.1:{args.port}"
+        elif args.operation == "discover":
+            projects.add(args.name)
+        else:
+            projects.discard(args.name)
+            previews.pop(args.name, None)
+        try:
+            settings.replace(home, previews=previews, web_projects=sorted(projects))
+        except ValueError:
+            parser.error("Check the web port, authorized project name and current configuration")
+        print("Restart this Workspace node to apply the updated web list.")
+    elif args.action == "clients":
         print(json.dumps(store.clients(), indent=2, ensure_ascii=False))
     elif args.action == "revoke":
         if not store.revoke(args.id):

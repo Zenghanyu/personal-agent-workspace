@@ -18,6 +18,7 @@
 - [私网与 Clash TUN 共存](docs/networking.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
 - [Mac 只读实时屏幕](docs/screen.md)
+- [项目网页预览与服务发现](docs/web.md)
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 
 ## 开发预览

@@ -28,6 +28,8 @@ from .terminal import Terminals
 from .terminal import router as terminal_router
 from .uploads import Uploads
 from .uploads import router as upload_router
+from .web import Preview
+from .web import router as web_router
 
 
 class PairRequest(BaseModel):
@@ -58,6 +60,8 @@ def create_app(home: Path, settings: Settings):
     app.state.deliveries = Deliveries(settings.directory)
     app.state.uploads = Uploads(store, app.state.deliveries)
     app.state.viewing = asyncio.Lock()
+    app.state.preview = Preview(settings)
+    app.include_router(web_router)
     app.include_router(screen_router)
     app.include_router(review_router)
     app.include_router(upload_router)

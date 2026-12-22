@@ -4,7 +4,9 @@ import ipaddress
 import json
 import os
 import platform
+import re
 import subprocess
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -23,6 +25,7 @@ class Settings(BaseModel):
     directory: Path = Field(default_factory=lambda: Path.home() / ".paw" / "deliveries")
     projects: dict[str, Path] = Field(default_factory=dict)
     previews: dict[str, str] = Field(default_factory=dict)
+    web_projects: list[str] = Field(default_factory=list, max_length=32)
     gateway: Path | None = None
     capture: Path | None = None
     terminal: bool = False
@@ -43,6 +46,18 @@ class Settings(BaseModel):
                 raise ValueError("A forwarded node must listen only on loopback")
             if ipaddress.IPv4Address(self.via_host) not in ipaddress.IPv4Network("100.64.0.0/10"):
                 raise ValueError("The relay must be the host's Tailscale IPv4 address")
+        if len(self.previews) > 48 or not set(self.web_projects) <= self.projects.keys():
+            raise ValueError("Web discovery requires an authorized project")
+        for name, origin in self.previews.items():
+            if not name.strip() or len(name) > 80 or not name.isprintable():
+                raise ValueError("Use a short display name")
+            match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{3,4})", origin)
+            if (
+                not match
+                or not 1024 <= int(match.group(1)) <= 65535
+                or int(match.group(1)) in (self.port, 18789)
+            ):
+                raise ValueError("Use a fixed loopback web port, separate from Workspace and OpenClaw")
         return self
 
     @property
@@ -58,6 +73,23 @@ class Settings(BaseModel):
         with (home / "config.json").open("x") as file:
             json.dump(self.model_dump(mode="json"), file, indent=2, ensure_ascii=False)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def replace(self, home: Path, **changes):
+        """Validate the entire configuration before atomically publishing local edits."""
+        ensure_private(home)
+        new = Settings.model_validate({**self.model_dump(), **changes})
+        path = home / "config.json"
+        if path.is_symlink() or self != Settings.load(home):
+            raise ValueError("Configuration changed, reload before updating")
+        with tempfile.NamedTemporaryFile("w", dir=home, encoding="utf-8", delete=False) as output:
+            output.write(new.model_dump_json(indent=2))
+            output.flush()
+            os.fsync(output.fileno())
+        try:
+            os.replace(output.name, path)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
+        return new
 
 
 def ensure_private(home: Path):
