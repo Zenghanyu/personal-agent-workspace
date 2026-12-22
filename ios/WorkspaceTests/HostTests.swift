@@ -1,16 +1,20 @@
 import XCTest
 @testable import Workspace
 
-#if targetEnvironment(simulator)
 func disposableInvite(_ file: String) throws -> Invitation {
     let source = URL.cachesDirectory.appending(path: file)
     guard FileManager.default.fileExists(atPath: source.path) else {
-        throw XCTSkip("Optional live test requires \(file) for an isolated loopback node")
+        throw XCTSkip("Optional live test requires a disposable node invitation in \(file)")
     }
     let data = try Data(contentsOf: source)
     try FileManager.default.removeItem(at: source)
     let invite = try Invitation.parse(String(decoding: data, as: UTF8.self))
-    guard try invite.address.checkedURL().host == "127.0.0.1" else { throw NodeError.invite }
+    let host = try invite.address.checkedURL().host
+    #if targetEnvironment(simulator)
+    guard host == "127.0.0.1" else { throw NodeError.invite }
+    #else
+    guard host?.hasPrefix("100.") == true else { throw NodeError.invite }
+    #endif
     return invite
 }
 
@@ -59,4 +63,3 @@ final class HostTests: XCTestCase {
         try await fleet.unpair(device)
     }
 }
-#endif

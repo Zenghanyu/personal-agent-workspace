@@ -7,7 +7,6 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(WindowSize(cols: -1, rows: 5000), WindowSize(cols: 10, rows: 200))
     }
 
-    #if targetEnvironment(simulator)
     func testMacPTY() async throws { try await exercise("WorkspaceMacPTY.json") }
     func testLinuxPTY() async throws { try await exercise("WorkspaceLinuxPTY.json") }
 
@@ -100,5 +99,4 @@ final class TerminalTests: XCTestCase {
             if received.count > 256 * 1024 { throw NodeError.reply }
         }
     }
-    #endif
 }
