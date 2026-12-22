@@ -38,7 +38,26 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace.tests
         SWIFT_VERSION: "5.0"
+  WorkspaceUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [WorkspaceUITests]
+    dependencies:
+      - target: Workspace
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace.uitests
+        TEST_TARGET_NAME: Workspace
+        SWIFT_VERSION: "5.0"
 schemes:
+  WorkspaceUI:
+    build:
+      targets:
+        Workspace: all
+    test:
+      targets:
+        - WorkspaceUITests
   Workspace:
     build:
       targets:
