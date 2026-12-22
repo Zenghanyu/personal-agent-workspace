@@ -69,6 +69,7 @@ class Plan(Schema):
     title: str = Field(min_length=1, max_length=80)
     steps: list[Step] = Field(min_length=2, max_length=MAX_STEPS)
     hours: StrictInt = Field(default=6, ge=1, le=24)
+    startAt: StrictInt | None = Field(default=None, gt=0, lt=2**53)
 
     @field_validator("title")
     @classmethod
@@ -179,6 +180,9 @@ class Board:
                 phase TEXT NOT NULL,created REAL NOT NULL,expires REAL NOT NULL,updated REAL NOT NULL
             );
             CREATE INDEX IF NOT EXISTS plan_by_user ON plans(owner,created);
+            CREATE TABLE IF NOT EXISTS plan_schedule(
+                plan TEXT PRIMARY KEY, start_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS plan_steps(
                 id TEXT PRIMARY KEY, plan TEXT NOT NULL, ordinal INTEGER NOT NULL,
                 target TEXT NOT NULL, lane TEXT NOT NULL, proof TEXT UNIQUE NOT NULL,
@@ -230,6 +234,11 @@ class Board:
             (time.time(), key),
         )
 
+    @staticmethod
+    def start_at(db, key):
+        row = db.execute("SELECT start_at FROM plan_schedule WHERE plan=?", (key,)).fetchone()
+        return row[0] if row else None
+
     def advance(self, db, plan):
         key = plan["id"]
         phase = plan["phase"]
@@ -251,7 +260,8 @@ class Board:
         elif states == {"completed"}:
             phase = "completed"
         elif phase == "linking" and "pending" not in states:
-            phase = "running"
+            if now >= (self.start_at(db, key) or 0):
+                phase = "running"
         self.phase(db, key, phase)
         return phase
 
@@ -295,12 +305,14 @@ class Board:
             phase=phase,
             created=plan["created"],
             expires=plan["expires"],
+            startAt=self.start_at(db, plan["id"]),
             steps=tasks,
         )
 
     def create(self, owner, plan):
         now = time.time()
-        fingerprint = digest(plan.model_dump())
+        # Preserve pre-scheduling fingerprints so a retried request stays idempotent.
+        fingerprint = digest(plan.model_dump(exclude={"startAt"} if plan.startAt is None else set()))
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self.require(db, owner)
@@ -309,6 +321,9 @@ class Board:
                 if old["owner"] != owner or old["fingerprint"] != fingerprint:
                     raise HTTPException(409, "id_already_used")
                 return self.show(db, old)
+            expires = now + 3600 * plan.hours
+            if plan.startAt is not None and not now < plan.startAt <= expires - 300:
+                raise HTTPException(409, "invalid_start_time")
             existing = db.execute(
                 """SELECT * FROM plans WHERE owner=? AND phase NOT IN
                         ('cancelled','completed','expired')""",
@@ -319,8 +334,10 @@ class Board:
             try:
                 db.execute(
                     "INSERT INTO plans VALUES(?,?,?,?,'draft',?,?,?)",
-                    (plan.id, owner, plan.title, fingerprint, now, now + 3600 * plan.hours, now),
+                    (plan.id, owner, plan.title, fingerprint, now, expires, now),
                 )
+                if plan.startAt is not None:
+                    db.execute("INSERT INTO plan_schedule VALUES(?,?)", (plan.id, plan.startAt))
                 for pos, step in enumerate(plan.steps):
                     db.execute(
                         """INSERT INTO plan_steps(id,plan,ordinal,target,lane,proof,tool,project,
@@ -440,6 +457,8 @@ class Board:
                 return reply("discard")
             if phase != "running" or state not in {"ready", "starting"}:
                 return reply("hold")
+            if time.time() < (self.start_at(db, pulse.plan) or 0):
+                return reply("hold")
             rows = self.rows(db, pulse.plan)
             done = {item["id"] for item in rows if item["state"] == "completed"}
             if not set(json.loads(row["parents"])) <= done:
@@ -465,6 +484,7 @@ class Board:
                 (now - 30 * 86400,),
             )
             db.execute("DELETE FROM plans WHERE expires<?", (now - 30 * 86400,))
+            db.execute("DELETE FROM plan_schedule WHERE plan NOT IN (SELECT id FROM plans)")
 
 
 class Control(Schema):

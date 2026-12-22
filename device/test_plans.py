@@ -92,6 +92,68 @@ class PlanTests(unittest.TestCase):
         )
         return self.board.pulse(self.secrets[index], req).order
 
+    def test_scheduled_board_persists_and_checks_dependencies_after_pause(self):
+        start_at = int(time.time()) + 3600
+        self.plan["startAt"] = start_at
+        self.assertEqual(self.create()["startAt"], start_at)
+        self.assertEqual(self.control("start")["phase"], "linking")
+        self.assertEqual([self.pulse(i) for i in range(3)], ["hold"] * 3)
+        self.board = create_app(self.root, self.config).state.board
+        with patch("device.plans.time.time", return_value=start_at - 1):
+            self.assertEqual(self.pulse(0), "hold")
+            self.assertEqual(self.control("pause")["phase"], "paused")
+        with patch("device.plans.time.time", return_value=start_at + 1):
+            self.assertEqual(self.pulse(0), "hold")
+            self.assertEqual(self.control("resume")["phase"], "running")
+            self.assertEqual(self.pulse(0), "start")
+            self.assertEqual(self.pulse(1), "start")
+            self.assertEqual(self.pulse(2), "hold")
+            self.pulse(0, "completed")
+            self.pulse(1, "completed")
+            self.assertEqual(self.pulse(2), "start")
+            self.assertEqual(self.create()["startAt"], start_at)
+
+    def test_cancel_before_scheduled_time_discards_all_steps(self):
+        start_at = int(time.time()) + 3600
+        self.plan["startAt"] = start_at
+        self.create()
+        self.control("start")
+        self.assertEqual([self.pulse(i) for i in range(3)], ["hold"] * 3)
+        self.assertEqual(self.control("cancel")["phase"], "cancelled")
+        with patch("device.plans.time.time", return_value=start_at + 1):
+            self.assertEqual([self.pulse(i) for i in range(3)], ["discard"] * 3)
+
+    def test_schedule_window_and_reused_id(self):
+        now = int(time.time())
+        self.plan["hours"] = 1
+        for scheduled, code in ((True, 422), ("later", 422), (now - 1, 409), (now + 3500, 409)):
+            res = self.client.post("/api/plans", json={**self.plan, "startAt": scheduled})
+            self.assertEqual(res.status_code, code)
+        self.plan["startAt"] = now + 600
+        self.create()
+        self.plan["startAt"] += 1
+        self.assertEqual(self.client.post("/api/plans", json=self.plan).status_code, 409)
+
+    def test_executor_waits_even_if_board_releases_early(self):
+        # Simulate an incorrect coordinator clock. The phone supplied an independent time to the worker.
+        expiry = self.create()["expires"]
+        worker = self.app.state.plan_worker
+        start = int(time.time()) + 600
+        body = hold(self.plan, 0, worker.local, self.secrets[0], expiry)
+        body["startAt"] = start
+        self.assertEqual(self.client.post("/api/plan-holds", json=body).status_code, 200)
+        self.pulse(1)
+        self.pulse(2)
+        self.control("start")
+        with worker.db() as db:
+            row = db.execute("select * from plan_holds").fetchone()
+        with patch.object(worker.engine, "submit") as submit:
+            asyncio.run(worker.tick(row))
+            submit.assert_not_awaited()
+            with patch("device.plan_worker.time.time", return_value=start):
+                asyncio.run(worker.tick(row))
+                submit.assert_awaited_once()
+
     def test_start_barrier_parallel_dependencies_and_restart(self):
         created = self.create()
         self.assertEqual(created, self.create())

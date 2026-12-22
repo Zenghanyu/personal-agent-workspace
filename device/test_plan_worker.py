@@ -117,8 +117,13 @@ class LinkedTests(unittest.TestCase):
         )
         (session,) = self.phone.get("/api/sessions").json()["sessions"]
         self.ref = session["ref"]
+        self.prepare_plan()
+
+    def prepare_plan(self, start_at=None):
         targets = [pairing(self.origin, self.local), pairing(self.host, self.cloud)]
         self.plan, tokens = graph(targets, [[], [0]])
+        if start_at is not None:
+            self.plan["startAt"] = start_at
         self.first, self.last = self.plan["steps"]
         self.first.update(tool="OMP", project="QA", lane=lane(self.ref, self.first["id"]))
         outcome = self.control.post("/api/plans", json=self.plan)
@@ -128,6 +133,9 @@ class LinkedTests(unittest.TestCase):
         self.left, self.right = (
             hold(self.plan, i, self.peer.marker, tokens[i], self.expiry) for i in range(2)
         )
+        if start_at is not None:
+            self.assertEqual(outcome.json()["startAt"], start_at)
+            self.left["startAt"] = self.right["startAt"] = start_at
         self.left["task"].update(
             intent="auto", ref=self.ref, project="QA", collect=True, prompt="private coding task"
         )
@@ -158,7 +166,30 @@ class LinkedTests(unittest.TestCase):
         self.assertEqual(self.control.get(self.path).json()["phase"], "draft")
         self.assertEqual(self.phone.get("/api/tasks").json(), [])
         self.assertEqual(self.chats, [])
-        self.assertEqual(self.order("start")["phase"], "running")
+        expected = "linking" if "startAt" in self.plan else "running"
+        self.assertEqual(self.order("start")["phase"], expected)
+
+    def test_scheduled_two_node_release_survives_restart_and_phone_disconnect(self):
+        self.assertTrue(self.phone.get("/api/status").json()["planScheduling"])
+        self.assertTrue(self.control.get("/api/status").json()["planScheduling"])
+        self.order("cancel")
+        start = int(time.time()) + 3600
+        self.prepare_plan(start)
+        self.register()
+        self.assertGreater(self.worker.next[self.first["id"]] - time.monotonic(), 20)
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        with patch("device.plans.time.time", return_value=start - 1):
+            self.step(worker, self.remote)
+            self.assertEqual(self.chats, [])
+            self.assertIsNone(worker.job(self.local, self.first["id"], 1))
+            self.assertLessEqual(worker.next[self.first["id"]] - time.monotonic(), 3)
+        with patch("device.plans.time.time", return_value=start):
+            self.step(self.remote, worker)
+            self.assertEqual(self.chats, [])
+            self.assertEqual(worker.job(self.local, self.first["id"], 1)["state"], "completed")
+            self.step(worker, self.remote, self.remote)
+            self.assertEqual(self.chats, ["sample task 1"])
+            self.assertEqual(self.control.get(self.path).json()["phase"], "completed")
 
     def test_two_node_restart_delivery_and_completion(self):
         self.assertEqual(self.phone.get("/api/status").json()["planTargets"], [self.peer.marker])

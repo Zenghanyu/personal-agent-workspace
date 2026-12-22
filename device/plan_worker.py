@@ -10,7 +10,7 @@ from uuid import UUID
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import Field, model_validator
+from pydantic import Field, StrictInt, model_validator
 
 from .access import authenticated, capabilities
 from .cache_peers import CachePeer
@@ -89,11 +89,14 @@ class Hold(Schema):
     coordinator: Hash
     token: Hash = Field(repr=False)
     expires: float = Field(allow_inf_nan=False)
+    startAt: StrictInt | None = Field(default=None, gt=0, lt=2**53)
     tool: Tool
     task: Submission = Field(repr=False)
 
     @model_validator(mode="after")
     def exact(self):
+        if self.startAt is not None and self.startAt > self.expires - 300:
+            raise ValueError("Scheduled step outside plan lifetime")
         job = self.task
         if job.id.version != 4 or job.thread != job.id:
             raise ValueError("Each step needs its own thread")
@@ -103,6 +106,10 @@ class Hold(Schema):
         elif job.intent != "auto" or not job.ref or not job.project:
             raise ValueError("Expected exact resume")
         return self
+
+    def payload(self):
+        # Old sealed assignments did not include a scheduling field.
+        return self.model_dump(mode="json", exclude={"startAt"} if self.startAt is None else set())
 
     @property
     def id(self):
@@ -201,7 +208,7 @@ class PlanWorker:
             raise HTTPException(403, "untrusted_coordinator")
         if not time.time() < request.expires <= time.time() + 86400 + 90:
             raise HTTPException(409, "plan_expired")
-        payload = request.model_dump(mode="json")
+        payload = request.payload()
         fingerprint = digest(payload)
         with self.db() as db:
             self.authorized(db, owner, request)
@@ -246,7 +253,7 @@ class PlanWorker:
         if (
             raw["owner"] != row["owner"]
             or job.id != row["step"]
-            or digest(job.model_dump(mode="json")) != row["digest"]
+            or digest(job.payload()) != row["digest"]
         ):
             raise ValueError("Invalid assignment")
         return job
@@ -268,6 +275,8 @@ class PlanWorker:
             try:
                 hold = self.unpack(row)
                 self.authorized(db, job["owner"], hold)
+                if time.time() < (hold.startAt or 0):
+                    return False
             except (OSError, ValueError, InvalidToken, KeyError, TypeError, HTTPException):
                 return False
             if hold.action == "chat" and row["profile"] != self.engine.profiles.version(
@@ -366,6 +375,13 @@ class PlanWorker:
         if decision.order != "start":
             if state in RETRY:
                 self.next[key] = time.monotonic() + 5
+            elif state == "ready" and hold.startAt is not None:
+                # A day-long wait should not require a TLS handshake every three seconds.
+                # Keep checking cancellation and return to the normal rate near release.
+                self.next[key] = time.monotonic() + min(30, max(3, hold.startAt - time.time() - 3))
+            return
+        # The time comes directly from the phone, independent of the board clock.
+        if time.time() < (hold.startAt or 0):
             return
         if decision.attempt == attempt + 1 and state in RETRY:
             attempt = decision.attempt
