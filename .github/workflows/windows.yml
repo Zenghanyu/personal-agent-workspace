@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - 'desktop/**'
+      - 'Workspace.cmd'
       - 'device/*windows*'
       - 'device/terminal.py'
       - 'device/screen.py'
@@ -48,3 +49,9 @@ jobs:
           device.test_uploads.UploadTests.test_grant_removed_while_verifying_before_publication
           device.test_uploads.UploadTests.test_content_integrity_size_and_racing_filename
           device.test_deliveries.DeliveryTests.test_private_resumable_download
+      - name: Check the desktop launcher twice with a fresh isolated environment
+        shell: cmd
+        run: |
+          call Workspace.cmd --check || exit /b 1
+          set PIP_NO_INDEX=1
+          call Workspace.cmd --check || exit /b 1
