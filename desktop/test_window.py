@@ -11,6 +11,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -66,6 +67,118 @@ class WindowTests(unittest.TestCase):
             decoded = zxingcpp.read_barcode(picture.convert("RGB"))
         self.assertIsNotNone(decoded)
         return json.loads(decoded.bytes)
+
+    def idle_button(self):
+        idle = self.win.idle
+        idle.available = True
+        self.enterContext(patch("desktop.awake.supported", return_value=True))
+        mac = SimpleNamespace(platform="darwin")
+        self.enterContext(patch("desktop.awake.sys", mac))
+        self.enterContext(patch("desktop.awake_menu.sys", mac))
+        child = self.enterContext(patch("desktop.awake._MacRequest"))
+        self.assertTrue(idle.isHidden())
+        self.win.connect_button.click()
+        self.settle(1)
+        self.assertTrue(idle.isVisible())
+        child.assert_not_called()
+        return idle, child
+
+    def test_countdown_minimize_expire_manual_end_and_exit(self):
+        idle, child = self.idle_button()
+        idle.choices[8].trigger()
+        child.assert_called_once_with(28800)
+        self.assertTrue(idle.end.isVisible())
+        idle.timer.expires -= 90
+        self.win.tick()
+        self.app.processEvents()
+        self.assertIn("7 小时 59 分钟", idle.text())
+        self.assertGreaterEqual(idle.width(), idle.sizeHint().width())
+        self.win.showMinimized()
+        self.win.tick()
+        child.return_value.stop.assert_not_called()
+        idle.timer.expires -= 28800
+        self.win.tick()
+        self.assertTrue(idle.choices[4].isVisible())
+        self.assertEqual(idle.text(), "防止休眠")
+        child.return_value.stop.assert_called_once()
+        self.win.showNormal()
+        self.win.paired.click()
+        self.settle(3)
+        idle.choices[4].trigger()
+        idle.end.trigger()
+        self.assertEqual(child.return_value.stop.call_count, 2)
+        self.assertTrue(self.node.serving)
+        idle.choices[1].trigger()
+        self.win.close()
+        self.assertEqual(child.return_value.stop.call_count, 3)
+        self.assertFalse(self.node.serving)
+
+    def test_display_sleep_only_on_confirmation_while_valid_and_no_pairing_code(self):
+        idle, child = self.idle_button()
+        with patch("desktop.awake.displaysleep") as display, patch.object(
+            self.win, "confirm", return_value=False
+        ) as confirm:
+            idle.sleep()
+            confirm.assert_not_called()
+            idle.choices[8].trigger()
+            idle.sleep_display.trigger()
+            confirm.assert_called_once()
+            display.assert_not_called()
+            confirm.return_value = True
+            self.scan()
+            self.assertFalse(idle.sleep_display.isEnabled())
+            idle.sleep()
+            display.assert_not_called()
+            self.win.cancel.click()
+            self.settle(1)
+            idle.sleep_display.trigger()
+            display.assert_called_once()
+            display.side_effect = OSError("pmset failure")
+            idle.sleep_display.trigger()
+            self.assertIn("未能关闭显示器", self.win.notice.text())
+            child.return_value.stop.assert_not_called()
+            confirm.side_effect = lambda *_: (idle.stop() or True)
+            idle.sleep_display.trigger()
+            self.assertEqual(display.call_count, 2)
+            child.return_value.stop.assert_called_once()
+
+    def test_failed_request_and_listener_loss_clear_idle_indicator(self):
+        idle, child = self.idle_button()
+        child.side_effect = OSError("unavailable")
+        idle.choices[1].trigger()
+        self.assertIn("未能开启", self.win.notice.text())
+        self.assertIsNone(idle.timer.request)
+        child.side_effect = None
+        idle.choices[1].trigger()
+        self.assertEqual(self.win.notice.text(), "")
+        self.node.server.should_exit = True
+        self.node.thread.join(5)
+        self.win.tick()
+        self.assertTrue(idle.isHidden())
+        self.assertEqual(self.win.badge.text(), "服务已停止")
+        child.return_value.stop.assert_called_once()
+        idle.start(8)
+        self.assertIsNone(idle.timer.request)
+
+    def test_external_listener_never_offers_idle_prevention(self):
+        other = DesktopNode(self.node.home)
+        self.addCleanup(other.close)
+        other.start(name="Existing", role="primary")
+        self.win.close()
+        win = Window(DesktopNode(other.home))
+        self.win = win
+        self.addCleanup(win.close)
+        win.idle.available = True
+        win.show()
+        win.connect_button.click()
+        self.settle(1)
+        self.assertFalse(win.node.owned)
+        self.assertTrue(win.idle.isHidden())
+        with patch.object(win.idle.timer, "start") as start:
+            win.idle.start(1)
+            start.assert_not_called()
+        win.close()
+        self.assertTrue(other.serving)
 
     def test_open_original_node_cancel_check_permissions_and_reconnect(self):
         original = DesktopNode(self.node.home.parent / "原数据目录")

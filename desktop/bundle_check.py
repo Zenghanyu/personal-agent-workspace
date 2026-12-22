@@ -206,6 +206,7 @@ def verify(terminal=False):
         window.show()
         app.processEvents()
         require(not window.grab().isNull() and not home.exists(), "first launch")
+        require(window.idle.isHidden() and window.idle.timer.request is None, "no idle request at launch")
         window.close()
 
         def settings(*args, **kwargs):

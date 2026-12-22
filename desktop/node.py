@@ -175,6 +175,14 @@ class DesktopNode:
     def owned(self):
         return self.server is not None
 
+    @property
+    def serving(self):
+        """This window started the listener and it is still running."""
+        return (
+            self.owned and self.store is not None and not self.server.should_exit
+            and self.thread is not None and self.thread.is_alive()
+        )
+
     def start(self, *, original: OriginalNode | None = None, **options):
         if self.store is not None or self.thread is not None:
             raise SetupError("此窗口已连接。")

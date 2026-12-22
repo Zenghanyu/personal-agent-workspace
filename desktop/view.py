@@ -32,6 +32,11 @@ QPushButton#primary:hover { background: #045448; }
 QPushButton#danger { color: #a83022; }
 QPushButton:focus { border: 1px solid #4d9d92; }
 QPushButton:disabled, QPushButton#primary:disabled { background: #edf0f2; color: #86939c; }
+QMenu#idleMenu { background: white; border: 1px solid #d7dfe3; padding: 6px; }
+QMenu#idleMenu::separator { height: 1px; background: #e2e8ec; margin: 6px 10px; }
+QMenu#idleMenu::item { padding: 8px 12px; border-radius: 5px; }
+QMenu#idleMenu::item:disabled { padding: 3px 12px; color: #576871; }
+QMenu#idleMenu::item:selected:enabled { color: #10614c; background: #e0f3eb; }
 QCheckBox { spacing: 9px; font-size: 15px; padding: 3px 0; }
 QCheckBox:disabled { color: #78878f; }
 QCheckBox::indicator { width: 18px; height: 18px; }

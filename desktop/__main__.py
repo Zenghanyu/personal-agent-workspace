@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop.awake_menu import IdleButton
 from desktop.node import (
     DesktopNode,
     SetupError,
@@ -75,6 +76,8 @@ class Window(QWidget):
         header.addWidget(mark)
         header.addWidget(text("Workspace", "brand"))
         header.addStretch()
+        self.idle = IdleButton(self)
+        header.addWidget(self.idle)
         self.paired = button("已配对的手机", self.show_clients)
         self.paired.hide()
         header.addWidget(self.paired)
@@ -323,6 +326,7 @@ class Window(QWidget):
             self.notice.setText(
                 str(exc) if isinstance(exc, SetupError) else "操作未完成，请检查本机服务和配置后重试。"
             )
+        self.idle.refresh()
 
     def start(self):
         self.node = self.default_node
@@ -390,7 +394,7 @@ class Window(QWidget):
             and node.settings.capture == capture_helper()
         )
         hint = (
-            "请保持窗口开启。退出会停止本次启动的服务。"
+            "窗口可以最小化。退出会停止本次启动的服务。"
             if node.owned
             else "本机服务已在运行。退出窗口不会停止该服务。"
         )
@@ -510,6 +514,10 @@ class Window(QWidget):
         self.tick()
 
     def tick(self):
+        if not self.closing:
+            self.idle.refresh()
+            if not self.job and self.node.owned and not self.node.serving:
+                self.badge.setText("服务已停止")
         if self.pages.currentIndex() != 2 or self.job or self.closing:
             return
         try:
@@ -568,6 +576,7 @@ class Window(QWidget):
         self.closing = True
         self.timer.stop()
         self.work.stop()
+        self.idle.stop()
         self.qr.clear()
         self.pool.shutdown(wait=True)
         self.node.close()
