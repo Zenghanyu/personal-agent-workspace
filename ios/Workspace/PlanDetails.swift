@@ -25,6 +25,11 @@ struct PlanDetails: View {
 
     private var online: Bool { fleet.coordinator?.client == host.client }
     private var visible: Bool { phase == .active && fleet.selection == 3 && online }
+    private var visibleNotice: String? {
+        guard visible, let bark = fleet.online[host.id]?.bark, bark.active,
+              bark.plans?.includes(plan.phase) == true else { return nil }
+        return plan.notice
+    }
     private var liveTargets: Set<String> {
         guard visible else { return [] }
         return Set(plan.steps.compactMap { step in
@@ -64,6 +69,11 @@ struct PlanDetails: View {
                 }
             }
             .refreshable { await update() }
+            .task(id: visibleNotice) {
+                guard let occurrence = visibleNotice else { return }
+                let seen = RequestRoute(client: host.client, kind: .plan, id: occurrence)
+                try? await Node(host).markVisible([seen])
+            }
             .task(id: liveTargets) {
                 results.retain(plan, devices: fleet.planParticipants.filter { liveTargets.contains($0.client) })
                 guard visible else { return }

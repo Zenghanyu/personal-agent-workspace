@@ -122,6 +122,9 @@ struct PlanList: View {
             } else { ContentUnavailableView("计划不可用", systemImage: "questionmark.folder") }
         }
         .sheet(item: $editing) { host in PlanEditor(host: host) }
+        .onChange(of: receipt?.id) {
+            if receipt?.fromNotice == true { focused = nil }
+        }
         .refreshable { await fleet.refresh(waitForFiles: false); await refresh() }
         .task(id: monitor) {
             guard phase == .active, fleet.selection == 3, focused == nil, fleet.coordinator != nil else { return }
@@ -156,6 +159,18 @@ struct PlanList: View {
         loading = true
         defer { if generation == refreshID { loading = false } }
         do {
+            if let receipt, receipt.fromNotice {
+                // An old notification may refer to a plan outside the first page.
+                let record = try await Node(host).plan(receipt.id)
+                guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client,
+                      self.receipt?.id == receipt.id else { return }
+                records = [record] + current.filter { $0.id != record.id }
+                owner = host.client
+                issue = nil
+                fleet.planReceipt = nil
+                focused = record.id
+                return
+            }
             let response = try await Node(host).plans()
             guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client else { return }
             records = response
@@ -166,7 +181,12 @@ struct PlanList: View {
                 focused = plan.id
             }
         } catch {
-            if generation == refreshID && !Task.isCancelled { issue = WorkFailure.describe(error) }
+            guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client else { return }
+            if receipt?.fromNotice == true, case NodeError.response(404, _) = error {
+                fleet.planReceipt = nil
+                fleet.selection = 0
+                fleet.receipt = .unavailable("原协作计划已不可用，可能已超过保留时间。")
+            } else { issue = WorkFailure.describe(error) }
         }
     }
 }

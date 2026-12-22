@@ -110,7 +110,7 @@ struct NoticeSnapshot: Equatable {
         guard clients.contains(route.client) else { return true }
         switch route.kind {
         case .device: return !offline.contains(where: { $0.route == route })
-        case .result: return false
+        case .result, .plan: return false
         case .delivery: return !fileClients.contains(route.client)
         case .review: guard checkedReviews.contains(route.client) else { return false }
         case .job: guard checkedJobs.contains(route.client) else { return false }
@@ -148,13 +148,24 @@ extension Fleet {
         guard let device = devices.first(where: { $0.client == route.client }) else {
             selection = 0
             request = nil
-            receipt = "通知对应的设备已解除配对"
+            receipt = .unavailable("通知对应的设备已解除配对")
             return
         }
-        if route.kind == .delivery {
+        if route.kind == .plan {
+            guard device.client == host?.client else {
+                selection = 0
+                request = nil
+                receipt = .unavailable("原协作主机已不可用，请核对设备配对和对话权限。")
+                return
+            }
+            request = nil
+            alertedDevice = nil
+            showPlan(on: device, id: route.id, uncertain: false, fromNotice: true)
+        } else if route.kind == .delivery {
             guard canReadFiles(device) else {
                 selection = 0
-                receipt = "当前配对没有文件读取权限"
+                request = nil
+                receipt = .unavailable("当前配对没有文件读取权限")
                 return
             }
             request = nil

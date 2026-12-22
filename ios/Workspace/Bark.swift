@@ -13,6 +13,24 @@ struct BarkStatus: Codable, Equatable, Sendable {
     let expires: Double?
     var resultMode: String? = nil
     var results: BarkResults? { resultMode.flatMap(BarkResults.init(rawValue:)) }
+    var planMode: String? = nil
+    var plans: BarkPlans? { planMode.flatMap(BarkPlans.init(rawValue:)) }
+}
+
+enum BarkPlans: String, CaseIterable, Sendable {
+    case off, important, all
+
+    var label: String {
+        switch self {
+        case .off: "关闭"
+        case .important: "仅受阻和到期"
+        case .all: "受阻、到期和完成"
+        }
+    }
+
+    func includes(_ phase: String) -> Bool {
+        self != .off && (phase == "attention" || phase == "expired" || (phase == "completed" && self == .all))
+    }
 }
 
 enum BarkResults: String, CaseIterable, Sendable {
@@ -93,7 +111,7 @@ enum BarkLink: Equatable {
             self = .verify(ticket: path[0], code: path[1])
             return
         }
-        guard let kind = RequestRoute.Kind(rawValue: host), [.job, .review, .result].contains(kind),
+        guard let kind = RequestRoute.Kind(rawValue: host), [.job, .review, .result, .plan].contains(kind),
               let uuid = UUID(uuidString: path[0]), uuid.uuidString.lowercased() == path[0],
               Self.isHex(path[1], length: 64) else { return nil }
         for client in clients {
@@ -127,6 +145,12 @@ extension Node {
     func barkResults(_ mode: BarkResults) async throws {
         struct Receipt: Decodable { let mode: String }
         let reply: Receipt = try await post("notifications/bark/results", ["mode": mode.rawValue])
+        guard reply.mode == mode.rawValue else { throw NodeError.reply }
+    }
+
+    func barkPlans(_ mode: BarkPlans) async throws {
+        struct Receipt: Decodable { let mode: String }
+        let reply: Receipt = try await post("notifications/bark/plans", ["mode": mode.rawValue])
         guard reply.mode == mode.rawValue else { throw NodeError.reply }
     }
 }
@@ -180,7 +204,7 @@ extension Fleet {
             setBarkTicket(nil, for: device)
             try? await verifyConnection(to: device)
             barkMessage = "\(device.name) 已开启 Bark 后台提醒"
-            receipt = barkMessage
+            receipt = barkMessage.map(AssistantReceipt.confirmed)
         } catch {
             barkMessage = Self.describeBarkFailure(error)
             if case NodeError.response(_, "bark_challenge_expired") = error { setBarkTicket(nil, for: device) }

@@ -13,6 +13,77 @@ final class BarkUITests: XCTestCase {
     }
 
     @MainActor
+    func testColdPlanNotificationOpensBlockedStepsWithoutRetry() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Plan Alerts QA" else {
+            throw XCTSkip("Only run with the dedicated plan notification fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let bar = app.tabBars.firstMatch
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        func tap(_ id: String) {
+            let field = item(id)
+            XCTAssertTrue(field.waitForExistence(timeout: 10), id)
+            if !field.isHittable { app.swipeUp() }
+            field.tap()
+        }
+        func check(_ id: String, _ text: String, timeout: TimeInterval = 16) {
+            let rule = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+            let test = XCTNSPredicateExpectation(predicate: rule, object: item(id))
+            XCTAssertEqual(XCTWaiter.wait(for: [test], timeout: timeout), .completed, text)
+        }
+        app.launch()
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.buttons["助手"].tap()
+        tap("assistantNotifications")
+        tap("barkSettings")
+        tap("barkDevice")
+        tap("Plan Host QA")
+        if app.secureTextFields["barkKey"].waitForExistence(timeout: 3) {
+            tap("barkKey")
+            app.secureTextFields["barkKey"].typeText("simulatedDeviceKey")
+            tap("barkTest")
+            openWorkspaceIfAsked(app, timeout: 5)
+            check("barkMessage", "已开启 Bark 后台提醒")
+        }
+        tap("barkPlans")
+        tap("仅受阻和到期")
+        check("barkPlans", "仅受阻和到期")
+        check("barkResults", "关闭")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        bar.buttons["动态"].tap()
+        tap("协作")
+        tap("newPlan")
+        tap("planPrompt")
+        item("planPrompt").typeText("OMP slow fail then OpenClaw report")
+        tap("suggestPlan")
+        XCTAssertTrue(item("draftStep1").waitForExistence(timeout: 6))
+        let title = "Signal" + UUID().uuidString.prefix(6)
+        tap("planTitle")
+        item("planTitle").typeText(String(title))
+        tap("reviewPlan")
+        tap("startPlan")
+        check("stepState0", "执行中")
+        app.terminate()
+        openWorkspaceIfAsked(app, timeout: 26)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 18))
+        check("planStage", "需要处理")
+        XCTAssertTrue(bar.buttons["动态"].isSelected)
+        XCTAssertTrue(app.staticTexts[String(title)].exists)
+        check("stepState1", "前置步骤未完成")
+        XCTAssertFalse(item("openStep1").exists)
+        XCTAssertTrue(item("retryStep0").exists)
+        tap("cancelPlan")
+        tap("取消整个计划")
+        check("planStage", "已取消")
+        XCTAssertFalse(item("retryStep0").exists)
+    }
+
+    @MainActor
     func testIsolatedBarkReturn() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Alerts QA" else {
             throw XCTSkip("Only run with the dedicated Bark loopback fixture")

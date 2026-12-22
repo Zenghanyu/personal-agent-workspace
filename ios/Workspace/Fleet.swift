@@ -12,7 +12,7 @@ final class Fleet: ObservableObject {
     @Published var activityTab = 0
     @Published var planReceipt: PlanReceipt?
     @Published var request: RequestRoute?
-    @Published var receipt: String?
+    @Published var receipt: AssistantReceipt?
     @Published var alertedDevice: Device?
     @Published var openedDelivery: RequestRoute?
     @Published var deliveries: [String: DeliveryCatalog] = [:]

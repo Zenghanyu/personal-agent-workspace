@@ -35,7 +35,7 @@ struct BarkSettings: View {
                         ForEach(devices) { item in
                             Label(item.name, systemImage: item.icon).tag(item.client)
                         }
-                    }.disabled(working)
+                    }.accessibilityIdentifier("barkDevice").disabled(working)
                     if let bark {
                         if bark.active {
                             Label(bark.paused ? "发送遇到问题，稍后将重试" : "已验证并开启", systemImage: "checkmark.seal.fill")
@@ -127,6 +127,17 @@ struct BarkSettings: View {
                                 Text("只影响这台设备的后台任务通知。授权、提问和待确认任务仍会提醒。任务结果只发送通用提示，不含回复或文件名。")
                             }
                         }
+                        if let mode = bark.plans, fleet.coordinator?.client == device.client {
+                            Section {
+                                Picker("协作计划", selection: Binding(get: { mode }, set: { choice in
+                                    if choice != mode { changePlans(choice, for: device) }
+                                })) {
+                                    ForEach(BarkPlans.allCases, id: \.self) { Text($0.label).tag($0) }
+                                }.accessibilityIdentifier("barkPlans").disabled(working)
+                            } footer: {
+                                Text("按整个计划提醒。步骤失败导致无法继续，或等候期间到期时也能收到。通知不含计划名和步骤内容。")
+                            }
+                        }
                         Section {
                             if !updating { Button("更新绑定") { updating = true } }
                             Button("停用这台设备的 Bark", role: .destructive) { disabling = true }
@@ -178,6 +189,20 @@ struct BarkSettings: View {
                 try await fleet.verifyConnection(to: device)
                 guard fleet.online[device.id]?.bark?.results == mode else { throw NodeError.reply }
                 fleet.barkMessage = device.name + " · 任务结果通知 · " + mode.label
+            } catch { fleet.barkMessage = Fleet.describeBarkFailure(error) }
+        }
+    }
+
+    private func changePlans(_ mode: BarkPlans, for device: Device) {
+        guard !working, fleet.coordinator?.client == device.client else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await Node(device).barkPlans(mode)
+                try await fleet.verifyConnection(to: device)
+                guard fleet.online[device.id]?.bark?.plans == mode else { throw NodeError.reply }
+                fleet.barkMessage = device.name + " · 协作计划通知 · " + mode.label
             } catch { fleet.barkMessage = Fleet.describeBarkFailure(error) }
         }
     }

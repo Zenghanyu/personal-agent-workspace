@@ -41,7 +41,7 @@ final class CoordinationTests: XCTestCase {
     @MainActor func testPreparePlanFixture() async throws {
         let simulator = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
         let replies = simulator == "Workspace Replies QA"
-        guard replies || simulator == "Workspace Plan QA" else {
+        guard replies || simulator == "Workspace Plan QA" || simulator == "Workspace Plan Alerts QA" else {
             throw XCTSkip("Dedicated multi-node fixture required")
         }
         let fleet = Fleet()

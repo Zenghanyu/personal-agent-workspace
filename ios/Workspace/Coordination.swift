@@ -45,12 +45,13 @@ struct PlanTarget: Identifiable, Sendable {
 struct PlanReceipt: Identifiable, Sendable {
     let client, id: String
     let uncertain: Bool
+    var fromNotice = false
 }
 
 extension Fleet {
-    func showPlan(on host: Device, id: String, uncertain: Bool) {
+    func showPlan(on host: Device, id: String, uncertain: Bool, fromNotice: Bool = false) {
         guard devices.contains(where: { $0.client == host.client }) else { return }
-        planReceipt = PlanReceipt(client: host.client, id: id, uncertain: uncertain)
+        planReceipt = PlanReceipt(client: host.client, id: id, uncertain: uncertain, fromNotice: fromNotice)
         displaySessions = false
         activityTab = 3
         selection = 3
@@ -202,6 +203,7 @@ struct PlanRecord: Decodable, Identifiable, Sendable {
     var afterPlan: String? = nil
     var previousTitle: String? = nil
     var previousCompleted: Bool? = nil
+    var notice: String? = nil
     var waitingForPrevious: Bool {
         phase == "linking" && afterPlan != nil && previousCompleted != true &&
             !steps.contains { $0.state == "pending" }
@@ -229,6 +231,7 @@ struct PlanRecord: Decodable, Identifiable, Sendable {
             throw NodeError.reply
         }
         guard canonicalUUID(id), expected == nil || expected == id,
+              notice.map(canonicalUUID) ?? true,
               (1...80).contains(title.unicodeScalars.count), (1...10).contains(steps.count),
               steps.count > 1 || startAt != nil || afterPlan != nil || steps.first?.waitForIdle == true,
               created.isFinite, expires.isFinite, expires > created,

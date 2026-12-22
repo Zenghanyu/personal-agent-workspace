@@ -26,7 +26,7 @@ struct NotificationSettings: View {
                     }
                 }.accessibilityIdentifier("barkSettings")
             } footer: {
-                Text("可在 Workspace 挂起时收到授权和提问。需另行安装 Bark，允许它发送通知。")
+                Text("可在 Workspace 挂起时收到授权和提问，也可订阅任务结果和协作计划提醒。需另行安装 Bark，允许它发送通知。")
             }
             Section {
                 if notifications.permission == .denied {

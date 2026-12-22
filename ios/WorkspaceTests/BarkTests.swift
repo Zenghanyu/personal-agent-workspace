@@ -2,6 +2,70 @@ import XCTest
 @testable import Workspace
 
 final class BarkTests: XCTestCase {
+    @MainActor func testPlanNoticeOnlyReopensTheOriginalHost() throws {
+        let client = String(repeating: "a", count: 24)
+        let id = UUID().uuidString.lowercased()
+        let route = RequestRoute(client: client, kind: .plan, id: id)
+        let target = "paw-workspace://plan/\(id)/" + BarkLink.marker(route)
+        XCTAssertEqual(BarkLink(try XCTUnwrap(URL(string: target)), clients: [client]), .request(route))
+        for text in [target + "?retry=true", target + "#cancel", target.replacingOccurrences(of: "plan", with: "job")] {
+            XCTAssertNil(BarkLink(try XCTUnwrap(URL(string: text)), clients: [client]))
+        }
+        let other = String(repeating: "c", count: 24)
+        XCTAssertNil(BarkLink(try XCTUnwrap(URL(string: target)), clients: [other]))
+        let suite = "test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func fleet(_ role: String, _ pairing: String, _ grants: [String]) throws -> Fleet {
+            let host = Device(id: "host", name: "Host", role: role, platform: "Linux", client: pairing,
+                              address: NodeAddress(endpoint: "https://127.0.0.1:17471",
+                                                   pin: String(repeating: "b", count: 64)), grants: grants)
+            defaults.set(try JSONEncoder().encode([host]), forKey: "workspace.pairedDevices.v1")
+            return Fleet(defaults: defaults)
+        }
+        for wrong in try [fleet("host", other, ["chat"]), fleet("primary", client, ["chat"]),
+                         fleet("host", client, ["sessions"])] {
+            wrong.openNotice(route)
+            XCTAssertNil(wrong.planReceipt)
+            XCTAssertNil(wrong.request)
+            XCTAssertEqual(wrong.receipt?.symbol, "exclamationmark.triangle.fill")
+        }
+        let current = try fleet("host", client, ["chat"])
+        let origin = current.conversation
+        current.openNotice(route)
+        XCTAssertEqual(current.planReceipt?.id, id)
+        XCTAssertTrue(current.planReceipt?.fromNotice == true)
+        XCTAssertEqual(current.activityTab, 3)
+        XCTAssertEqual(current.selection, 3)
+        XCTAssertEqual(current.conversation, origin)
+        XCTAssertNil(current.request)
+        current.openNotice(RequestRoute(client: client, kind: .delivery, id: String(repeating: "d", count: 64)))
+        XCTAssertNil(current.openedDelivery)
+        XCTAssertEqual(current.receipt, .unavailable("当前配对没有文件读取权限"))
+        let job = RequestRoute(client: client, kind: .job, id: id)
+        current.request = job
+        current.finish(job, message: "已确认执行")
+        XCTAssertEqual(current.receipt?.symbol, "checkmark.circle.fill")
+    }
+
+    func testPlanModesRemainIndependentAndOptional() throws {
+        let old = Data(#"{"active":true,"paused":false,"resultMode":"all"}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(BarkStatus.self, from: old).plans)
+        let new = Data(#"{"active":true,"paused":false,"resultMode":"off","planMode":"important"}"#.utf8)
+        let status = try JSONDecoder().decode(BarkStatus.self, from: new)
+        XCTAssertEqual(status.results, .off)
+        XCTAssertEqual(status.plans, .important)
+        for phase in ["attention", "expired"] {
+            XCTAssertTrue(BarkPlans.important.includes(phase))
+            XCTAssertFalse(BarkPlans.off.includes(phase))
+        }
+        XCTAssertTrue(BarkPlans.all.includes("completed"))
+        XCTAssertFalse(BarkPlans.important.includes("completed"))
+        for phase in ["waiting", "running", "cancelled", "paused", "draft", "linking"] {
+            XCTAssertFalse(BarkPlans.all.includes(phase))
+        }
+    }
+
     func testResultRoutesUseExactPairingAndNeverAllowActions() throws {
         let client = String(repeating: "a", count: 24)
         let id = UUID().uuidString.lowercased()

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Only opaque identifiers may cross the boundary between system notifications and the app.
 struct RequestRoute: Hashable, Sendable, Identifiable {
-    enum Kind: String, Sendable { case review, job, result, device, delivery }
+    enum Kind: String, Sendable { case review, job, result, device, delivery, plan }
     let client: String
     let kind: Kind
     let id: String
@@ -60,7 +60,24 @@ extension Fleet {
     func finish(_ route: RequestRoute, message: String) {
         guard request == route else { return }
         request = nil
-        receipt = message
+        receipt = .confirmed(message)
+    }
+}
+
+enum AssistantReceipt: Equatable {
+    case confirmed(String)
+    case unavailable(String)
+
+    var message: String {
+        switch self {
+        case .confirmed(let message), .unavailable(let message): message
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .confirmed: "checkmark.circle.fill"
+        case .unavailable: "exclamationmark.triangle.fill"
+        }
     }
 }
 
@@ -71,8 +88,8 @@ struct ReviewBanner: View {
     var body: some View {
         VStack(spacing: 4) {
             if let receipt = fleet.receipt {
-                Label(receipt, systemImage: "checkmark.circle.fill")
-                    .font(.callout).foregroundStyle(.secondary)
+                Label(receipt.message, systemImage: receipt.symbol)
+                    .font(.callout).foregroundStyle(.primary)
                     .padding(.horizontal).padding(.vertical, 6)
                     .task(id: receipt) {
                         do { try await Task.sleep(for: .seconds(4)) } catch { return }

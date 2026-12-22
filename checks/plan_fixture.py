@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -13,6 +14,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import uvicorn
+from cryptography.fernet import Fernet
 from fastapi import Response
 
 from device import interactive
@@ -76,10 +78,42 @@ def fixture(folder, kind, replies=False):
     return server, app, config
 
 
+def simulate_bark(cloud, simulator):
+    devices = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "-j"]))
+    if not any(
+        d["udid"] == simulator and d["state"] == "Booted" and d["name"] == "Workspace Plan Alerts QA"
+        for group in devices["devices"].values()
+        for d in group
+    ):
+        raise ValueError("Use the dedicated Workspace Plan Alerts QA simulator")
+
+    async def local_delivery(http, key, title, body, url, identifier, *, ttl):
+        if key != "simulatedDeviceKey" or not 0 < ttl <= 300:
+            return "rejected"
+        kind = url.split("/")[2]
+        if kind not in {"verify", "plan"} or not url.startswith("paw-workspace://"):
+            return "rejected"
+        if kind == "plan" and ("Plan Host QA" in body or "OpenClaw" in body or "QA" in title):
+            return "rejected"
+        result = await asyncio.to_thread(
+            subprocess.run,
+            ["xcrun", "simctl", "openurl", simulator, url],
+            timeout=12,
+            capture_output=True,
+        )
+        print("Simulated delivery", kind, result.returncode, flush=True)
+        return "sent" if result.returncode == 0 else "rejected"
+
+    bark = cloud.state.push.bark
+    bark.post = local_delivery
+    bark.secret = Fernet(Fernet.generate_key())
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--replies", action="store_true")
+    parser.add_argument("--alerts", metavar="SIMULATOR_UDID")
     args = parser.parse_args()
     os.umask(0o077)
     folder = args.home.resolve()
@@ -87,6 +121,8 @@ def main():
         parser.error("Use a private plan-qa directory")
     ensure_private(folder)
     host, cloud, config = fixture(folder, "host")
+    if args.alerts:
+        simulate_bark(cloud, args.alerts)
     worker, node, local = fixture(folder, "worker", replies=args.replies)
     node.state.plan_worker.trusted.trust(CachePeer.describe(folder / "host", config))
     outages = queue.SimpleQueue()

@@ -84,7 +84,7 @@ final class NoticeTests: XCTestCase {
         fleet.openNotice(sample())
         XCTAssertEqual(fleet.selection, 0)
         XCTAssertNil(fleet.request)
-        XCTAssertNotNil(fleet.receipt)
+        XCTAssertEqual(fleet.receipt, .unavailable("通知对应的设备已解除配对"))
     }
 
     #if targetEnvironment(simulator)
