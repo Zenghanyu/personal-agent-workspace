@@ -15,9 +15,13 @@ from pydantic import BaseModel, Field
 
 from .access import authenticated
 from .bark import router as bark_router
+from .cache import Copies, writable
+from .cache import router as cache_router
 from .config import Settings
 from .deliveries import Deliveries
 from .deliveries import router as delivery_router
+from .forwarding import Forwarding
+from .forwarding import router as forwarding_router
 from .identity import Store
 from .push import PushRelay
 from .push import router as push_router
@@ -44,14 +48,18 @@ def create_app(home: Path, settings: Settings):
     @asynccontextmanager
     async def lifespan(app):
         await app.state.engine.start()
+        app.state.forwarding.closed.clear()
         cleanup = asyncio.create_task(app.state.terminals.watch_revocations())
         delivery = asyncio.create_task(app.state.push.run())
+        expiry = asyncio.create_task(app.state.copies.run())
         try:
             yield
         finally:
             cleanup.cancel()
             delivery.cancel()
-            await asyncio.gather(cleanup, delivery, return_exceptions=True)
+            expiry.cancel()
+            await asyncio.gather(cleanup, delivery, expiry, return_exceptions=True)
+            await app.state.forwarding.close()
             await app.state.engine.stop()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -64,6 +72,8 @@ def create_app(home: Path, settings: Settings):
     app.state.push = PushRelay(store, settings, app.state.reviews)
     app.state.terminals = Terminals(store, settings)
     app.state.deliveries = Deliveries(settings.directory)
+    app.state.copies = Copies(store, settings)
+    app.state.forwarding = Forwarding(store, settings, app.state.deliveries, app.state.engine.outputs)
     app.state.uploads = Uploads(store, app.state.deliveries)
     app.state.viewing = asyncio.Lock()
     app.state.preview = Preview(settings)
@@ -72,6 +82,8 @@ def create_app(home: Path, settings: Settings):
     app.include_router(review_router)
     app.include_router(push_router)
     app.include_router(bark_router)
+    app.include_router(cache_router)
+    app.include_router(forwarding_router)
     app.include_router(upload_router)
     app.include_router(delivery_router)
     app.include_router(terminal_router)
@@ -111,6 +123,8 @@ def create_app(home: Path, settings: Settings):
         if "upload" in client["grants"]:
             with contextlib.suppress(HTTPException):
                 await asyncio.to_thread(app.state.uploads.revoked)
+        with contextlib.suppress(HTTPException):
+            await asyncio.to_thread(app.state.copies.prune)
         return Response(status_code=204)
 
     @app.get("/api/status")
@@ -131,6 +145,8 @@ def create_app(home: Path, settings: Settings):
             uptime=time.time() - psutil.boot_time(),
             projects=sorted(settings.projects),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
+            cacheReceiver=writable(settings, client["grants"]),
+            cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],
             **app.state.push.status(client),
         )
 

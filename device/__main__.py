@@ -40,6 +40,9 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    peer = commands.add_parser("cache", help="Manage allowed temporary-copy destinations")
+    peer.add_argument("operation", choices=["identity", "trust", "list", "forget"])
+    peer.add_argument("device", nargs="?")
     bark = commands.add_parser(
         "bark", help="Allow a paired iPhone to register the optional Bark transport"
     )
@@ -98,6 +101,31 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
+    if args.action == "cache":
+        from .cache_peers import CachePeer, Peers
+
+        peers = Peers(store, settings)
+        if (args.operation == "forget") != bool(args.device):
+            parser.error("Only forget expects an additional device ID")
+        try:
+            if args.operation == "identity":
+                print(CachePeer.describe(home, settings).model_dump_json())
+            elif args.operation == "trust":
+                if sys.stdin.isatty():
+                    parser.error("Provide the verified destination identity on standard input")
+                peer = CachePeer.model_validate_json(sys.stdin.buffer.read(8192))
+                peers.trust(peer)
+                print("Trusted destination", peer.id, peer.pin)
+            elif args.operation == "list":
+                for peer in peers.all().values():
+                    print(peer.id, peer.pin)
+            else:
+                print("Removed" if peers.remove(args.device) else "Not registered")
+        except (ValueError, OSError):
+            parser.error(
+                "Invalid destination. Check the role, address, certificate and existing trust record."
+            )
+        return
     if args.action == "bark":
         from .bark import configure, load_secret
 

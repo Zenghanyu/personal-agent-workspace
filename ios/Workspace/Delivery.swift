@@ -9,6 +9,7 @@ struct Delivery: Identifiable, Codable, Hashable, Sendable {
     var project: String? = nil
     var tool: String? = nil
     var published: TimeInterval? = nil
+    var cache: CachedOrigin? = nil
 
     var origin: String? {
         guard let project, let tool else { return nil }
@@ -32,6 +33,10 @@ struct Delivery: Identifiable, Codable, Hashable, Sendable {
               !name.hasPrefix("."), name.utf8.count <= 240,
               name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:"))) == nil
         else { throw NodeError.reply }
+        if let cache {
+            guard job == nil, UUID(uuidString: cache.source)?.uuidString.lowercased() == cache.source,
+                  digest(cache.original), cache.expires.isFinite, cache.expires > modified else { throw NodeError.reply }
+        }
         if job != nil || project != nil || tool != nil || published != nil {
             guard let job, UUID(uuidString: job)?.uuidString.lowercased() == job,
                   let project, !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

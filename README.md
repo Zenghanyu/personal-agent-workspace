@@ -21,6 +21,7 @@
 - [项目网页预览与服务发现](docs/web.md)
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 - [助手通知、Bark 后台提醒与 Apple 推送配置](docs/notifications.md)
+- [关机前将成品暂存到 VPS](docs/vps-cache.md)
 
 ## 开发预览
 

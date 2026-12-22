@@ -103,6 +103,8 @@ struct DeviceStatus: Codable, Sendable {
     var pushSubscribed: Bool? = nil
     var bark: BarkStatus? = nil
     var taskFiles: Bool? = nil
+    var cacheReceiver: Bool? = nil
+    var cacheTargets: [String]? = nil
 }
 
 struct Enrollment: Decodable {

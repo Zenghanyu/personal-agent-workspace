@@ -147,6 +147,12 @@ def index(request: Request, client=Depends(read)):
         state = request.app.state
         sources = [item.public() for item in state.deliveries.refresh()]
         sources.extend(state.engine.outputs.list_for(client))
+        try:
+            sources.extend(state.copies.listing(client["id"], complete=True))
+        except HTTPException as exc:
+            # A moved or unsafe cache directory must not disable ordinary deliveries.
+            if exc.detail != "cache_unavailable":
+                raise
         return sorted(sources, key=lambda item: (-item.get("published", item["modified"]), item["name"]))
     except OSError as exc:
         raise HTTPException(503, "delivery_directory_unavailable") from exc
@@ -164,7 +170,12 @@ def fetch(
     if identifier in state.deliveries.items:
         item, data = state.deliveries.download(identifier, offset, length)
     else:
-        item, data = state.engine.outputs.download(client, identifier, offset, length)
+        try:
+            item, data = state.engine.outputs.download(client, identifier, offset, length)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            item, data = state.copies.download(client["id"], identifier, offset, length)
     return Response(
         data,
         headers={

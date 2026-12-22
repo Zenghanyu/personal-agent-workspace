@@ -47,6 +47,9 @@ struct DeliveryPage: View {
                                     if let source = file.origin {
                                         Text(source).font(.caption).foregroundStyle(.indigo).lineLimit(1)
                                     }
+                                    if let cache = file.cache {
+                                        Label(cache.until, systemImage: "clock").font(.caption).foregroundStyle(.indigo)
+                                    }
                                     HStack(spacing: 6) {
                                         Text(file.byteLabel)
                                         Text("·")
@@ -71,6 +74,11 @@ struct DeliveryPage: View {
         }
         .navigationTitle("成果文件").navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if permitted, fleet.online[device.id]?.cacheReceiver == true {
+                NavigationLink { CacheList(device: device) } label: {
+                    Label("管理暂存", systemImage: "clock.arrow.circlepath")
+                }
+            }
             if permitted && device.grants.contains("upload") {
                 Button("上传文件", systemImage: "square.and.arrow.up") { importing = true }
             }
@@ -154,6 +162,7 @@ private struct VerifiedDelivery: View {
     let device: Device
     @EnvironmentObject private var fleet: Fleet
     @State private var forwarding: UploadDraft?
+    @State private var caching: Device?
     private var destinations: [Device] {
         fleet.devices.filter {
             $0.id != device.id && $0.grants.contains("files") && $0.grants.contains("upload")
@@ -211,6 +220,7 @@ private struct VerifiedDelivery: View {
             } footer: {
                 Text("下载的文件保存在临时缓存中。需要长期保留时，请选择「分享或存储到文件」。")
             }
+            CacheSection(device: device, file: file, destination: $caching)
             Section("文件信息") {
                 LabeledContent("来源设备", value: device.name)
                 if let job = file.job, let project = file.project, let tool = file.tool {
@@ -237,10 +247,21 @@ private struct VerifiedDelivery: View {
         .navigationTitle("文件详情").navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
         .sheet(item: $forwarding) { UploadPage(draft: $0) }
+        .sheet(item: $caching) { chosen in
+            NavigationStack {
+                CacheEditor(source: device, file: file, target: chosen)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { caching = nil }
+                    } }
+            }
+        }
         .task {
             received = (try? await Downloads.shared.partialSize(file, device: device)) ?? 0
             let local = await Downloads.shared.downloaded(file, device: device)
-            if (local || file.size <= 2 * Downloads.chunkSize) && transfer == nil && completed == nil && !Task.isCancelled { start() }
+            let hasReplica = !fleet.replicas(file, from: device).isEmpty
+            let available = fleet.online[device.id] != nil || !hasReplica
+            if (local || (available && file.size <= 2 * Downloads.chunkSize)) &&
+                transfer == nil && completed == nil && !Task.isCancelled { start() }
         }
         .onDisappear { transfer?.cancel() }
     }
