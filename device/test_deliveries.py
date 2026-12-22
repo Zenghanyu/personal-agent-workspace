@@ -12,7 +12,6 @@ from device.config import Settings
 from device.deliveries import CHUNK, filename
 
 
-@unittest.skipUnless(os.name == "posix", "Requires descriptor-relative file operations")
 class DeliveryTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -65,6 +64,7 @@ class DeliveryTests(unittest.TestCase):
         self.client.delete("/api/pair", headers=self.reader)
         self.assertEqual(self.client.get(url, headers=self.reader).status_code, 401)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX pipes and links")
     def test_hidden_links_non_files_and_changed_sources(self):
         secret = self.root / "private.txt"
         secret.write_text("private")
@@ -92,6 +92,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertNotIn(b"private", response.content)
         self.assertEqual(self.listing(), [])
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory permissions")
     def test_empty_file_and_folder_permissions(self):
         (self.directory / "empty.txt").touch()
         (item,) = self.listing()

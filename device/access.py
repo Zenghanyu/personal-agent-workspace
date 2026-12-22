@@ -53,6 +53,15 @@ def capabilities(settings):
             grants.add("screen")
     if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
         grants.update({"files", "upload"})
+    if os.name == "nt" and Path(__file__).with_name("windows_files.py").is_file():
+        from . import windows_files
+
+        if (
+            windows_files.supported()
+            and settings.directory.is_dir()
+            and not settings.directory.is_symlink()
+        ):
+            grants.update({"files", "upload"})
     return grants
 
 

@@ -26,7 +26,7 @@ class Slot:
 
 
 def identity(fd):
-    info = os.fstat(fd)
+    info = fd.stat(follow_symlinks=False) if os.name == "nt" else os.fstat(fd)
     return info.st_dev, info.st_ino
 
 
@@ -66,7 +66,10 @@ class TaskFiles:
                 return None
         folder = ".paw-job-" + secrets.token_hex(16)
         with root_fd(self.root) as parent:
-            os.mkdir(folder, mode=0o700, dir_fd=parent)
+            if os.name == "nt":
+                (parent / folder).mkdir(mode=0o700)
+            else:
+                os.mkdir(folder, mode=0o700, dir_fd=parent)
             with root_fd(folder, parent=parent) as fd:
                 return Slot(folder, identity(fd))
 
@@ -83,6 +86,12 @@ class TaskFiles:
         if not slot:
             return
         try:
+            if os.name == "nt":
+                from .windows_files import discard_empty
+
+                with root_fd(self.root) as parent:
+                    discard_empty(parent, slot.folder, slot.version)
+                return
             with root_fd(self.root) as parent, root_fd(slot.folder, parent=parent) as fd:
                 if identity(fd) == slot.version:
                     os.rmdir(slot.folder, dir_fd=parent)

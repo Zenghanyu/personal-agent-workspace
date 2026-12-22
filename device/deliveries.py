@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from . import windows_files
 from .access import requires
 
 router = APIRouter()
@@ -19,6 +20,8 @@ CHUNK = 1024 * 1024
 
 def filename(name: str) -> bool:
     # Portable basenames. Hidden names and internal transfer fragments are never listed.
+    if os.name == "nt":
+        return windows_files.safe_component(name)
     return (
         bool(name.strip())
         and not name.startswith(".")
@@ -33,6 +36,10 @@ def fingerprint(info):
 
 @contextmanager
 def root_fd(root: Path, *, parent=None):
+    if os.name == "nt":
+        with windows_files.directory(root, parent) as folder:
+            yield folder
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
         info = os.fstat(fd)
@@ -47,6 +54,10 @@ def root_fd(root: Path, *, parent=None):
 def entry(fd, name):
     if not filename(name):
         raise ValueError("invalid_filename")
+    if os.name == "nt":
+        with windows_files.open_file(fd, name) as opened:
+            yield opened
+        return
     handle = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
     try:
         info = os.fstat(handle)

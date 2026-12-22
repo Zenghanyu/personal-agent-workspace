@@ -16,7 +16,6 @@ def offer(data, name="成品.txt"):
     return dict(name=name, size=len(data), sha256=hashlib.sha256(data).hexdigest())
 
 
-@unittest.skipUnless(os.name == "posix", "Needs POSIX safe file operations")
 class UploadTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(TemporaryDirectory())).resolve()
@@ -117,6 +116,7 @@ class UploadTests(unittest.TestCase):
         )
         self.assertEqual(target.read_bytes(), b"")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX symlinks")
     def test_does_not_follow_symlinks_and_checks_free_space(self):
         secret = self.home / "private"
         secret.write_text("private")
@@ -134,6 +134,7 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.send(job, b"x").status_code, 503)
         self.assertEqual(secret.read_text(), "private")
 
+    @unittest.skipUnless(os.name == "posix", "POSIX two-step publication")
     def test_retry_after_link_before_cleanup(self):
         data = offer(b"ok")
         job = self.api.post("/api/uploads", json=data, headers=self.owner).json()["id"]

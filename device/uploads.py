@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import os
+import shutil
 import stat
 import time
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from . import windows_files
 from .access import requires
 from .deliveries import filename, fingerprint, root_fd
 
@@ -43,6 +45,12 @@ def writer(client=Depends(requires("upload"))):
 
 @contextmanager
 def part(directory, identifier, create=False):
+    if os.name == "nt":
+        with windows_files.open_file(
+            directory, "." + identifier + ".part", partial=True, create=create
+        ) as opened:
+            yield opened
+        return
     flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
     if create:
         flags |= os.O_CREAT
@@ -84,7 +92,14 @@ class Uploads:
 
     def remove(self, directory, identifier):
         with contextlib.suppress(FileNotFoundError):
-            os.unlink("." + identifier + ".part", dir_fd=directory)
+            if os.name == "nt":
+                with part(directory, identifier) as (stream, _):
+                    windows_files.discard(stream)
+            else:
+                os.unlink("." + identifier + ".part", dir_fd=directory)
+        self.forget(identifier)
+
+    def forget(self, identifier):
         with self.db() as db:
             db.execute("DELETE FROM uploads WHERE id=?", (identifier,))
 
@@ -115,11 +130,9 @@ class Uploads:
             raise HTTPException(404, "upload_missing")
         return row
 
-    def begin(self, owner, offer):
-        identifier = hashlib.sha256((owner + "\0" + offer.model_dump_json()).encode()).hexdigest()
-        with self.access() as directory:
-            self.prune(directory)
-            # A restart between the no-replace link and removal can leave both names.
+    def recover_link(self, directory, identifier, offer):
+        # POSIX publication can leave both names if interrupted after link().
+        if os.name == "posix":
             pending = "." + identifier + ".part"
             with contextlib.suppress(FileNotFoundError):
                 before = os.stat(pending, dir_fd=directory, follow_symlinks=False)
@@ -131,6 +144,12 @@ class Uploads:
                     and os.path.samestat(before, after)
                 ):
                     self.remove(directory, identifier)
+
+    def begin(self, owner, offer):
+        identifier = hashlib.sha256((owner + "\0" + offer.model_dump_json()).encode()).hexdigest()
+        with self.access() as directory:
+            self.prune(directory)
+            self.recover_link(directory, identifier, offer)
             try:
                 exists = self.files.inspect(directory, offer.name, None)
             except FileNotFoundError:
@@ -167,8 +186,12 @@ class Uploads:
             row = self.find(owner, identifier)
             if not data or len(data) > MAX_PART or offset + len(data) > row["size"]:
                 raise HTTPException(413, "invalid_chunk")
-            available = os.fstatvfs(directory)
-            if available.f_bavail * available.f_frsize < len(data) + RESERVE:
+            if os.name == "nt":
+                free = shutil.disk_usage(str(directory)).free
+            else:
+                available = os.fstatvfs(directory)
+                free = available.f_bavail * available.f_frsize
+            if free < len(data) + RESERVE:
                 raise HTTPException(507, "storage_full")
             with part(directory, identifier) as (stream, info):
                 if offset != info.st_size:
@@ -191,13 +214,26 @@ class Uploads:
                 if checksum != row["sha256"] or fingerprint(os.fstat(stream.fileno())) != fingerprint(
                     info
                 ):
-                    self.remove(directory, identifier)
+                    if os.name == "nt":
+                        windows_files.discard(stream)
+                        self.forget(identifier)
+                    else:
+                        self.remove(directory, identifier)
                     raise HTTPException(422, "upload_corrupt")
-            with self.db() as db:
-                if not db.execute(
-                    "SELECT 1 FROM clients WHERE id=? AND revoked IS NULL", (owner,)
-                ).fetchone():
-                    raise HTTPException(401, "pairing_required")
+                with self.db() as db:
+                    if not db.execute(
+                        """SELECT 1 FROM clients WHERE id=? AND revoked IS NULL
+                        AND instr(grants, '"upload"')>0 AND instr(grants, '"files"')>0""",
+                        (owner,),
+                    ).fetchone():
+                        raise HTTPException(401, "pairing_required")
+                if os.name == "nt":
+                    try:
+                        windows_files.publish(stream, directory, row["name"])
+                    except FileExistsError as exc:
+                        raise HTTPException(409, "name_taken") from exc
+                    self.forget(identifier)
+                    return dict(id=identifier, offset=row["size"], complete=True)
             try:
                 os.link(
                     "." + identifier + ".part",

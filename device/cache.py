@@ -49,7 +49,11 @@ def deposit_key(request: Request):
 
 
 def writable(settings, grants):
-    return settings.role in ("host", "secondary") and {"files", "upload"}.issubset(grants)
+    return (
+        os.name == "posix"
+        and settings.role in ("host", "secondary")
+        and {"files", "upload"}.issubset(grants)
+    )
 
 
 class Copies:
@@ -156,7 +160,11 @@ class Copies:
             await asyncio.sleep(60)
 
     def reserve(self, owner, offer):
-        if self.settings.role not in ("host", "secondary") or offer.source == self.settings.id:
+        if (
+            os.name != "posix"
+            or self.settings.role not in ("host", "secondary")
+            or offer.source == self.settings.id
+        ):
             raise HTTPException(403, "invalid_cache_target")
         with self.lock:
             self.prune()
