@@ -62,7 +62,9 @@ final class TaskDeliveryTests: XCTestCase {
         }
         XCTAssertTrue(fleet.supportsTaskFiles(on: try XCTUnwrap(fleet.devices.first)))
         XCTAssertEqual(fleet.sessions.count, 1)
-        let (_, conversation) = try await fleet.route("Continue OMP QA", from: Conversation())
+        guard case let .send(device, conversation) = try await fleet.route("Continue OMP QA", from: Conversation())
+        else { return XCTFail("An idle file-producing session must route immediately") }
+        XCTAssertEqual(device.client, fleet.sessions.first?.device.client)
         XCTAssertEqual(conversation.ref, fleet.sessions.first?.session.ref)
         XCTAssertNotNil(conversation.ref)
     }

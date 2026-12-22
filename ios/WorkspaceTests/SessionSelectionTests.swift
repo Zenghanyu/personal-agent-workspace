@@ -72,7 +72,54 @@ final class SessionSelectionTests: XCTestCase {
         }
         XCTAssertEqual(pinned("继续 Mac Mini web-api").issue, "session_conflict")
         XCTAssertEqual(pinned("继续 web").issue, "session_conflict")
+        XCTAssertEqual(pinned("继续 Codex CLI").issue, "session_conflict")
+        XCTAssertEqual(pinned("继续 Claude Code").issue, "session_conflict")
+        XCTAssertEqual(pinned("继续 OMP 和 Codex").issue, "ambiguous_tool")
+        XCTAssertNil(pinned("继续 OMP").issue)
         XCTAssertNil(pinned("继续 web-api").issue)
+    }
+
+    func testNamedToolsAreFilteredLocallyBeforeSendingMetadata() {
+        for (text, expected) in [
+            ("继续Codex桌面版", "Codex App"), ("继续 Codex CLI", "Codex CLI"),
+            ("继续ClaudeCode项目", "Claude Code"), ("Continue Oh My Pi", "OMP"),
+            ("接续dsh", "DeepSeek Harness"), ("接着DeepSeek Harness", "DeepSeek Harness")
+        ] {
+            let match = SessionSelection.toolNames(in: text)
+            XCTAssertFalse(match.ambiguous)
+            XCTAssertEqual(match.names, [expected])
+        }
+        XCTAssertTrue(SessionSelection.toolNames(in: "Codex CLI and Codex App").ambiguous)
+        XCTAssertFalse(SessionSelection.toolNames(in: "继续Codex").ambiguous)
+        XCTAssertTrue(SessionSelection.toolNames(in: "omp-server mydsh app_codex").names.isEmpty)
+        XCTAssertTrue(select("继续 Codex CLI").choices.isEmpty)
+        XCTAssertEqual(select("继续 OMP 和 Codex").issue, "ambiguous_tool")
+        XCTAssertEqual(select("继续 OMP").choices.count, rows.count)
+    }
+
+    func testOnlyUniqueRecentBusySessionCanBeOffered() throws {
+        func active(_ ref: String, _ time: Double, allow: Bool? = true) -> LocatedSession {
+            let session = AgentSession(ref: ref, tool: "OMP", project: "web", state: "busy",
+                                       updated: time, resumable: false, canWaitForIdle: allow)
+            return LocatedSession(device: mac, session: session)
+        }
+        func scope(_ choices: [LocatedSession]) -> SessionSelection {
+            SessionSelection("继续 OMP", devices: [mac], sessions: choices, online: ["m"], projects: [:])
+        }
+        let latest = active("a", 200)
+        let first = active("b", 140)
+        let choices = [latest, first]
+        let selection = scope(choices)
+        XCTAssertEqual(try selection.busyTarget(for: "a", current: choices, online: ["m"]).id, latest.id)
+        XCTAssertThrowsError(try selection.target(for: "a", current: choices, online: ["m"]))
+        XCTAssertThrowsError(try selection.busyTarget(for: "a", current: choices, online: []))
+        XCTAssertThrowsError(try selection.busyTarget(for: "b", current: choices, online: ["m"]))
+        XCTAssertThrowsError(try selection.busyTarget(for: "a", current: [active("a", 201)], online: ["m"]))
+        for group in [[active("a", 200, allow: nil)], [latest, latest], [latest, active("c", 190)]] {
+            XCTAssertThrowsError(try scope(group).busyTarget(for: "a", current: group, online: ["m"]))
+        }
+        let decoded = try JSONDecoder().decode(Route.self, from: Data(#"{"action":"blocked","reason":"session_busy"}"#.utf8))
+        XCTAssertNil(decoded.busyRef)
     }
 
     func testRecheckBeforeSending() throws {

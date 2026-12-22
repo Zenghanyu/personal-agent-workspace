@@ -273,6 +273,53 @@ final class CoordinationTests: XCTestCase {
         XCTAssertFalse(outline.contains("waitForIdle"))
     }
 
+    func testAssistantWaitBindsDraftPairingAndApproval() throws {
+        let original = Conversation()
+        let text = "继续 OMP"
+        let worker = targets[1].device
+        let busy = AgentSession(ref: targets[1].session!.ref, tool: "OMP", project: "QA",
+                                state: "busy", updated: 30, resumable: false, canWaitForIdle: true)
+        let found = LocatedSession(device: worker, session: busy)
+        let blocked = PlanTarget(device: worker, session: busy, offersFiles: true, supportsTriggers: true)
+        let ask = ApprovalPlan(mode: .assisted, requestConfirmation: true, action: "resume", allowed: false)
+        let auto = ApprovalPlan(mode: .autonomous, requestConfirmation: false, action: "resume", allowed: true)
+        func suggestion(_ options: [PlanTarget], _ policy: ApprovalPlan) -> SessionWait? {
+            SessionWait(host: host, targets: options, session: found, origin: original,
+                        text: text, policy: policy, collect: true)
+        }
+        XCTAssertNil(suggestion([], auto))
+        XCTAssertNil(suggestion([blocked, blocked], auto))
+        var old = blocked
+        old.supportsTriggers = false
+        XCTAssertNil(suggestion([old], auto))
+        let offer = try XCTUnwrap(suggestion([blocked], ask))
+        var free = targets[1]
+        free.supportsTriggers = true
+        XCTAssertNotNil(offer.current(host: host, targets: [free], conversation: original, text: text))
+        XCTAssertNil(offer.current(host: host, targets: [free], conversation: Conversation(), text: text))
+        XCTAssertNil(offer.current(host: host, targets: [free], conversation: original, text: "changed"))
+        XCTAssertNil(offer.current(host: nil, targets: [free], conversation: original, text: text))
+        let other = AgentSession(ref: busy.ref, tool: "OMP", project: "Another",
+                                 state: "idle", updated: 40, resumable: true)
+        let wrong = PlanTarget(device: worker, session: other, offersFiles: true, supportsTriggers: true)
+        XCTAssertNil(offer.current(host: host, targets: [wrong], conversation: original, text: text))
+        let plan = try offer.launch(free, policy: auto, collecting: true)
+        XCTAssertEqual(plan.hours, 6)
+        XCTAssertEqual(plan.items.count, 1)
+        XCTAssertTrue(plan.items[0].waitForIdle)
+        XCTAssertTrue(plan.items[0].task.collect)
+        XCTAssertEqual(plan.items[0].task.ref, busy.ref)
+        XCTAssertEqual(plan.items[0].task.prompt, text)
+        XCTAssertFalse(plan.items[0].task.wouldStart)
+        XCTAssertTrue(offer.permits(plan, on: blocked, policy: auto, collecting: true))
+        XCTAssertFalse(offer.permits(plan, on: wrong, policy: auto, collecting: true))
+        XCTAssertFalse(offer.permits(plan, on: free, policy: auto, collecting: false))
+        let automatic = try XCTUnwrap(suggestion([blocked], auto))
+        let fast = try automatic.launch(blocked, policy: auto, collecting: false)
+        XCTAssertTrue(fast.items[0].task.wouldStart)
+        XCTAssertFalse(automatic.permits(fast, on: free, policy: ask, collecting: true))
+    }
+
     func testConditionalPlanRejectsMissingOrReplacedGates() async throws {
         let previous = PlanPrerequisite(id: UUID().uuidString.lowercased(), title: "Release prerequisite")
         var target = targets[1]

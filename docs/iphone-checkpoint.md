@@ -2,6 +2,12 @@
 
 ## 当前进度
 
+第 15 版可在[助手里登记接续任务](search.md)。iPhone 无签名 Release 构建通过。本轮使用两个独立模拟器、回环 HTTPS 节点、模拟 OMP 进程和本地对话服务，尚未安装到日常 iPhone 或更新在线节点。
+
+- 模拟电脑在执行任务时，手机找到了原会话。退出核对页会保留草稿，改动指令后旧建议消失。重新匹配并登记后，执行设备只有一条等待记录，尚未启动任务。原会话明确结束当前回合后，修改过的指令只执行一次，手机可从协作详情打开任务及成品。
+- 同时点名两台电脑，或在已选 OMP 的对话中要求继续 Codex CLI，手机都提示冲突并保留草稿。核对两端任务记录，两条冲突指令都没有派发。
+- 断开主机连接并从钥匙串恢复后，重复提交同一编号只得到一次流式回答。另一台测试节点的任务文件可打开，重启 App 后仍能找到该文件。
+
 第 14 版加入[协作汇总和进度分析](coordination.md)。已通过 iPhone 无签名 Release 构建，尚未覆盖安装到日常 iPhone。独立模拟器与两个回环节点完成以下验证。
 
 - 从汇总页打开 OMP 成品，核对项目和工具。取消分析预览后再确认发送，主机仅收到一次脱敏状态对话。正文逐字核对一致，已跳过偏好笔记。
@@ -19,7 +25,7 @@
 
 [电脑端预览包](desktop-build.md)已在 Apple 芯片 Mac 上解压自检。使用临时身份验证了单次配对、重启后原身份继续访问、中文文件名断点续传、终端输入、撤权后拒绝下载。额外复测使用只包含系统工具的命令搜索路径。电脑端构建号独立于 iPhone，目前尚未用预览包替换日常运行的节点。
 
-[Windows 预览包验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51135538846)在 Windows Server 2025 x64 上通过。66 项中 65 项通过，跳过 1 项 Mac 专用检查。源码启动器连续两次启动，源码与 ZIP 解压版都通过临时节点的配对、重启续传、撤权和真实 PowerShell 运算。未发布或保留此次自动构建的 Windows ZIP。
+[Windows 预览包验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51141572310)在 Windows Server 2025 x64 上通过。66 项中 65 项通过，跳过 1 项 Mac 专用检查。源码启动器连续两次启动，源码与 ZIP 解压版都通过临时节点的配对、重启续传、撤权和真实 PowerShell 运算。未发布或保留此次自动构建的 Windows ZIP。
 
 Windows 11 普通用户桌面仍待验收。打包器扫描 `OpenConsole.exe` 时报告 `ext-ms-win-uiacore-l1-1-0.dll`、`ext-ms-win-uiacore-l1-1-1.dll` 两条依赖解析警告。实机需核对解压版的终端启动、中文输入、切换窗口、断开再接入和撤权退出。还需与 iPhone 验证屏幕授权弹窗、真实画面和文件双向传输。
 
@@ -130,6 +136,7 @@ python -m device set-grants CLIENT_ID --grants sessions,resume,terminal,files,up
 ```sh
 python -m unittest discover -s device -v
 ruby core/test_planner.rb
+ruby core/test_coordination.rb
 xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
@@ -140,7 +147,7 @@ Xcode 工程已提交，改动工程定义后可用 `xcodegen generate --spec io
 | --- | --- |
 | WorkspacePairTest.json | 回环测试节点，sessions |
 | WorkspaceGrantsTest.json | 另一份回环邀请，sessions。模拟器验证权限不符时拒绝并撤销 |
-| WorkspaceHostTest.json | 测试主机，chat 和 sessions，会发生一次模型请求 |
+| WorkspaceHostTest.json | 测试主机，chat。会请求一次对话，使用真实网关时会消耗模型额度 |
 | WorkspaceMacPTY.json、WorkspaceRenderPTY.json | 两份独立的 Mac 终端邀请，terminal |
 | WorkspaceLinuxPTY.json | Linux 测试节点，terminal |
 

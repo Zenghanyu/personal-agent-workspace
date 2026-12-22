@@ -161,6 +161,12 @@ struct Submission: Encodable, Sendable {
 struct Route: Decodable {
     let action: String
     let ref, reason: String?
+    var busyRef: String? = nil
+}
+
+enum MessageRoute {
+    case send(Device, Conversation)
+    case busy(LocatedSession)
 }
 
 struct Routing: Encodable {
@@ -187,7 +193,8 @@ struct WorkFailure: LocalizedError {
         case "ambiguous_session": "有多个最近使用的会话，请选一个继续。"
         case "ambiguous_device": "匹配到多台电脑。请写明一台电脑的名称，或从会话列表选择。"
         case "ambiguous_project": "匹配到多个项目。请写明一个项目，或从会话列表选择。"
-        case "session_conflict": "指定的电脑或项目和当前会话不同。请切换会话后再发送。"
+        case "ambiguous_tool": "指令中提到了多个 Agent。请指定一个执行，或安排多 Agent 协作。"
+        case "session_conflict": "指定的电脑、项目或工具和当前会话不同。请切换会话后再发送。"
         case "session_missing": "没有找到对应的会话，请确认工作电脑在线且已授权项目目录。"
         case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
         case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
@@ -277,7 +284,7 @@ extension Fleet {
         selection = 0
     }
 
-    func route(_ prompt: String, from previous: Conversation) async throws -> (Device, Conversation) {
+    func route(_ prompt: String, from previous: Conversation) async throws -> MessageRoute {
         let continuing = SessionSelection.isContinuation(prompt)
         let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
         if let id = previous.deviceID {
@@ -291,12 +298,16 @@ extension Fleet {
                                                     online: Set(online.keys), projects: known, pinned: pinned)
                     if let issue = selected.issue { throw WorkFailure(code: issue) }
                 }
-                return (device, previous)
+                if pinned.session.state == "busy" {
+                    guard pinned.session.canWaitForIdle == true else { throw WorkFailure(code: "session_busy") }
+                    return .busy(pinned)
+                }
+                return .send(device, previous)
             }
         }
         if !continuing {
             guard let host else { throw WorkFailure(code: "host_missing") }
-            return (host, Conversation(thread: previous.thread, deviceID: host.id))
+            return .send(host, Conversation(thread: previous.thread, deviceID: host.id))
         }
         let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys), projects: known)
         if let issue = scope.issue { throw WorkFailure(code: issue) }
@@ -307,9 +318,12 @@ extension Fleet {
         let coordinator = host ?? first.device
         let route: Route = try await Node(coordinator).post("route",
             Routing(prompt: scope.prompt, sessions: scope.choices.map(\.session)))
-        if route.action == "resume", let ref = route.ref {
+        if route.action == "blocked", route.reason == "session_busy", route.ref == nil, let ref = route.busyRef {
+            return .busy(try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys)))
+        }
+        if route.action == "resume", route.busyRef == nil, let ref = route.ref {
             let target = try scope.target(for: ref, current: sessions, online: Set(online.keys))
-            return (target.device, Conversation(deviceID: target.device.id, ref: ref))
+            return .send(target.device, Conversation(deviceID: target.device.id, ref: ref))
         }
         throw WorkFailure(code: route.reason ?? "session_missing")
     }

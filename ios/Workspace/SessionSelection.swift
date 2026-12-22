@@ -48,13 +48,16 @@ struct SessionSelection {
         let known = Set(sessions.map(\.session.project)).union(projects.values.joined())
         let selected = Self.mentions(in: prompt, names: known)
         guard selected.count <= 1 else { issue = "ambiguous_project"; return }
+        let tools = Self.toolNames(in: prompt)
+        guard !tools.ambiguous else { issue = "ambiguous_tool"; return }
         if let pinned, (targets.first.map { $0.client != pinned.device.client } == true ||
+                           (!tools.names.isEmpty && !tools.names.contains(pinned.session.tool)) ||
                            (!selected.isEmpty && !selected.contains(pinned.session.project))) {
             issue = "session_conflict"
             return
         }
         let scoped = sessions.filter { item in
-            (pinned == nil || pinned?.device.client == item.device.client) &&
+            (pinned == nil || (pinned?.device.client == item.device.client && pinned?.id == item.id)) &&
             (targets.isEmpty || targets[0].client == item.device.client) &&
             (selected.isEmpty || selected.contains(item.session.project))
         }
@@ -63,12 +66,30 @@ struct SessionSelection {
             for (id, names) in projects where names.contains(project) { owners.insert(id) }
             guard owners.count <= 1 else { issue = "ambiguous_device"; return }
         }
-        let available = scoped.filter { online.contains($0.device.id) && $0.device.grants.contains("sessions") }
-        if available.isEmpty && !scoped.isEmpty { issue = "device_missing"; return }
+        let matching = scoped.filter { tools.names.isEmpty || tools.names.contains($0.session.tool) }
+        let available = matching.filter { online.contains($0.device.id) && $0.device.grants.contains("sessions") }
+        if available.isEmpty && !matching.isEmpty { issue = "device_missing"; return }
         eligible = available
     }
 
-    func target(for ref: String, current: [LocatedSession], online: Set<String>) throws -> LocatedSession {
+    // Also check tool names on the phone. A previously selected conversation bypasses the Ruby preview.
+    static func toolNames(in text: String) -> (names: Set<String>, ambiguous: Bool) {
+        func has(_ pattern: String) -> Bool {
+            text.range(of: "(?<![a-z0-9_-])(?:" + pattern + ")(?![a-z0-9_-])",
+                       options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        var tools = Set<String>()
+        if has(#"codex\s*(?:app|desktop|桌面版)"#) { tools.insert("Codex App") }
+        if has(#"codex\s*(?:cli|命令行)"#) { tools.insert("Codex CLI") }
+        let generic = tools.isEmpty && has("codex")
+        if generic { tools.formUnion(["Codex App", "Codex CLI"]) }
+        if has(#"claude(?:\s*code)?"#) { tools.insert("Claude Code") }
+        if has(#"omp|oh[\s-]*my[\s-]*pi"#) { tools.insert("OMP") }
+        if has(#"deepseek\s*harness|dsh"#) { tools.insert("DeepSeek Harness") }
+        return (tools, tools.count > (generic ? 2 : 1))
+    }
+
+    private func verified(_ ref: String, current: [LocatedSession], online: Set<String>) throws -> LocatedSession {
         let matches = choices.filter { $0.id == ref }
         guard matches.count == 1, let planned = matches.first else {
             throw WorkFailure(code: "session_changed")
@@ -79,9 +100,25 @@ struct SessionSelection {
               planned.device.address == value.device.address, planned.session == value.session else {
             throw WorkFailure(code: "session_changed")
         }
-        guard value.session.state == "idle", value.session.resumable,
-              value.device.grants.contains("resume"), value.device.grants.contains("sessions") else {
+        guard value.device.grants.contains("resume"), value.device.grants.contains("sessions") else {
             throw WorkFailure(code: "read_only")
+        }
+        return value
+    }
+
+    func target(for ref: String, current: [LocatedSession], online: Set<String>) throws -> LocatedSession {
+        let value = try verified(ref, current: current, online: online)
+        guard value.session.state == "idle", value.session.resumable else { throw WorkFailure(code: "read_only") }
+        return value
+    }
+
+    func busyTarget(for ref: String, current: [LocatedSession], online: Set<String>) throws -> LocatedSession {
+        let value = try verified(ref, current: current, online: online)
+        guard value.session.state == "busy", value.session.canWaitForIdle == true else {
+            throw WorkFailure(code: "session_busy")
+        }
+        guard eligible.allSatisfy({ $0.id == ref || value.session.updated - $0.session.updated >= 30 }) else {
+            throw WorkFailure(code: "ambiguous_session")
         }
         return value
     }

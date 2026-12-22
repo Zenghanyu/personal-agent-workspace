@@ -86,6 +86,72 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertFalse(item("taskDelivery").exists)
     }
 
+    func testAssistantOffersOnlyTheBusySessionAndKeepsTheDraftUntilRegistration() throws {
+        try open()
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        enter("prompt", "Begin fixture turn")
+        tap("发送")
+        wait("replyText", "Fixture turn active", timeout: 17)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        let message = "Continue Plan Mac QA OMP inspect worksheet"
+        enter("prompt", message)
+        tap("发送")
+        wait("waitTarget", "Plan Mac QA · QA · OMP", timeout: 15)
+        XCTAssertEqual(item("prompt").value as? String, message)
+        tap("reviewSessionWait")
+        wait("startPlan", "登记 1 步", timeout: 8)
+        XCTAssertTrue(app.staticTexts[message].exists)
+        tap("返回修改")
+        XCTAssertTrue(item("reviewSessionWait").waitForExistence(timeout: 6))
+        XCTAssertEqual(item("prompt").value as? String, message)
+        let prompt = item("prompt")
+        prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.82)).tap()
+        prompt.typeText(" again")
+        XCTAssertEqual(prompt.value as? String, message + " again")
+        XCTAssertTrue(item("reviewSessionWait").waitForNonExistence(timeout: 5))
+        tap("发送")
+        tap("reviewSessionWait")
+        XCTAssertTrue(app.staticTexts[message + " again"].waitForExistence(timeout: 6))
+        tap("startPlan")
+        wait("planStage", "等待会话空闲")
+        wait("stepState0", "等待会话空闲")
+        XCTAssertFalse(item("openStep0").exists)
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        XCTAssertNotEqual(item("prompt").value as? String, message + " again")
+        tap("新对话")
+        enter("prompt", "End fixture turn")
+        tap("发送")
+        wait("replyText", "Fixture turn ended", timeout: 14)
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        wait("planStage", "已完成", timeout: 36)
+        wait("stepOutput0", "result")
+        tap("openStep0")
+        XCTAssertTrue(app.staticTexts[message + " again"].waitForExistence(timeout: 7))
+        wait("taskDelivery", "QA · OMP")
+    }
+
+    func testPinnedAgentCannotSendACommandForADifferentTool() throws {
+        try open()
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        enter("prompt", "Continue Plan Mac QA OMP review")
+        tap("发送")
+        wait("taskDelivery", "QA · OMP", timeout: 24)
+        let text = "Continue Codex CLI"
+        enter("prompt", text)
+        tap("发送")
+        let warning = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "工具和当前会话不同")).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertEqual(item("prompt").value as? String, text)
+        XCTAssertFalse(item("reviewSessionWait").exists)
+    }
+
     func testSingleStepFollowUpSurvivesRelaunchAndFollowsCancellation() throws {
         try open()
         let parent = "Parent" + String(UUID().uuidString.prefix(5))

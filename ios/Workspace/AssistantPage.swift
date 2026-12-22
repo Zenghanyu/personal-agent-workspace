@@ -21,6 +21,8 @@ struct AssistantPage: View {
     @State private var showNotifications = false
     @State private var choosing = false
     @State private var planHost: Device?
+    @State private var waitOffer: SessionWait?
+    @State private var waitReview: PlanLaunch?
     @State private var busy = false
     @State private var failure: String?
     @State private var messages: [WorkItem] = []
@@ -113,12 +115,19 @@ struct AssistantPage: View {
                 await load(conversation)
             }
             .onChange(of: fleet.conversation) { old, new in
+                waitOffer = nil
                 if old.thread != new.thread {
                     messages = []
                     askNext = false
                     if pending?.submission.thread != new.thread { pending = nil }
                 }
                 failure = nil
+            }
+            .onChange(of: draft) {
+                if let offer = waitOffer, offer.text != prompt {
+                    waitOffer = nil
+                    failure = nil
+                }
             }
             .onChange(of: fleet.request) {
                 if fleet.request != nil {
@@ -138,6 +147,19 @@ struct AssistantPage: View {
             .sheet(item: $planHost) { host in
                 PlanEditor(host: host, prompt: prompt, askAll: askNext) { started in
                     if started { askNext = false }
+                }
+            }
+            .sheet(item: $waitReview) { plan in
+                PlanReview(plan: plan, stillAllowed: { canSubmitWait(plan) }) { result in
+                    waitReview = nil
+                    let uncertain: Bool
+                    if case .uncertain = result { uncertain = true } else { uncertain = false }
+                    if let offer = waitOffer, offer.text == prompt, offer.origin == conversation {
+                        if !uncertain { draft = ""; askNext = false }
+                        failure = nil
+                        waitOffer = nil
+                    }
+                    fleet.showPlan(on: plan.host, id: plan.id, uncertain: uncertain)
                 }
             }
             .sheet(isPresented: $showNotifications) {
@@ -174,7 +196,26 @@ struct AssistantPage: View {
                         PromptBubble(text: pending.submission.prompt)
                     }
                     if sending && !running { ThinkingLine(title: "发送中") }
-                    if let failure {
+                    if let offer = waitOffer, let live = liveTarget(for: offer) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(live.name, systemImage: "hourglass").font(.headline)
+                                .accessibilityIdentifier("waitTarget")
+                            Text(live.subtitle).font(.caption).foregroundStyle(.secondary)
+                            Text(live.available ? "原会话已空闲。核对后可立即接续。" :
+                                 "原会话正在工作。可以等它空闲后再接续，6 小时内有效。")
+                            Button("核对接续任务", systemImage: "clock.arrow.circlepath") {
+                                composing = false
+                                do {
+                                    waitReview = try offer.launch(live, policy: waitPolicy(live),
+                                                                  collecting: collectTaskFiles)
+                                } catch {
+                                    waitOffer = nil
+                                    failure = WorkFailure.describe(error)
+                                }
+                            }.buttonStyle(.borderedProminent).disabled(busy || running || waitReview != nil)
+                                .accessibilityIdentifier("reviewSessionWait")
+                        }.font(.callout)
+                    } else if let failure {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                             if pending != nil {
@@ -190,6 +231,7 @@ struct AssistantPage: View {
             .chatCanvas($composing)
             .onChange(of: messages.last?.updated) { scroll.scrollTo("end") }
             .onChange(of: busy) { scroll.scrollTo("end") }
+            .onChange(of: waitOffer?.target.id) { scroll.scrollTo("end") }
             .refreshable { await fleet.refresh(); revision += 1 }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -353,6 +395,22 @@ struct AssistantPage: View {
         }
     }
 
+    private func waitPolicy(_ target: PlanTarget) -> ApprovalPlan {
+        fleet.approval(for: target.device, action: "resume", project: target.project, mode: mode,
+                       askOnce: askNext, fallback: automaticResume)
+    }
+
+    private func liveTarget(for offer: SessionWait) -> PlanTarget? {
+        guard let host = fleet.coordinator else { return nil }
+        return offer.current(host: host, targets: fleet.planTargets(on: host), conversation: conversation, text: prompt)
+    }
+
+    private func canSubmitWait(_ plan: PlanLaunch) -> Bool {
+        guard !busy, !running, pending == nil, fleet.request == nil, let offer = waitOffer,
+              let live = liveTarget(for: offer) else { return false }
+        return offer.permits(plan, on: live, policy: waitPolicy(live), collecting: collectTaskFiles)
+    }
+
     @MainActor private func send(again original: WorkItem? = nil) async {
         guard !busy, !running else { return }
         let prior = conversation
@@ -360,6 +418,7 @@ struct AssistantPage: View {
         sending = true
         defer { busy = false; sending = false }
         failure = nil
+        waitOffer = nil
         composing = false
         var context = prior
         do {
@@ -399,8 +458,25 @@ struct AssistantPage: View {
             } else {
                 let text = prompt
                 guard !text.isEmpty else { return }
-                let (device, next) = try await fleet.route(text, from: prior)
+                let route = try await fleet.route(text, from: prior)
                 guard prior == conversation else { return }
+                let device: Device
+                let next: Conversation
+                switch route {
+                case .busy(let match):
+                    guard text == prompt else { return }
+                    failure = WorkFailure(code: "session_busy").localizedDescription
+                    if let host = fleet.coordinator {
+                        let policy = fleet.approval(for: match.device, action: "resume", project: match.session.project,
+                                                    mode: mode, askOnce: askNext, fallback: automaticResume)
+                        waitOffer = SessionWait(host: host, targets: fleet.planTargets(on: host), session: match,
+                                                origin: prior, text: text, policy: policy, collect: collectTaskFiles)
+                    }
+                    return
+                case .send(let destination, let thread):
+                    device = destination
+                    next = thread
+                }
                 guard let current = fleet.devices.first(where: { $0.client == device.client }) else {
                     throw WorkFailure(code: "device_missing")
                 }
