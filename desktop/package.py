@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import os
 import platform
+import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +18,62 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ICON = Path("ios/Workspace/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark-1024.png")
 MAC = sys.platform == "darwin"
+DESKTOP_VERSION = "0.1.0"
+DESKTOP_BUILD = "1"
+
+
+def minimum_version(commands):
+    """Only read deployment targets, never an SDK or linker version."""
+    modern = re.findall(r"(?m)^\s*minos\s+(\d+(?:\.\d+){1,2})\s*$", commands)
+    legacy = re.findall(
+        r"cmd LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version (\d+(?:\.\d+){1,2})", commands
+    )
+    if not modern and not legacy:
+        raise RuntimeError("Missing macOS deployment target")
+    return max(tuple(map(int, item.split("."))) for item in modern + legacy)
+
+
+def mac_metadata(bundle):
+    # Include the embedded runtime, Qt plugins and tmux, not only the launcher.
+    binaries = []
+    for path in bundle.rglob("*"):
+        if path.is_symlink():
+            if not path.resolve(strict=True).is_relative_to(bundle):
+                raise RuntimeError("Desktop app contains an external symbolic link")
+            continue
+        if path.is_file():
+            with path.open("rb") as stream:
+                if stream.read(4).hex() in {"cffaedfe", "feedfacf", "cafebabe", "cafebabf"}:
+                    binaries.append(path)
+    if bundle / "Contents/MacOS/Workspace" not in binaries:
+        raise RuntimeError("Missing desktop executable")
+    versions = []
+    for path in binaries:
+        commands = subprocess.check_output(
+            ["vtool", "-arch", platform.machine(), "-show-build", path], text=True
+        )
+        versions.append(minimum_version(commands))
+    for offset in range(0, len(binaries), 60):
+        refs = subprocess.check_output(["otool", "-L", *binaries[offset : offset + 60]], text=True)
+        for line in refs.splitlines():
+            if line.startswith("\t/") and not line.startswith(("\t/usr/lib/", "\t/System/Library/")):
+                raise RuntimeError("Unbundled library dependency: " + line.strip())
+    return {
+        "CFBundleShortVersionString": DESKTOP_VERSION,
+        "CFBundleVersion": DESKTOP_BUILD,
+        "LSMinimumSystemVersion": ".".join(map(str, max(versions))),
+    }
+
+
+def configure_mac(bundle):
+    path = bundle / "Contents/Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    values = mac_metadata(bundle)
+    info.update(values)
+    path.write_bytes(plistlib.dumps(info, sort_keys=False))
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", bundle], check=True)
+    print(f"Workspace {DESKTOP_VERSION} ({DESKTOP_BUILD}), macOS >= {values['LSMinimumSystemVersion']}")
+    return values
 
 
 def notices(folder):
@@ -145,6 +203,11 @@ def freeze(work):
             f"{tmux}:workspace-bin",
         ]
     else:
+        # The wheel ships a matched console host alongside conpty.dll.
+        # PyInstaller's --collect-binaries only picks up the libraries.
+        console_host = metadata.distribution("pywinpty").locate_file("winpty/OpenConsole.exe")
+        if not console_host.is_file():
+            raise RuntimeError("Missing pywinpty console host")
         # Console-enabled bootloader keeps the pipes for native worker processes.
         command += [
             "--console",
@@ -159,6 +222,8 @@ def freeze(work):
             "device.windows_pty",
             "--collect-binaries",
             "winpty",
+            "--add-binary",
+            f"{console_host}:winpty",
         ]
         for name in ("windows_terminal", "windows_files", "windows_pty", "windows_screen"):
             # Retain the fixed worker locations used for capability and identity checks.
@@ -167,7 +232,7 @@ def freeze(work):
     return work / "dist" / ("Workspace.app" if MAC else "Workspace")
 
 
-def verify(archive, work, terminal):
+def verify(archive, work, terminal, expected=None):
     # Build only from the explicit resource list. Reject private node state
     # even if a future dependency hook picks up an unexpected file.
     with zipfile.ZipFile(archive) as source:
@@ -185,11 +250,17 @@ def verify(archive, work, terminal):
         subprocess.run(["ditto", "-x", "-k", str(archive), str(test)], check=True)
         bundle = test / "Workspace.app"
         subprocess.run(["codesign", "--verify", "--strict", "--deep", str(bundle)], check=True)
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        if not expected or not expected.items() <= info.items():
+            raise RuntimeError("Incorrect desktop package version or deployment target")
         binary = bundle / "Contents/MacOS/Workspace"
     else:
         with zipfile.ZipFile(archive) as source:
             source.extractall(test)
         binary = test / "Workspace/Workspace.exe"
+        helpers = binary.parent / "_internal/winpty"
+        if not all((helpers / name).is_file() for name in ("conpty.dll", "OpenConsole.exe")):
+            raise RuntimeError("Incomplete ConPTY package")
     # Reproduce a Finder / Explorer launch with no venv or project on PATH.
     env = {
         key: value
@@ -234,11 +305,13 @@ def main():
         work = Path(scratch).resolve()
         app = freeze(work)
         archive = work / name
+        expected = None
         if MAC:
+            expected = configure_mac(app)
             subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)], check=True)
         else:
             shutil.make_archive(str(archive.with_suffix("")), "zip", app.parent, app.name)
-        verify(archive, work, args.terminal)
+        verify(archive, work, args.terminal, expected)
         with archive.open("rb") as source, (target / name).open("xb") as output:
             shutil.copyfileobj(source, output)
         with (target / name).open("rb") as package:

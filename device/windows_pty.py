@@ -110,6 +110,10 @@ def serve():
             stream.write(chunk.encode("utf-8"))
             stream.flush()
         elif pty.iseof() or not pty.isalive():
+            # Preserve unexpected native startup failures for the package test.
+            status = pty.get_exitstatus()
+            if status:
+                os._exit(status if status < 2**31 else status - 2**32)
             return
         else:
             time.sleep(0.01)

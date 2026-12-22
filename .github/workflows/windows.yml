@@ -64,6 +64,8 @@ jobs:
           call Workspace.cmd --check || exit /b 1
           set PIP_NO_INDEX=1
           call Workspace.cmd --check || exit /b 1
+      - name: Check temporary PowerShell and file resume over local TLS before freezing
+        run: python -m desktop.bundled --check-terminal
       - name: Unpack and check the offline Windows app with a real temporary PowerShell
         shell: cmd
         run: |

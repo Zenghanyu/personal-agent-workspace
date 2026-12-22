@@ -8,9 +8,19 @@ from unittest.mock import Mock, patch
 
 from desktop.bundle_check import wait_for_marker
 from desktop.bundled import main, worker
+from desktop.package import minimum_version
 
 
 class EntryTests(unittest.TestCase):
+    def test_macos_deployment_version_ignores_linker_and_sdk(self):
+        old = "cmd LC_VERSION_MIN_MACOSX\ncmdsize 16\nversion 10.15.2\nsdk 13.2\n"
+        new = "cmd LC_BUILD_VERSION\n minos 14.9\n sdk 27.2\n tool LD\n version 27000.5\n"
+        self.assertEqual(minimum_version(old), (10, 15, 2))
+        self.assertEqual(minimum_version(new), (14, 9))
+        self.assertEqual(minimum_version(old + new + " minos 14.10\n"), (14, 10))
+        with self.assertRaises(RuntimeError):
+            minimum_version("sdk 27.1\nversion 123.4\n")
+
     def test_cursor_query_and_prompt_across_frames(self):
         stream = Mock()
         stream.recv.side_effect = [b"\x1b[", b"6", b"n", b"P", b"S "]

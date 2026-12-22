@@ -1,5 +1,6 @@
 """Offline installation check. Never open an existing node or call Tailscale."""
 
+import hashlib
 import os
 import shutil
 import socket
@@ -17,6 +18,40 @@ from websockets.sync.client import connect
 def require(success, stage):
     if not success:
         raise RuntimeError("Workspace package check failed at " + stage)
+
+
+def upload_part(client, path, offset, data):
+    response = client.post(
+        path + "/parts",
+        params={"offset": offset},
+        content=data,
+        headers={"Content-Type": "application/octet-stream"},
+    ).raise_for_status()
+    require(response.json()["offset"] == offset + len(data), "upload offset")
+
+
+def begin_transfer(client):
+    data = bytes(range(256)) * 4
+    offer = dict(name="测试 1.bin", size=len(data), sha256=hashlib.sha256(data).hexdigest())
+    job = client.post("/api/uploads", json=offer).raise_for_status().json()
+    path = "/api/uploads/" + job["id"]
+    upload_part(client, path, 0, data[:512])
+    require(client.get("/api/files").raise_for_status().json() == [], "partial file hidden")
+    return path, offer, data
+
+
+def finish_transfer(client, path, offer, data):
+    job = client.post("/api/uploads", json=offer).raise_for_status().json()
+    require("/api/uploads/" + job["id"] == path and job["offset"] == 512, "upload resume")
+    upload_part(client, path, 512, data[512:])
+    require(client.post(path + "/finish").raise_for_status().json()["complete"], "upload finish")
+    (item,) = client.get("/api/files").raise_for_status().json()
+    require(item["name"] == offer["name"] and item["sha256"] == offer["sha256"], "delivery metadata")
+    url = "/api/files/" + item["id"]
+    first = client.get(url, params={"length": 512}).raise_for_status()
+    second = client.get(url, params={"offset": 512}).raise_for_status()
+    require(first.content + second.content == data, "download resume")
+    return url
 
 
 def wait_for_marker(stream, marker):
@@ -127,6 +162,8 @@ def verify(terminal=False):
                     data = {"name": "QA", "code": invite["code"]}
                     phone = client.post("/api/pair", json=data).raise_for_status().json()
                     require(client.post("/api/pair", json=data).status_code == 401, "one-time invite")
+                    client.headers["Authorization"] = "Bearer " + phone["token"]
+                    transfer = begin_transfer(client)
                 node.close()
                 node.start()
                 require(node.pin == invite["pin"], "restart")
@@ -140,11 +177,13 @@ def verify(terminal=False):
                     )
                     if terminal:
                         terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
+                    file_url = finish_transfer(client, *transfer)
                     require(node.store.revoke(phone["id"]), "revoke")
                     require(client.get("/api/status").status_code == 401, "revoked credential")
+                    require(client.get(file_url).status_code == 401, "revoked download")
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, revocation"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation"
         + (", terminal" if terminal else "")
     )
