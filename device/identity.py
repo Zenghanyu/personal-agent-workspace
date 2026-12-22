@@ -17,7 +17,17 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from .config import Settings, ensure_private
 
-CAPABILITIES = {"chat", "sessions", "resume", "files", "upload", "terminal", "screen", "preview"}
+CAPABILITIES = {
+    "chat",
+    "sessions",
+    "resume",
+    "review",
+    "files",
+    "upload",
+    "terminal",
+    "screen",
+    "preview",
+}
 
 
 def certificate(home: Path, config: Settings):

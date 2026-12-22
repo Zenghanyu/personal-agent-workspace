@@ -18,6 +18,7 @@ from .config import Settings
 from .deliveries import Deliveries
 from .deliveries import router as delivery_router
 from .identity import Store
+from .reviews import router as review_router
 from .screen import router as screen_router
 from .sessions import Catalog
 from .sessions import router as sessions_router
@@ -52,11 +53,13 @@ def create_app(home: Path, settings: Settings):
     app.state.settings = settings
     app.state.catalog = Catalog(settings)
     app.state.engine = Engine(store, settings, app.state.catalog)
+    app.state.reviews = app.state.engine.reviews
     app.state.terminals = Terminals(store, settings)
     app.state.deliveries = Deliveries(settings.directory)
     app.state.uploads = Uploads(store, app.state.deliveries)
     app.state.viewing = asyncio.Lock()
     app.include_router(screen_router)
+    app.include_router(review_router)
     app.include_router(upload_router)
     app.include_router(delivery_router)
     app.include_router(terminal_router)

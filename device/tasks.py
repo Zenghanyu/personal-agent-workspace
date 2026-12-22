@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from . import execution
 from .access import authenticated, capabilities
 from .jobs import ACTIVE, Jobs, public
+from .reviews import Reviews
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ async def route(body: Routing, client=Depends(authenticated)):
 class Engine:
     def __init__(self, store, settings, catalog):
         self.jobs = Jobs(store)
+        self.reviews = Reviews(store, settings)
         self.settings = settings
         self.catalog = catalog
         self.workers = {}
@@ -97,6 +99,7 @@ class Engine:
         # The operator can revoke a pairing from a separate process via the CLI.
         while True:
             await asyncio.sleep(2)
+            await asyncio.to_thread(self.reviews.cleanup)
             for job in self.jobs.pending():
                 owner, identifier = job["owner"], job["id"]
                 if not self.jobs.allowed(owner, job["action"]):
