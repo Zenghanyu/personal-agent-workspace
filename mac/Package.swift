@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(name: "WorkspaceCapture"),
-        .testTarget(name: "WorkspaceCaptureTests", dependencies: ["WorkspaceCapture"])
+        .testTarget(name: "WorkspaceCaptureTests", dependencies: ["WorkspaceCapture"]),
+        .executableTarget(name: "WorkspaceSkydive"),
+        .testTarget(name: "WorkspaceSkydiveTests", dependencies: ["WorkspaceSkydive"])
     ]
 )
