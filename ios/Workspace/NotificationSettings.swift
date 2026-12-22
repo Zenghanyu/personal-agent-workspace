@@ -8,6 +8,7 @@ struct NotificationSettings: View {
     @AppStorage("workspace.notifySource") private var source = false
     @AppStorage("workspace.notifyResults") private var results = true
     @AppStorage("workspace.notifyOffline") private var offline = true
+    @AppStorage("workspace.notifyFiles") private var files = false
     @AppStorage("workspace.notifyReminder") private var remind = false
     @State private var busy = false
 
@@ -54,10 +55,13 @@ struct NotificationSettings: View {
             Section {
                 Toggle("显示设备、项目与 Agent", isOn: $source)
                 Toggle("任务完成或失败", isOn: $results)
+                Toggle("发现新成果文件", isOn: $files)
+                    .accessibilityIdentifier("notifyFiles")
+                    .onChange(of: files) { if !files { fleet.arrivals.removeAll() } }
                 Toggle("设备连续离线", isOn: $offline)
                 Toggle("离开 App 后再提醒一次", isOn: $remind)
             } header: { Text("本地提醒") } footer: {
-                Text("App 在前台时发现新请求。离开后可对已收到、仍有时间处理的请求再提醒一次。通知不包含命令、问题正文或答案。")
+                Text("App 在前台时发现新请求和文件。离开后可对已收到、仍有时间处理的请求再提醒一次。通知不包含文件名、命令、问题正文或答案。")
             }.disabled(!notifications.active)
 
             Section {

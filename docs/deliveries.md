@@ -19,6 +19,14 @@ python -m device invite --grants files
 
 校验通过后可用 Quick Look 预览系统支持的类型，通过系统分享菜单发送或存储到「文件」。缓存按配对身份隔离；同一配对下内容相同的文件复用数据，保留各自的文件名。系统可能清理缓存，解除配对也会清除该设备的本地缓存。
 
+### 离线清单与提醒
+
+手机在前台会同步已授权的成果目录，约 30 秒检查一次，拉动列表可主动刷新。列表按设备及配对隔离，使用完整文件保护并排除系统备份。来源离线时显示上次同步记录，标有下载图标的文件可从本机重新校验和预览。首次下载仍需要连到来源。重新联网发现撤权后，清除对应清单、分段和本机副本。已另存到相册或「文件」的副本由用户管理。
+
+在「助手 → 铃铛」开启本地提醒，再打开「发现新成果文件」。第一次同步静默建立清单，后续一次同步内的多份新成果合成一条通知，点按定位到本批最新的文件。通知不显示文件名或内容。它与 Bark 请求提醒独立，手机挂起时新文件会在回到前台后同步。
+
+常见图片可在详情页选择「保存图片到相册」。App 检查实际格式、字节数和内容哈希，只在点按时请求添加权限，不读取相册。照片会保留文件自带的元数据。其他格式可用分享菜单保存。
+
 ## 允许手机发送文件
 
 需要上传时在目标设备使用 `python -m device invite --grants files,upload` 显式签发。上传写入同一个交付目录，所有获得该设备文件读取权限的配对都能看到完成的文件。未完成的内容不会显示。只有发起传输的配对可以续传、结束或取消。手机无法通过此接口指定其他目录或覆盖文件。
@@ -32,3 +40,5 @@ python -m device invite --grants files
 模拟器联调在一次性测试节点内放置内容相同、大小超过 1 MiB 的 `Workspace-sample.txt` 和 `Workspace-copy.txt`，将只含 `files` 权限的单次邀请写入 App 缓存下的 `WorkspaceFilesTest.json`，运行 `DeliveryTests`。测试会在第一段后中断，再次下载并校验续传位置、去重和损坏文件处理。
 
 转发测试需要另两份邀请码。源节点使用 `WorkspaceForwardSource.json`，只授予 `files`。另一台一次性目标节点使用 `WorkspaceForwardTarget.json`，授予 `files,upload`。测试读取样本、断开来源、暂停上传、重新连接后完成上传、重新下载比对内容，再核对同名重试只返回一次。测试在目标目录留下随机命名的样本，使用专门的测试目录。
+
+清单恢复和撤权测试使用额外的 `WorkspaceCatalogTest.json`，仅指向同一回环测试源并只授予 `files`。运行 `DeliveryCatalogTests`。完整界面测试使用独立模拟器与空目录节点，名称均为 `Workspace Files QA`。用仅含 `files` 权限的 `WorkspaceFilesUI.json` 和 `testPrepareFileSimulator` 完成首次配对。停止这台临时节点的常规服务，启动 `python -m checks.delivery_fixture --home TEST_NODE_DIRECTORY`，接着运行 `DeliveryUITests`。夹具在第一份样本下载后发布测试图片，图片成功下载后断开，便于验证手机离线重启。

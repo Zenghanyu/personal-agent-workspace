@@ -1,12 +1,18 @@
 import CryptoKit
 import Foundation
 
-struct Delivery: Identifiable, Decodable, Hashable, Sendable {
+struct Delivery: Identifiable, Codable, Hashable, Sendable {
     let id, name, sha256: String
     let size: Int64
     let modified: TimeInterval
 
     var byteLabel: String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
+
+    func noticeRoute(for device: Device) -> RequestRoute {
+        let marker = SHA256.hash(data: Data("\(device.client).\(id)".utf8))
+        return RequestRoute(client: device.client, kind: .delivery,
+                            id: marker.map { String(format: "%02x", $0) }.joined())
+    }
 
     func validate() throws {
         func digest(_ value: String) -> Bool {
@@ -23,8 +29,7 @@ struct Delivery: Identifiable, Decodable, Hashable, Sendable {
 extension Node {
     func deliveries() async throws -> [Delivery] {
         let files: [Delivery] = try await get("files")
-        guard Set(files.map(\.id)).count == files.count else { throw NodeError.reply }
-        try files.forEach { try $0.validate() }
+        try DeliveryCatalog.check(files)
         return files
     }
 
@@ -41,14 +46,18 @@ extension Node {
 }
 
 actor Downloads {
-    static let shared = Downloads()
+    static let shared = Downloads(library: URL.applicationSupportDirectory.appending(
+        path: "WorkspaceCatalogs", directoryHint: .isDirectory))
     static let chunkSize = 1_048_576
     private var inFlight = Set<URL>()
     private let cache: URL
+    private let library: URL
     private let manager = FileManager.default
 
-    init(cache: URL = URL.cachesDirectory.appending(path: "WorkspaceDownloads", directoryHint: .isDirectory)) {
+    init(cache: URL = URL.cachesDirectory.appending(path: "WorkspaceDownloads", directoryHint: .isDirectory),
+         library: URL? = nil) {
         self.cache = cache
+        self.library = library ?? cache.appending(path: "Catalogs", directoryHint: .isDirectory)
     }
 
     private func root(_ device: Device) -> URL {
@@ -58,6 +67,42 @@ actor Downloads {
 
     func clear(_ device: Device) {
         try? manager.removeItem(at: root(device))
+        try? manager.removeItem(at: catalogFile(device))
+    }
+
+    private func catalogFile(_ device: Device) -> URL {
+        library.appending(path: root(device).lastPathComponent + ".json", directoryHint: .notDirectory)
+    }
+
+    func catalog(_ device: Device) -> DeliveryCatalog? {
+        let url = catalogFile(device)
+        guard device.grants.contains("files"),
+              let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 * 1024,
+              let data = try? Data(contentsOf: url),
+              let index = try? JSONDecoder().decode(DeliveryCatalog.self, from: data),
+              (try? DeliveryCatalog.check(index.files)) != nil else { return nil }
+        return index
+    }
+
+    func remember(_ index: DeliveryCatalog, on device: Device) throws {
+        guard device.grants.contains("files") else { throw NodeError.forbidden }
+        try DeliveryCatalog.check(index.files)
+        var folder = library
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                    attributes: [.protectionKey: FileProtectionType.complete])
+        var options = URLResourceValues()
+        options.isExcludedFromBackup = true
+        try folder.setResourceValues(options)
+        let bytes = try JSONEncoder().encode(index)
+        guard bytes.count <= 16 * 1024 * 1024 else { throw NodeError.reply }
+        try Task.checkCancellation()
+        try bytes.write(to: catalogFile(device), options: [.atomic, .completeFileProtection])
+    }
+
+    func downloaded(_ file: Delivery, device: Device) -> Bool {
+        guard device.grants.contains("files"), (try? file.validate()) != nil else { return false }
+        let payload = directory(file, device: device).appending(path: ".payload")
+        return manager.fileExists(atPath: payload.path)
     }
 
     private func directory(_ file: Delivery, device: Device) -> URL {

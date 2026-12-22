@@ -48,6 +48,10 @@ struct WorkspacePage: View {
             }
             .navigationTitle("工作台")
             .toolbar { Button("添加设备", systemImage: "plus") { fleet.pairing = true } }
+            .sheet(item: $fleet.openedDelivery) { route in
+                DeliveryFromNotice(route: route)
+                    .onAppear { selectedID = fleet.devices.first { $0.client == route.client }?.id }
+            }
         }
     }
 }
@@ -70,9 +74,15 @@ struct DeviceTools: View {
                     Label("实时屏幕", systemImage: "display")
                 }
             }
-            if grants.contains("files") {
+            if fleet.canReadFiles(device) {
                 NavigationLink { DeliveryPage(device: device) } label: {
-                    Label("成果文件", systemImage: "tray.full")
+                    HStack {
+                        Label("成果文件", systemImage: "tray.full")
+                        Spacer()
+                        if let count = fleet.deliveries[device.client]?.files.count {
+                            Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
                 }
             }
             if grants.contains("terminal") {

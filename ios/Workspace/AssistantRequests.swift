@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Only opaque identifiers may cross the boundary between system notifications and the app.
-struct RequestRoute: Hashable, Sendable {
-    enum Kind: String, Sendable { case review, job, result, device }
+struct RequestRoute: Hashable, Sendable, Identifiable {
+    enum Kind: String, Sendable { case review, job, result, device, delivery }
     let client: String
     let kind: Kind
     let id: String
@@ -20,8 +20,12 @@ struct RequestRoute: Hashable, Sendable {
         let parts = key.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 4, parts[0] == "workspace",
               parts[1].utf8.count == 24, parts[1].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let kind = Kind(rawValue: parts[2]), let uuid = UUID(uuidString: parts[3]),
-              uuid.uuidString.lowercased() == parts[3] else { return nil }
+              let kind = Kind(rawValue: parts[2]) else { return nil }
+        if kind == .delivery {
+            guard BarkLink.isHex(parts[3], length: 64) else { return nil }
+        } else {
+            guard let uuid = UUID(uuidString: parts[3]), uuid.uuidString.lowercased() == parts[3] else { return nil }
+        }
         self.init(client: parts[1], kind: kind, id: parts[3])
     }
 }

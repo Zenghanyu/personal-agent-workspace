@@ -33,6 +33,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接已配对的个人设备和智能体网关
         INFOPLIST_KEY_NSCameraUsageDescription: 扫描电脑或服务器上生成的单次设备配对码
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: 仅在你点按保存图片时，将校验通过的这张成果图片添加到相册
         INFOPLIST_KEY_CFBundleDisplayName: Workspace
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         SWIFT_VERSION: "5.0"

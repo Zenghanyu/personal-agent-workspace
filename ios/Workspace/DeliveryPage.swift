@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 
 struct DeliveryPage: View {
     let device: Device
-    @State private var files: [Delivery] = []
+    @EnvironmentObject private var fleet: Fleet
+    private var permitted: Bool { fleet.canReadFiles(device) }
+    private var catalog: DeliveryCatalog? { permitted ? fleet.deliveries[device.client] : nil }
+    private var files: [Delivery] { catalog?.files ?? [] }
+    private var issue: String? { failure ?? fleet.fileIssues[device.client] ?? fleet.errors[device.id] }
     @State private var fetching = true
     @State private var failure: String?
     @State private var query = ""
@@ -17,10 +21,14 @@ struct DeliveryPage: View {
 
     var body: some View {
         List {
-            if let failure {
+            if permitted, let issue {
                 Section {
-                    Label(failure, systemImage: "exclamationmark.triangle")
+                    Label(issue, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.secondary)
+                    if let catalog {
+                        Text("显示上次同步的列表 · \(catalog.checked.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Button("重新加载") { Task { await reload() } }
                 }
             }
@@ -40,6 +48,8 @@ struct DeliveryPage: View {
                                         Text(Date(timeIntervalSince1970: file.modified), style: .relative)
                                     }.font(.caption).foregroundStyle(.secondary)
                                 }
+                                Spacer()
+                                LocalCopyMark(file: file, device: device)
                             }.padding(.vertical, 4)
                         }
                     }
@@ -47,15 +57,16 @@ struct DeliveryPage: View {
             }
         }
         .overlay {
-            if files.isEmpty && fetching { ProgressView("读取文件…") }
-            else if files.isEmpty && failure == nil {
+            if !permitted { ContentUnavailableView("文件权限已撤销", systemImage: "lock") }
+            else if files.isEmpty && fetching && issue == nil { ProgressView("读取文件…") }
+            else if files.isEmpty && issue == nil {
                 ContentUnavailableView("还没有成果", systemImage: "tray",
                                        description: Text("将成品放入这台设备的 deliveries 目录，再下拉刷新。"))
-            } else if !query.isEmpty && filtered.isEmpty { ContentUnavailableView.search(text: query) }
+            } else if !query.isEmpty && !files.isEmpty && filtered.isEmpty { ContentUnavailableView.search(text: query) }
         }
         .navigationTitle("成果文件").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if device.grants.contains("upload") {
+            if permitted && device.grants.contains("upload") {
                 Button("上传文件", systemImage: "square.and.arrow.up") { importing = true }
             }
         }
@@ -72,12 +83,24 @@ struct DeliveryPage: View {
     @MainActor private func reload() async {
         fetching = true
         defer { fetching = false }
-        do {
-            files = try await Node(device).deliveries()
-            failure = nil
-        } catch {
-            if !Task.isCancelled { failure = TransferError.explain(error) }
-            if case NodeError.unauthorized = error { files = []; await Downloads.shared.clear(device) }
+        failure = nil
+        await fleet.restoreFiles(device)
+        await fleet.synchronizeFiles(device, force: true)
+    }
+}
+
+private struct LocalCopyMark: View {
+    let file: Delivery
+    let device: Device
+    @State private var local = false
+    var body: some View {
+        ZStack {
+            if local {
+                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+                    .accessibilityLabel("已下载到本机")
+            }
+        }.task(id: file.id) {
+            local = await Downloads.shared.downloaded(file, device: device)
         }
     }
 }
@@ -102,7 +125,24 @@ private struct FileBadge: View {
     }
 }
 
-private struct DeliveryDetail: View {
+struct DeliveryDetail: View {
+    let file: Delivery
+    let device: Device
+    @EnvironmentObject private var fleet: Fleet
+
+    var body: some View {
+        if !fleet.canReadFiles(device) {
+            ContentUnavailableView("文件权限已撤销", systemImage: "lock")
+        } else if let list = fleet.deliveries[device.client], !list.files.contains(where: { $0.id == file.id }) {
+            ContentUnavailableView("该版本已移除", systemImage: "doc.badge.ellipsis",
+                                   description: Text("返回成果文件，查看此设备当前提供的内容。"))
+        } else {
+            VerifiedDelivery(file: file, device: device).id(file.id)
+        }
+    }
+}
+
+private struct VerifiedDelivery: View {
     let file: Delivery
     let device: Device
     @EnvironmentObject private var fleet: Fleet
@@ -134,6 +174,9 @@ private struct DeliveryDetail: View {
                         Button("预览", systemImage: "eye") { preview = completed }
                     }
                     ShareLink(item: completed) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") }
+                    if PhotoExport.supports(file.name) {
+                        SaveDeliveryPhoto(url: completed, file: file)
+                    }
                     if !destinations.isEmpty {
                         Menu {
                             ForEach(destinations) { target in
@@ -177,7 +220,8 @@ private struct DeliveryDetail: View {
         .sheet(item: $forwarding) { UploadPage(draft: $0) }
         .task {
             received = (try? await Downloads.shared.partialSize(file, device: device)) ?? 0
-            if file.size <= 2 * Downloads.chunkSize && transfer == nil && completed == nil && !Task.isCancelled { start() }
+            let local = await Downloads.shared.downloaded(file, device: device)
+            if (local || file.size <= 2 * Downloads.chunkSize) && transfer == nil && completed == nil && !Task.isCancelled { start() }
         }
         .onDisappear { transfer?.cancel() }
     }
@@ -192,6 +236,12 @@ private struct DeliveryDetail: View {
                     await MainActor.run { received = count }
                 }
             } catch {
+                switch error {
+                case NodeError.unauthorized, NodeError.forbidden:
+                    await fleet.invalidateFiles(device)
+                    return
+                default: break
+                }
                 received = (try? await Downloads.shared.partialSize(file, device: device)) ?? 0
                 if !Task.isCancelled { failure = TransferError.explain(error) }
             }

@@ -86,6 +86,7 @@ struct NoticeLedger: Codable, Equatable {
         activeJobs = activeJobs.filter(belongs)
         if activeJobs.count > 512 { activeJobs = Set(snapshot.jobs.filter(\.active).prefix(512).map(\.notice.route.key)) }
         if includeOffline { notices += snapshot.offline }
+        notices += snapshot.deliveries
         return notices.filter { !announced.contains($0.route.key) }
     }
 }
@@ -102,12 +103,15 @@ struct NoticeSnapshot: Equatable {
     let requests: [WorkspaceNotice]
     let offline: [WorkspaceNotice]
     let jobs: [Job]
+    var deliveries: [WorkspaceNotice] = []
+    var fileClients: Set<String> = []
 
     func hasEnded(_ route: RequestRoute) -> Bool {
         guard clients.contains(route.client) else { return true }
         switch route.kind {
         case .device: return !offline.contains(where: { $0.route == route })
         case .result: return false
+        case .delivery: return !fileClients.contains(route.client)
         case .review: guard checkedReviews.contains(route.client) else { return false }
         case .job: guard checkedJobs.contains(route.client) else { return false }
         }
@@ -134,17 +138,30 @@ extension Fleet {
                 return NoticeSnapshot.Job(active: item.active, notify: ["completed", "failed", "interrupted"].contains(item.state),
                     notice: WorkspaceNotice(route: route, title: "助手任务" + item.title,
                         source: work.device.name + " · " + (item.project ?? "助手对话")))
-            })
+            },
+            deliveries: fileNotificationsEnabled ? devices.compactMap { arrivals[$0.client] } : [],
+            fileClients: Set(devices.filter { canReadFiles($0) }.map(\.client)))
     }
 
     func openNotice(_ route: RequestRoute) {
+        openedDelivery = nil
         guard let device = devices.first(where: { $0.client == route.client }) else {
             selection = 0
             request = nil
             receipt = "通知对应的设备已解除配对"
             return
         }
-        if route.kind == .device {
+        if route.kind == .delivery {
+            guard canReadFiles(device) else {
+                selection = 0
+                receipt = "当前配对没有文件读取权限"
+                return
+            }
+            request = nil
+            alertedDevice = nil
+            selection = 2
+            openedDelivery = route
+        } else if route.kind == .device {
             guard device.id == route.id else { return }
             selection = 1
             alertedDevice = device

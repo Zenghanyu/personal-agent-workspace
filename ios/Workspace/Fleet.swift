@@ -12,6 +12,16 @@ final class Fleet: ObservableObject {
     @Published var request: RequestRoute?
     @Published var receipt: String?
     @Published var alertedDevice: Device?
+    @Published var openedDelivery: RequestRoute?
+    @Published var deliveries: [String: DeliveryCatalog] = [:]
+    @Published var arrivals: [String: WorkspaceNotice] = [:]
+    @Published var fileIssues: [String: String] = [:]
+    var fileReads: [String: Task<Bool, Never>] = [:]
+    var blockedFiles = Set<String>()
+    var nextFileCheck: [String: Date] = [:]
+    var fileNotificationsEnabled: Bool {
+        defaults.bool(forKey: "workspace.notify") && defaults.bool(forKey: "workspace.notifyFiles")
+    }
     @Published var barkMessage: String?
     @Published var barkVerifying = false
     @Published var barkRegistration: Task<Void, Never>?
@@ -97,8 +107,9 @@ final class Fleet: ObservableObject {
         try device.credential.remove()
         setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)
-        await Downloads.shared.clear(device)
         save(devices.filter { $0.id != device.id })
+        await invalidateFiles(device)
+        blockedFiles.remove(device.client)
         online.removeValue(forKey: device.id)
         errors.removeValue(forKey: device.id)
         catalogs.removeValue(forKey: device.id)
@@ -137,8 +148,10 @@ final class Fleet: ObservableObject {
                 updated[index].grants = status.grants
                 save(updated)
             }
-            if !status.grants.contains("files") && device.grants.contains("files") {
-                await Downloads.shared.clear(device)
+            if status.grants.contains("files") {
+                blockedFiles.remove(device.client)
+            } else if device.grants.contains("files") || deliveries[device.client] != nil {
+                await invalidateFiles(device)
             }
             if Set(status.grants).isDisjoint(with: ["resume", "review"]) {
                 reviewItems.removeValue(forKey: device.id)
@@ -153,6 +166,9 @@ final class Fleet: ObservableObject {
             if let jobs = try? await node.jobs(), devices.contains(where: { $0.client == device.client }) {
                 history[device.id] = jobs
             }
+            if let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
+                await synchronizeFiles(live)
+            }
         } catch {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
             online.removeValue(forKey: device.id)
@@ -162,7 +178,8 @@ final class Fleet: ObservableObject {
                 if failures == 1 { unavailable.insert(device.client) }
             }
             errors[device.id] = error.localizedDescription
-            if case NodeError.unauthorized = error { await Downloads.shared.clear(device) }
+            nextFileCheck[device.client] = nil
+            if case NodeError.unauthorized = error { await invalidateFiles(device) }
         }
     }
 
@@ -222,6 +239,11 @@ final class Fleet: ObservableObject {
     }
 
     func observe() async {
+        for device in devices where canReadFiles(device) {
+            guard !Task.isCancelled else { return }
+            nextFileCheck[device.client] = nil
+            await restoreFiles(device)
+        }
         while !Task.isCancelled {
             await refresh()
             let delay = jobs.contains { $0.item.active } ? 4 : 15
