@@ -96,6 +96,27 @@ class Jobs:
                     owner TEXT NOT NULL, item TEXT NOT NULL, state TEXT NOT NULL,
                     PRIMARY KEY(owner,item)
                 );
+                -- Revocation may come from a different process, then be undone
+                -- before the worker next polls. Retire unstarted work atomically.
+                CREATE TRIGGER IF NOT EXISTS cancel_unstarted_jobs_on_grant_loss
+                AFTER UPDATE OF grants,revoked ON clients
+                WHEN NEW.revoked IS NOT NULL OR OLD.grants!=NEW.grants BEGIN
+                    UPDATE jobs SET state='cancelled',error='withdrawn_before_start',
+                        updated=(julianday('now')-2440587.5)*86400
+                    WHERE owner=NEW.id AND state IN ('waiting','queued') AND (
+                        NEW.revoked IS NOT NULL OR
+                        (action='chat' AND instr(NEW.grants,'"chat"')=0) OR
+                        (action='resume' AND (instr(NEW.grants,'"resume"')=0 OR
+                                             instr(NEW.grants,'"sessions"')=0))
+                    );
+                END;
+                CREATE TRIGGER IF NOT EXISTS record_withdrawn_job
+                AFTER UPDATE OF state ON jobs
+                WHEN OLD.state IN ('waiting','queued') AND NEW.state='cancelled'
+                     AND NEW.error='withdrawn_before_start' BEGIN
+                    INSERT INTO events(owner,item,kind,timestamp)
+                        VALUES(NEW.owner,NEW.id,NEW.state,NEW.updated);
+                END;
             """)
 
     @staticmethod

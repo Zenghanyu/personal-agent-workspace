@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import sqlite3
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -336,6 +336,19 @@ async def approve(identifier: UUID, runner=Depends(engine), client=Depends(authe
     runner.jobs.for_client(client, item)
     if runner.jobs.move(owner, item, ("waiting",), "queued"):
         runner.schedule(owner, item)
+    return public(runner.jobs.for_client(client, item))
+
+
+@router.post("/api/tasks/{identifier}/decline")
+def decline(
+    identifier: UUID,
+    runner: Annotated[Engine, Depends(engine)],
+    client: Annotated[dict, Depends(authenticated)],
+):
+    # Unlike Stop, a stale response to a confirmation must not interrupt accepted work.
+    item = str(identifier)
+    runner.jobs.for_client(client, item)
+    runner.jobs.move(client["id"], item, ("waiting",), "cancelled")
     return public(runner.jobs.for_client(client, item))
 
 

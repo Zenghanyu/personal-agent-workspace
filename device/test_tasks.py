@@ -5,8 +5,10 @@ import sys
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -14,6 +16,7 @@ from fastapi.testclient import TestClient
 from device import execution
 from device.api import create_app
 from device.config import Settings
+from device.identity import Store
 from device.tasks import Submission
 
 
@@ -207,6 +210,120 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/tasks", json=request(ref=candidate["ref"])).status_code, 409
         )
+
+    def test_decline_only_resolves_a_waiting_job(self):
+        first = self.submit(mode="assisted")
+        path = "/api/tasks/" + first["id"]
+        _, other = self.login("chat")
+        self.assertEqual(
+            self.client.post(
+                path + "/decline", headers={"Authorization": other}
+            ).status_code,
+            404,
+        )
+        self.assertEqual(self.client.get(path).json()["state"], "waiting")
+        for action in ("decline", "decline", "approve"):
+            self.assertEqual(
+                self.client.post(path + "/" + action).json()["state"], "cancelled"
+            )
+        self.chat.assert_not_awaited()
+
+        second = self.submit(mode="assisted")
+        path = "/api/tasks/" + second["id"]
+        with patch.object(self.app.state.engine, "schedule") as schedule:
+            for action in ("approve", "approve", "decline"):
+                self.assertEqual(
+                    self.client.post(path + "/" + action).json()["state"], "queued"
+                )
+            schedule.assert_called_once_with(self.owner, second["id"])
+            self.assertTrue(
+                self.app.state.engine.jobs.move(
+                    self.owner, second["id"], ("queued",), "running"
+                )
+            )
+            self.assertEqual(
+                self.client.post(path + "/decline").json()["state"], "running"
+            )
+            self.assertEqual(
+                self.client.post(path + "/cancel").json()["state"], "cancelled"
+            )
+
+        finished = self.wait(self.submit())
+        for action in ("decline", "approve"):
+            self.assertEqual(
+                self.client.post("/api/tasks/" + finished["id"] + "/" + action).json(),
+                finished,
+            )
+        self.chat.assert_awaited_once()
+
+    def test_approval_and_decline_race_has_one_winner(self):
+        job = self.submit(mode="assisted")
+        path = "/api/tasks/" + job["id"]
+        start = Barrier(3, timeout=10)
+
+        def decide(action):
+            start.wait()
+            return (
+                self.client.post(path + "/" + action).raise_for_status().json()["state"]
+            )
+
+        with (
+            patch.object(self.app.state.engine, "schedule") as schedule,
+            ThreadPoolExecutor(3) as pool,
+        ):
+            outcomes = list(pool.map(decide, ["approve", "decline", "approve"]))
+            final = self.client.get(path).json()["state"]
+            self.assertIn(final, {"queued", "cancelled"})
+            self.assertEqual(outcomes, [final] * 3)
+            self.assertEqual(schedule.call_count, int(final == "queued"))
+            self.assertEqual(
+                [v["kind"] for v in self.client.get("/api/events").json()],
+                ["waiting", final],
+            )
+
+    def test_regrant_never_revives_waiting_or_queued_work(self):
+        store = Store(self.root)
+        jobs = self.app.state.engine.jobs
+        waiting = self.submit(mode="assisted")
+        queued = self.submit(mode="assisted")
+        resume = request(mode="assisted")
+        jobs.insert(self.owner, resume, {"action": "resume", "approval": True}, None)
+        other, _ = self.login("chat")
+        jobs.insert(other, waiting, {"action": "chat", "approval": True}, None)
+        with patch.object(self.app.state.engine, "schedule") as schedule:
+            self.client.post(
+                "/api/tasks/" + queued["id"] + "/approve"
+            ).raise_for_status()
+            store.set_grants(self.owner, {"sessions", "resume"})
+            self.assertEqual(jobs.get(self.owner, resume["id"])["state"], "waiting")
+            self.assertEqual(
+                self.client.post(
+                    "/api/tasks/" + waiting["id"] + "/decline"
+                ).status_code,
+                403,
+            )
+            store.set_grants(self.owner, {"chat", "sessions", "resume"})
+            for job in [waiting, queued]:
+                late = self.client.post("/api/tasks/" + job["id"] + "/approve").json()
+                self.assertEqual(late["state"], "cancelled")
+                self.assertEqual(late["error"], "withdrawn_before_start")
+                self.assertFalse(
+                    jobs.move(self.owner, job["id"], ("queued",), "running")
+                )
+            schedule.assert_called_once_with(self.owner, queued["id"])
+        self.assertEqual(jobs.get(other, waiting["id"])["state"], "waiting")
+        store.set_grants(self.owner, {"chat"})
+        store.set_grants(self.owner, {"chat", "sessions", "resume"})
+        self.assertEqual(jobs.get(self.owner, resume["id"])["state"], "cancelled")
+        events = [
+            v["item"]
+            for v in self.client.get("/api/events").json()
+            if v["kind"] == "cancelled"
+        ]
+        self.assertCountEqual(events, [waiting["id"], queued["id"], resume["id"]])
+        store.revoke(other)
+        self.assertEqual(jobs.get(other, waiting["id"])["state"], "cancelled")
+        self.chat.assert_not_awaited()
 
     def test_assisted_custom_and_scope(self):
         waiting = self.submit(mode="assisted")

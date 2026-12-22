@@ -55,8 +55,10 @@ def check_resume(client, node, enabled):
         task = client.post("/api/tasks", json=body).raise_for_status().json()
         require(task["state"] == "waiting", "assisted task")
         path = "/api/tasks/" + body["id"]
-        client.post(path + "/cancel", json={}).raise_for_status()
-        require(client.get(path).raise_for_status().json()["state"] == "cancelled", "cancel task")
+        client.post(path + "/decline", json={}).raise_for_status()
+        require(client.get(path).raise_for_status().json()["state"] == "cancelled", "decline task")
+        stale = client.post(path + "/approve", json={}).raise_for_status().json()
+        require(stale["state"] == "cancelled", "cannot approve a declined task")
         agent.assert_not_called()
     (record,) = node.store.clients()
     node.change_permissions(record, node.available(), set(record["grants"]) - {"resume"})

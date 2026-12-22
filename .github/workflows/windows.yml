@@ -68,6 +68,9 @@ jobs:
           device.test_tasks.TaskTests.test_downgrade_blocks_past_results_replay_and_controls
           device.test_tasks.TaskTests.test_history_filters_actions_before_pagination_and_confines_events
           device.test_tasks.TaskTests.test_withdrawal_while_planning_cannot_queue_an_operation
+          device.test_tasks.TaskTests.test_decline_only_resolves_a_waiting_job
+          device.test_tasks.TaskTests.test_approval_and_decline_race_has_one_winner
+          device.test_tasks.TaskTests.test_regrant_never_revives_waiting_or_queued_work
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation
