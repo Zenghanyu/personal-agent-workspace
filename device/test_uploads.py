@@ -83,6 +83,25 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(self.api.delete("/api/pair", headers=self.owner).status_code, 204)
         self.assertEqual(list(self.directory.iterdir()), [])
 
+    def test_grant_removed_while_verifying_before_publication(self):
+        store = self.app.state.store
+        client = store.authenticate(self.owner["authorization"])
+        job = self.api.post("/api/uploads", json=offer(b"data"), headers=self.owner).json()["id"]
+        self.assertEqual(self.send(job, b"data").status_code, 200)
+        digest = hashlib.file_digest
+
+        def revoke_while_verifying(stream, algorithm):
+            result = digest(stream, algorithm)
+            self.assertTrue(store.set_grants(client["id"], ["files"]))
+            return result
+
+        with patch("device.uploads.hashlib.file_digest", revoke_while_verifying):
+            reply = self.api.post(f"/api/uploads/{job}/finish", headers=self.owner)
+        self.assertEqual(reply.status_code, 401)
+        self.assertFalse((self.directory / "成品.txt").exists())
+        self.app.state.uploads.revoked()
+        self.assertEqual(list(self.directory.iterdir()), [])
+
     def test_content_integrity_size_and_racing_filename(self):
         for name in ["../escape", "/absolute", ".internal", "sub/name", "a\\b"]:
             self.assertEqual(

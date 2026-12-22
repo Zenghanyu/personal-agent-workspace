@@ -17,7 +17,8 @@ from device.task_files import GRANTS, TaskFiles
 @unittest.skipUnless(sys.platform == "win32", "Requires Windows NTFS")
 class NativeFileTests(unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "node"
+        self.home.mkdir(mode=0o700)
         self.root = self.home / "交付"
         self.root.mkdir(mode=0o700)
         self.files = Deliveries(self.root)

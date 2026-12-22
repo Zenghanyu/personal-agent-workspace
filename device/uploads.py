@@ -220,31 +220,35 @@ class Uploads:
                     else:
                         self.remove(directory, identifier)
                     raise HTTPException(422, "upload_corrupt")
+                # Serialize just publication with local revoke / grant edits. The
+                # potentially long checksum above must never block revocation.
                 with self.db() as db:
+                    db.execute("BEGIN IMMEDIATE")
                     if not db.execute(
                         """SELECT 1 FROM clients WHERE id=? AND revoked IS NULL
                         AND instr(grants, '"upload"')>0 AND instr(grants, '"files"')>0""",
                         (owner,),
                     ).fetchone():
                         raise HTTPException(401, "pairing_required")
-                if os.name == "nt":
                     try:
-                        windows_files.publish(stream, directory, row["name"])
+                        if os.name == "nt":
+                            windows_files.publish(stream, directory, row["name"])
+                        else:
+                            part_name = "." + identifier + ".part"
+                            current = os.stat(part_name, dir_fd=directory, follow_symlinks=False)
+                            if fingerprint(current) != fingerprint(info):
+                                raise HTTPException(409, "upload_corrupt")
+                            os.link(
+                                part_name,
+                                row["name"],
+                                src_dir_fd=directory,
+                                dst_dir_fd=directory,
+                                follow_symlinks=False,
+                            )
+                            os.unlink(part_name, dir_fd=directory)
                     except FileExistsError as exc:
                         raise HTTPException(409, "name_taken") from exc
-                    self.forget(identifier)
-                    return dict(id=identifier, offset=row["size"], complete=True)
-            try:
-                os.link(
-                    "." + identifier + ".part",
-                    row["name"],
-                    src_dir_fd=directory,
-                    dst_dir_fd=directory,
-                    follow_symlinks=False,
-                )
-            except FileExistsError as exc:
-                raise HTTPException(409, "name_taken") from exc
-            self.remove(directory, identifier)
+                    db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (identifier, owner))
             return dict(id=identifier, offset=row["size"], complete=True)
 
     def cancel(self, owner, identifier):
