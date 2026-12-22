@@ -8,27 +8,83 @@ struct SessionSelection {
     var choices: ArraySlice<LocatedSession> { eligible.prefix(400) }
     private(set) var issue: String?
 
+    private struct Command {
+        let device: String?
+        let tool: String?
+        let action: String
+        let body: String
+    }
+
+    private static func command(_ text: String) -> Command? {
+        let pattern = #"^(?:请帮我|请|帮我)?\s*(?:在\s*([^，。,\n]{1,80}?)\s*上?\s*)?(?:用\s*([^，。,\n]{1,40}?)\s*)?(继续|接着|接续|恢复上次|resume\b|continue\b)([\s\S]*)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        func capture(_ i: Int) -> String? {
+            Range(match.range(at: i), in: text).map { String(text[$0]) }
+        }
+        return Command(device: capture(1), tool: capture(2), action: capture(3) ?? "", body: capture(4) ?? "")
+    }
+
     /// Keep ordinary chat out of the session picker, including its metadata.
     static func isContinuation(_ prompt: String) -> Bool {
-        let command = #"^(?:请帮我|请|帮我)?\s*(?:在\s*[^，。,\n]{1,80}上\s*)?(?:继续|接着|接续|恢复上次|resume\b|continue\b)"#
-        return prompt.range(of: command, options: [.regularExpression, .caseInsensitive]) != nil &&
-            prompt.range(of: #"继续\s*(?:聊|解释|说|回答)"#, options: .regularExpression) == nil
+        guard let command = command(prompt) else { return false }
+        return command.action != "继续" ||
+            command.body.range(of: #"^\s*(?:聊|解释|说|回答)"#, options: .regularExpression) == nil
+    }
+
+    private static func names(of device: Device) -> Set<String> {
+        var names: Set<String> = [device.name]
+        if device.role == "primary" { names.formUnion(["主设备", "主电脑"]) }
+        else { names.insert("副设备") }
+        if device.role == "host" { names.insert("智能体主机") }
+        return names
+    }
+
+    static func destinations(in input: String, devices: [Device]) -> [Device] {
+        let names = mentions(in: input, names: Set(devices.flatMap(Self.names)))
+        return devices.filter { !Self.names(of: $0).isDisjoint(with: names) }
+    }
+
+    // Only interpret explicit project selectors. A bare "继续这个项目" asks for recency.
+    private static func namesMissingProject(_ body: String, selected: Set<String>, devices: [Device]) -> Bool {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ name: String) -> Bool {
+            selected.contains { $0.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
+        }
+        for pattern in [#"[「“"]([^」”"\n]+)[」”"]\s*项目"#,
+                        #"项目\s*(?:[：:]\s*)?[「“"]([^」”"\n]+)[」”"]"#,
+                        #"项目\s*[：:]\s*([^\s，。,:：]+)"#, #"\bproject\s+([\w.-]+)"#] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+                  let hit = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(hit.range(at: 1), in: text) else { continue }
+            let name = String(text[range])
+            return !matches(name) && !selected.contains(where: {
+                $0.lowercased().hasPrefix(name.lowercased() + " ") && text[range.lowerBound...].lowercased().hasPrefix($0.lowercased())
+            })
+        }
+        guard let range = text.range(of: #"^[^\s，。,\n]{1,255}?(?=\s*项目)"#, options: .regularExpression)
+        else { return false }
+        let name = String(text[range])
+        if matches(name) || matches(name + "项目") { return false }
+        if ["当前", "这个", "那个", "上次的", "刚才的", "原来的", "之前的", "最近的", "本", "该"].contains(name) {
+            return false
+        }
+        if devices.flatMap(Self.names).contains(where: { alias in
+            ["", "的", "上的"].contains { (alias + $0).caseInsensitiveCompare(name) == .orderedSame }
+        }) { return false }
+        return Self.toolNames(in: name).names.isEmpty
     }
 
     init(_ input: String, devices: [Device], sessions: [LocatedSession],
-         online: Set<String>, projects: [String: [String]], pinned: LocatedSession? = nil) {
-        let names = Self.mentions(in: input, names: Set(devices.map(\.name)))
-        let targets = devices.filter { names.contains($0.name) }
-        // Adapt "在 Mac 上继续…" for nodes which expect an imperative first.
-        // This is only the planning prompt. The task keeps the user's original text.
-        let prefix = input.range(of: #"^(?:请帮我|请|帮我)?\s*在\s*[^，。,\n]{1,80}?\s*上\s*(?=继续|接着|接续|恢复上次)"#,
-                                 options: .regularExpression)
-        prompt = prefix.map { String(input[$0.upperBound...]) } ?? input
-        if let prefix {
-            let part = input[prefix].replacingOccurrences(of: #"^(?:请帮我|请|帮我)?\s*在\s*|\s*上\s*$"#,
-                                                          with: "", options: .regularExpression)
+         online: Set<String>, projects: [String: [String]], pinned: LocatedSession? = nil,
+         unscanned: Set<String> = []) {
+        let command = Self.command(input)
+        let targets = Self.destinations(in: input, devices: devices)
+        // Only normalize the planning prompt. The executor receives the original text.
+        prompt = command.map { $0.action + $0.body + ($0.tool.map { " " + $0 } ?? "") } ?? input
+        if let part = command?.device {
             guard targets.contains(where: {
-                $0.name.compare(part, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+                Self.names(of: $0).contains { $0.compare(part, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
             }) else {
                 issue = "device_missing"
                 return
@@ -45,9 +101,23 @@ struct SessionSelection {
                 return
             }
         }
+        if pinned == nil && (targets.isEmpty ? devices : targets).contains(where: {
+            unscanned.contains($0.id) && $0.grants.contains("sessions")
+        }) {
+            issue = "session_scan_pending"
+            return
+        }
         let known = Set(sessions.map(\.session.project)).union(projects.values.joined())
         let selected = Self.mentions(in: prompt, names: known)
         guard selected.count <= 1 else { issue = "ambiguous_project"; return }
+        if let command, Self.namesMissingProject(command.body, selected: selected, devices: targets) {
+            issue = "project_missing"
+            return
+        }
+        if let requested = command?.tool, Self.toolNames(in: requested).names.isEmpty {
+            issue = "tool_unavailable"
+            return
+        }
         let tools = Self.toolNames(in: prompt)
         guard !tools.ambiguous else { issue = "ambiguous_tool"; return }
         if let pinned, (targets.first.map { $0.client != pinned.device.client } == true ||
@@ -69,7 +139,14 @@ struct SessionSelection {
         let matching = scoped.filter { tools.names.isEmpty || tools.names.contains($0.session.tool) }
         let available = matching.filter { online.contains($0.device.id) && $0.device.grants.contains("sessions") }
         if available.isEmpty && !matching.isEmpty { issue = "device_missing"; return }
-        eligible = available
+        // Respect the same 30-second ambiguity window as the Ruby planner, including
+        // offline matches which must never be sent to the planner as viable choices.
+        if let best = available.map(\.session.updated).max(),
+           matching.contains(where: { !online.contains($0.device.id) && best - $0.session.updated < 30 }) {
+            issue = "recent_session_offline"
+            return
+        }
+        eligible = available.sorted { $0.session.updated > $1.session.updated }
     }
 
     // Also check tool names on the phone. A previously selected conversation bypasses the Ruby preview.
@@ -103,6 +180,9 @@ struct SessionSelection {
         guard value.device.grants.contains("resume"), value.device.grants.contains("sessions") else {
             throw WorkFailure(code: "read_only")
         }
+        guard eligible.allSatisfy({ $0.id == ref || value.session.updated - $0.session.updated >= 30 }) else {
+            throw WorkFailure(code: "ambiguous_session")
+        }
         return value
     }
 
@@ -116,9 +196,6 @@ struct SessionSelection {
         let value = try verified(ref, current: current, online: online)
         guard value.session.state == "busy", value.session.canWaitForIdle == true else {
             throw WorkFailure(code: "session_busy")
-        }
-        guard eligible.allSatisfy({ $0.id == ref || value.session.updated - $0.session.updated >= 30 }) else {
-            throw WorkFailure(code: "ambiguous_session")
         }
         return value
     }

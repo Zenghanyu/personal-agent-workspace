@@ -508,12 +508,12 @@ struct AssistantPage: View {
                 let text = prompt
                 guard !text.isEmpty else { return }
                 let route = try await fleet.route(text, from: prior)
-                guard prior == conversation else { return }
+                guard prior == conversation, text == prompt else { return }
                 let device: Device
                 let next: Conversation
+                let planned: AgentSession?
                 switch route {
                 case .busy(let match):
-                    guard text == prompt else { return }
                     failure = WorkFailure(code: "session_busy").localizedDescription
                     if let host = fleet.coordinator {
                         let policy = fleet.approval(for: match.device, action: "resume", project: match.session.project,
@@ -522,19 +522,23 @@ struct AssistantPage: View {
                                                 origin: prior, text: text, policy: policy, collect: collectTaskFiles)
                     }
                     return
-                case .send(let destination, let thread):
+                case .send(let destination, let thread, let session):
                     device = destination
                     next = thread
+                    planned = session
                 }
                 guard let current = fleet.devices.first(where: { $0.client == device.client }) else {
                     throw WorkFailure(code: "device_missing")
                 }
                 var project: String?
+                var sessionUpdated: Double?
                 if let ref = next.ref {
-                    guard let entry = fleet.catalogs[current.id]?.sessions.first(where: { $0.ref == ref }) else {
-                        throw WorkFailure(code: "session_missing")
+                    guard let entry = fleet.catalogs[current.id]?.sessions.first(where: { $0.ref == ref }),
+                          entry == planned, next.canRead(with: current.grants), fleet.online[current.id] != nil else {
+                        throw WorkFailure(code: "session_changed")
                     }
                     project = entry.project
+                    if fleet.online[current.id]?.sessionVersionCheck == true { sessionUpdated = entry.updated }
                 }
                 let plan = fleet.approval(for: current, action: next.ref == nil ? "chat" : "resume",
                     project: project, mode: mode, askOnce: askNext,
@@ -543,7 +547,8 @@ struct AssistantPage: View {
                 fleet.conversation = next
                 let submission = Submission(thread: next.thread, prompt: text, ref: next.ref,
                                             mode: plan.mode, automatic: plan.automatic, project: project,
-                                            collect: next.ref != nil && collectTaskFiles && fleet.supportsTaskFiles(on: device))
+                                            collect: next.ref != nil && collectTaskFiles && fleet.supportsTaskFiles(on: device),
+                                            sessionUpdated: sessionUpdated)
                 turn = PendingTurn(submission: submission, client: device.client, regeneration: false)
                 if text == prompt { draft = "" }
             }

@@ -277,6 +277,30 @@ final class Fleet: ObservableObject {
         try await accept(status, for: device)
     }
 
+    /// Refresh only the session lists a handoff needs. A failed read must not
+    /// cause a fallback to an older session on another machine.
+    func refreshForHandoff(_ targets: [Device]) async throws {
+        try await withThrowingTaskGroup(of: (Device, SessionCatalog).self) { group in
+            for device in targets where online[device.id] != nil && device.grants.contains("sessions") {
+                group.addTask {
+                    let list: SessionCatalog
+                    do { list = try await Node(device).get("sessions") }
+                    catch { throw WorkFailure(code: "session_scan_pending") }
+                    return (device, list)
+                }
+            }
+            for try await (device, list) in group {
+                try Task.checkCancellation()
+                guard devices.contains(where: { $0.id == device.id && $0.client == device.client &&
+                        $0.address == device.address && $0.grants == device.grants }),
+                      online[device.id]?.grants.contains("sessions") == true else {
+                    throw WorkFailure(code: "session_changed")
+                }
+                catalogs[device.id] = list
+            }
+        }
+    }
+
     func refreshReviews() async {
         await withTaskGroup(of: Void.self) { group in
             for device in devices {

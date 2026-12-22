@@ -35,7 +35,7 @@ final class HostTests: XCTestCase {
         let device = try XCTUnwrap(fleet.host)
         do {
             let text = "Reply only with IOS_RETURN. Do not use tools."
-            guard case let .send(_, thread) = try await fleet.route(text, from: Conversation())
+            guard case let .send(_, thread, nil) = try await fleet.route(text, from: Conversation())
             else { return XCTFail("A normal chat must not offer a deferred session") }
             fleet.conversation = thread
             XCTAssertEqual(thread.deviceID, device.id)

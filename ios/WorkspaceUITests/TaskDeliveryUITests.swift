@@ -2,6 +2,35 @@ import XCTest
 
 #if targetEnvironment(simulator)
 final class TaskDeliveryUITests: XCTestCase {
+    @MainActor func testHandoffKeepsDraftWhenSessionChanges() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
+            throw XCTSkip("Only run with the disposable routing fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["新对话"].waitForExistence(timeout: 10))
+        app.buttons["新对话"].tap()
+        XCTAssertTrue(app.buttons["executionMode"].label.contains("辅助模式"))
+        let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        let request = "Continue Studio OMP shared"
+        for (input, reason) in [("Continue project missing", "找不到指定的项目"), (request, "电脑上的会话已经更新")] {
+            app.buttons["新对话"].tap()
+            field.tap()
+            field.typeText(input)
+            app.buttons["发送"].tap()
+            let failure = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", reason)).firstMatch
+            XCTAssertTrue(failure.waitForExistence(timeout: 10))
+            XCTAssertEqual(field.value as? String, input)
+            XCTAssertFalse(app.buttons["确认执行"].exists)
+        }
+        app.buttons["发送"].tap()
+        XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Studio · shared · OMP"].exists)
+        app.buttons["取消任务"].tap()
+        XCTAssertTrue(app.buttons["确认执行"].waitForNonExistence(timeout: 8))
+    }
+
     @MainActor func testReturnFromSimulatedBarkResult() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Output QA" else {
             throw XCTSkip("Use the dedicated local result fixture")

@@ -81,7 +81,7 @@ extension Submission {
         let confirm = wouldStart && plan.asks
         return Submission(id: id, thread: thread, prompt: prompt, ref: ref, mode: confirm ? .assisted : mode,
                           automatic: confirm ? [] : automatic, project: project, collect: collect && stillCollecting,
-                          omitMemory: omitMemory)
+                          omitMemory: omitMemory, sessionUpdated: sessionUpdated)
     }
 }
 

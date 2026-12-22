@@ -2,14 +2,49 @@ import XCTest
 @testable import Workspace
 
 final class SessionSelectionTests: XCTestCase {
-    private func device(_ name: String, _ id: String, writing: Bool = true) -> Device {
-        Device(id: id, name: name, role: "primary", platform: "Darwin", client: id + "-client",
+    #if targetEnvironment(simulator)
+    @MainActor func testPrepareTwoNodeHandoff() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
+            throw XCTSkip("Only prepare a dedicated simulator")
+        }
+        let studio = try disposableInvite("WorkspaceRouteStudio.json")
+        let cloud = try disposableInvite("WorkspaceRouteCloud.json")
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty, studio.name == "Studio", cloud.name == "Cloud",
+              Set(studio.grants ?? []) == ["sessions", "resume"],
+              Set(cloud.grants ?? []) == ["sessions", "resume", "chat"] else { throw NodeError.invite }
+        try await fleet.pair(studio)
+        try await fleet.pair(cloud)
+        XCTAssertEqual(fleet.sessions.map(\.device.name), ["Cloud", "Studio"])
+        for (prompt, reason) in [("继续 shared 项目", "ambiguous_device"), ("继续「缺失」项目", "project_missing")] {
+            do {
+                _ = try await fleet.route(prompt, from: Conversation())
+                XCTFail("Unexpected destination")
+            } catch let error as WorkFailure { XCTAssertEqual(error.code, reason) }
+        }
+        guard case let .send(device, thread, entry?) = try await fleet.route("在主电脑上用 OMP 继续 shared 项目", from: Conversation())
+        else { return XCTFail("Expected Studio") }
+        XCTAssertEqual(device.name, "Studio")
+        XCTAssertEqual(thread.ref, entry.ref)
+        XCTAssertEqual(entry.project, "shared")
+        XCTAssertEqual(fleet.online[device.id]?.sessionVersionCheck, true)
+        do {
+            _ = try await fleet.route("在副设备上继续", from: thread)
+            XCTFail("Expected a pinned-session conflict")
+        } catch let error as WorkFailure { XCTAssertEqual(error.code, "session_conflict") }
+        UserDefaults.standard.set(Autonomy.assisted.rawValue, forKey: "mode")
+    }
+    #endif
+
+    private func device(_ name: String, _ id: String, writing: Bool = true, role: String = "primary") -> Device {
+        Device(id: id, name: name, role: role, platform: "Darwin", client: id + "-client",
                address: NodeAddress(endpoint: "https://127.0.0.1:17443", pin: String(repeating: "1", count: 64)),
                grants: writing ? ["sessions", "resume"] : ["sessions"])
     }
-    private func item(_ d: Device, _ project: String, _ id: String, state: String = "idle") -> LocatedSession {
-        LocatedSession(device: d, session: AgentSession(ref: String(repeating: id, count: 32), tool: "OMP",
-                       project: project, state: state, updated: 123,
+    private func item(_ d: Device, _ project: String, _ id: String, state: String = "idle",
+                      updated: Double = 123, tool: String = "OMP") -> LocatedSession {
+        LocatedSession(device: d, session: AgentSession(ref: String(repeating: id, count: 32), tool: tool,
+                       project: project, state: state, updated: updated,
                        resumable: state == "idle" && d.grants.contains("resume")))
     }
     private var mac: Device { device("Mac", "m") }
@@ -77,6 +112,108 @@ final class SessionSelectionTests: XCTestCase {
         XCTAssertEqual(pinned("继续 OMP 和 Codex").issue, "ambiguous_tool")
         XCTAssertNil(pinned("继续 OMP").issue)
         XCTAssertNil(pinned("继续 web-api").issue)
+    }
+
+    func testOfflineLatestAndCloseAlternativesCannotFallThrough() {
+        let online = item(mac, "web", "a", updated: 200)
+        func scope(_ timestamp: Double, text: String = "继续刚才的工作") -> SessionSelection {
+            let other = item(mini, "天气", "b", updated: timestamp)
+            return SessionSelection(text, devices: [mac, mini], sessions: [online, other],
+                                    online: ["m"], projects: [:])
+        }
+        for time in [230.0, 200, 171] {
+            XCTAssertEqual(scope(time).issue, "recent_session_offline")
+            XCTAssertTrue(scope(time).choices.isEmpty)
+        }
+        XCTAssertEqual(scope(170).choices.map(\.id), [online.id])
+        XCTAssertEqual(scope(230, text: "继续 Mac 的 OMP").choices.map(\.id), [online.id])
+        XCTAssertEqual(scope(230, text: "继续 web 项目").choices.map(\.id), [online.id])
+        XCTAssertEqual(scope(230, text: "继续天气项目").issue, "device_missing")
+    }
+
+    func testRolesToolsAndExplicitMissingProjects() {
+        let cloud = device("Cloud", "c", role: "secondary")
+        let here = item(mac, "web-api", "a")
+        let elsewhere = item(cloud, "web-api", "b", updated: 300)
+        let cli = item(cloud, "mobile", "c", tool: "Codex CLI")
+        func scope(_ text: String) -> SessionSelection {
+            SessionSelection(text, devices: [mac,cloud], sessions: [elsewhere,here,cli],
+                             online: ["m","c"], projects: [:])
+        }
+        for input in ["在主电脑上继续 web-api 项目", "请在主设备上用 OMP 继续 web-api",
+                      "在 Mac 继续 web-api", "继续主电脑上的 web-api"] {
+            XCTAssertTrue(SessionSelection.isContinuation(input), input)
+            XCTAssertEqual(scope(input).choices.map(\.id), [here.id], input)
+            XCTAssertTrue(scope(input).prompt.hasPrefix("继续"))
+        }
+        XCTAssertEqual(scope("在副设备上继续 web-api").choices.map(\.id), [elsewhere.id])
+        XCTAssertEqual(scope("用 Codex CLI 继续 mobile").choices.map(\.id), [cli.id])
+        XCTAssertEqual(scope("用 OMP 继续 web-api").issue, "ambiguous_device")
+        XCTAssertEqual(scope("在主设备上继续 Cloud 的项目").issue, "ambiguous_device")
+        XCTAssertEqual(select("在主设备上继续").issue, "ambiguous_device")
+        for text in ["继续乙项目", "继续 web-api-old 项目", "继续「没登记」项目", "继续项目：没有",
+                     "在主设备上继续消失的项目", "Continue project missing"] {
+            XCTAssertEqual(scope(text).issue, "project_missing", text)
+            XCTAssertTrue(scope(text).choices.isEmpty, text)
+        }
+        for text in ["继续这个项目", "继续刚才的项目", "继续项目里的工作", "继续刚才的工作"] {
+            XCTAssertNil(scope(text).issue, text)
+        }
+        XCTAssertFalse(SessionSelection.isContinuation("用 OMP 继续解释这段代码"))
+    }
+
+    func testExplicitProjectCannotMatchPartOfItsNameOrAnotherMention() {
+        let session = item(mac, "甲", "a")
+        func scope(_ text: String) -> SessionSelection {
+            SessionSelection(text, devices: [mac], sessions: [session], online: ["m"], projects: [:])
+        }
+        for text in ["继续甲乙项目", "继续乙项目，参考甲", "继续「甲乙」项目", "继续项目：丙，参考甲",
+                     "Continue project missing, compare 甲"] {
+            XCTAssertEqual(scope(text).issue, "project_missing", text)
+        }
+        for text in ["继续甲项目", "继续「甲」项目", "继续项目：甲", "继续主电脑上的项目", "继续OMP项目"] {
+            XCTAssertEqual(scope(text).choices.map(\.id), [session.id], text)
+        }
+    }
+
+    func testIncompleteInventoryNeedsExplicitDestination() {
+        let cloud = device("Cloud", "c", role: "secondary")
+        let row = item(cloud, "web", "a")
+        func scope(_ text: String, pinned: LocatedSession? = nil) -> SessionSelection {
+            SessionSelection(text, devices: [mac, cloud], sessions: [row], online: ["c"], projects: [:],
+                             pinned: pinned, unscanned: ["m"])
+        }
+        XCTAssertEqual(scope("继续 web").issue, "session_scan_pending")
+        XCTAssertEqual(scope("继续刚才的工作").issue, "session_scan_pending")
+        XCTAssertEqual(scope("在主电脑上继续").issue, "device_missing")
+        XCTAssertEqual(scope("在 Cloud 上继续").choices.map(\.id), [row.id])
+        XCTAssertEqual(scope("继续 web", pinned: row).choices.map(\.id), [row.id])
+    }
+
+    func testVersionBindingSurvivesRetryAndIsAbsentOnLegacyNodes() throws {
+        func wire(_ input: Submission) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any])
+        }
+        var task = Submission(thread: UUID().uuidString, prompt: "继续", ref: rows[0].id,
+                              mode: .autonomous, automatic: [], project: "web")
+        XCTAssertNil(try wire(task)["sessionUpdated"])
+        task.sessionUpdated = 1_797_970_200.375
+        let plan = ApprovalPlan(mode: .assisted, requestConfirmation: true, action: "resume", allowed: false)
+        let retry = task.restrictedForRetry(plan, stillCollecting: false)
+        XCTAssertEqual(try wire(retry)["sessionUpdated"] as? Double, task.sessionUpdated)
+        XCTAssertEqual(retry.id, task.id)
+        let chat = Submission(thread: task.thread, prompt: "Hello", ref: nil, mode: .autonomous,
+                              automatic: [], sessionUpdated: task.sessionUpdated)
+        XCTAssertNil(try wire(chat)["sessionUpdated"])
+    }
+
+    func testPreviewCannotChooseAnOlderIdleSession() {
+        let recent = item(mac, "web", "a", updated: 230)
+        let older = item(mac, "web", "b", updated: 180)
+        let list = [older, recent]
+        let scope = SessionSelection("继续 web", devices: [mac], sessions: list, online: ["m"], projects: [:])
+        XCTAssertThrowsError(try scope.target(for: older.id, current: list, online: ["m"]))
+        XCTAssertNoThrow(try scope.target(for: recent.id, current: list, online: ["m"]))
     }
 
     func testNamedToolsAreFilteredLocallyBeforeSendingMetadata() {

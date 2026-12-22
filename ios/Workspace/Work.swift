@@ -236,16 +236,20 @@ struct Submission: Encodable, Sendable {
     var project: String? = nil
     var collect = false
     var omitMemory = false
+    var sessionUpdated: Double? = nil
     var intent: String { ref == nil ? "chat" : "auto" }
 
     func encode(to encoder: Encoder) throws {
-        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project, collect, omitMemory }
+        enum Keys: String, CodingKey {
+            case id, thread, prompt, ref, mode, automatic, intent, project, collect, omitMemory, sessionUpdated
+        }
         var values = encoder.container(keyedBy: Keys.self)
         try values.encode(id, forKey: .id)
         try values.encode(thread, forKey: .thread)
         try values.encode(prompt, forKey: .prompt)
         try values.encodeIfPresent(ref, forKey: .ref)
         try values.encodeIfPresent(project, forKey: .project)
+        if ref != nil && project != nil { try values.encodeIfPresent(sessionUpdated, forKey: .sessionUpdated) }
         try values.encode(mode, forKey: .mode)
         try values.encode(automatic, forKey: .automatic)
         try values.encode(intent, forKey: .intent)
@@ -261,7 +265,7 @@ struct Route: Decodable {
 }
 
 enum MessageRoute {
-    case send(Device, Conversation)
+    case send(Device, Conversation, AgentSession? = nil)
     case busy(LocatedSession)
 }
 
@@ -293,6 +297,9 @@ struct WorkFailure: LocalizedError {
         case "ambiguous_tool": "指令中提到了多个 Agent。请指定一个执行，或安排多 Agent 协作。"
         case "session_conflict": "指定的电脑、项目或工具和当前会话不同。请切换会话后再发送。"
         case "session_missing": "没有找到对应的会话，请确认工作电脑在线且已授权项目目录。"
+        case "project_missing": "找不到指定的项目。请核对项目名，或从会话列表选择。"
+        case "session_scan_pending": "部分设备的会话还没读取成功。请稍后重试，或写明要接续的电脑。"
+        case "recent_session_offline": "最近的匹配会话在离线设备上。请等它上线，或写明要接续的电脑。"
         case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
         case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
         case "not_granted": "当前设备没有授予此操作权限。"
@@ -390,46 +397,64 @@ extension Fleet {
         selection = 0
     }
 
+    private func selection(for prompt: String, pinned: LocatedSession? = nil) throws -> SessionSelection {
+        let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
+        let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys),
+                                     projects: known, pinned: pinned,
+                                     unscanned: Set(devices.filter { catalogs[$0.id] == nil }.map(\.id)))
+        if let issue = scope.issue { throw WorkFailure(code: issue) }
+        return scope
+    }
+
     func route(_ prompt: String, from previous: Conversation) async throws -> MessageRoute {
         let continuing = SessionSelection.isContinuation(prompt)
-        let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
         if let id = previous.deviceID {
             guard let device = devices.first(where: { $0.id == id }) else { throw WorkFailure(code: "device_missing") }
             if let ref = previous.ref {
                 guard online[id] != nil else { throw WorkFailure(code: "device_missing") }
+                guard previous.canRead(with: device.grants) else { throw WorkFailure(code: "read_only") }
+                try await refreshForHandoff([device])
                 guard let pinned = sessions.first(where: { $0.device.client == device.client && $0.id == ref })
                 else { throw WorkFailure(code: "session_missing") }
-                if continuing {
-                    let selected = SessionSelection(prompt, devices: devices, sessions: sessions,
-                                                    online: Set(online.keys), projects: known, pinned: pinned)
-                    if let issue = selected.issue { throw WorkFailure(code: issue) }
-                }
+                if continuing { _ = try selection(for: prompt, pinned: pinned) }
                 if pinned.session.state == "busy" {
                     guard pinned.session.canWaitForIdle == true else { throw WorkFailure(code: "session_busy") }
                     return .busy(pinned)
                 }
-                return .send(device, previous)
+                guard pinned.session.state == "idle", pinned.session.resumable else { throw WorkFailure(code: "read_only") }
+                return .send(pinned.device, previous, pinned.session)
             }
         }
         if !continuing {
             guard let host else { throw WorkFailure(code: "host_missing") }
             return .send(host, Conversation(thread: previous.thread, deviceID: host.id))
         }
-        let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys), projects: known)
-        if let issue = scope.issue { throw WorkFailure(code: issue) }
+        let targets = SessionSelection.destinations(in: prompt, devices: devices)
+        guard targets.count <= 1 else { throw WorkFailure(code: "ambiguous_device") }
+        try await refreshForHandoff(targets.isEmpty ? devices : targets)
+        let scope = try selection(for: prompt)
         guard let first = scope.choices.first else { throw WorkFailure(code: "session_missing") }
-        if host == nil && scope.choices.contains(where: { $0.device.client != first.device.client }) {
-            throw WorkFailure(code: "ambiguous_device")
+        let coordinator: Device
+        if scope.choices.contains(where: { $0.device.client != first.device.client }) {
+            guard let host, online[host.id] != nil else { throw WorkFailure(code: "ambiguous_device") }
+            coordinator = host
+        } else {
+            coordinator = first.device
         }
-        let coordinator = host ?? first.device
         let route: Route = try await Node(coordinator).post("route",
             Routing(prompt: scope.prompt, sessions: scope.choices.map(\.session)))
+        try Task.checkCancellation()
+        let latest = try selection(for: prompt)
+        guard devices.contains(where: { $0.client == coordinator.client && $0.address == coordinator.address }),
+              online[coordinator.id] != nil else { throw WorkFailure(code: "session_changed") }
         if route.action == "blocked", route.reason == "session_busy", route.ref == nil, let ref = route.busyRef {
-            return .busy(try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys)))
+            _ = try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys))
+            return .busy(try latest.busyTarget(for: ref, current: sessions, online: Set(online.keys)))
         }
         if route.action == "resume", route.busyRef == nil, let ref = route.ref {
-            let target = try scope.target(for: ref, current: sessions, online: Set(online.keys))
-            return .send(target.device, Conversation(deviceID: target.device.id, ref: ref))
+            _ = try scope.target(for: ref, current: sessions, online: Set(online.keys))
+            let target = try latest.target(for: ref, current: sessions, online: Set(online.keys))
+            return .send(target.device, Conversation(deviceID: target.device.id, ref: ref), target.session)
         }
         throw WorkFailure(code: route.reason ?? "session_missing")
     }
