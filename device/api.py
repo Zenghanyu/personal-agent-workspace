@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .access import authenticated
+from .assistant import router as assistant_router
 from .bark import router as bark_router
 from .cache import Copies, writable
 from .cache import router as cache_router
@@ -81,6 +82,7 @@ def create_app(home: Path, settings: Settings):
     app.state.preview = Preview(settings)
     app.state.monitor = Monitor(home, settings.monitor)
     app.include_router(monitor_router)
+    app.include_router(assistant_router)
     app.include_router(web_router)
     app.include_router(screen_router)
     app.include_router(review_router)
@@ -148,6 +150,7 @@ def create_app(home: Path, settings: Settings):
             freeBytes=disk.free,
             uptime=time.time() - psutil.boot_time(),
             projects=sorted(settings.projects),
+            assistantSettings="chat" in client["grants"],
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
             cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],

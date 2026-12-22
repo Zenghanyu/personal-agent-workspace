@@ -29,8 +29,9 @@ def digest(body):
 
 
 class Jobs:
-    def __init__(self, store):
+    def __init__(self, store, profiles=None):
         self.db = store.db
+        self.profiles = profiles
         with self.db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS jobs (
@@ -131,6 +132,8 @@ class Jobs:
                 )
                 if body.get("collect") and plan["action"] == "resume":
                     db.execute("INSERT INTO job_outputs VALUES(?,?,'requested')", (owner, identifier))
+                if plan["action"] == "chat" and self.profiles is not None:
+                    self.profiles.pin(db, owner, identifier, body.get("omitMemory", False))
                 self.event(db, owner, identifier, state)
         except sqlite3.IntegrityError as exc:
             previous = self.existing(owner, body)
@@ -139,11 +142,15 @@ class Jobs:
             raise HTTPException(409, "writer_busy") from exc
         return self.get(owner, identifier)
 
-    @staticmethod
-    def attach_outputs(db, owner, items):
+    def attach_outputs(self, db, owner, items):
         if not items:
             return
         targets = {row["id"]: row for row in items}
+        if self.profiles is not None:
+            usage = f"""SELECT item FROM chat_usage WHERE owner=? AND omit=1
+                    AND item IN ({",".join("?" for _ in targets)})"""
+            for row in db.execute(usage, (owner, *targets)):
+                targets[row[0]]["omitMemory"] = True
         query = f"""SELECT item,state FROM job_outputs
                     WHERE owner=? AND item IN ({",".join("?" for _ in targets)})"""
         for item, state in db.execute(query, (owner, *targets)):

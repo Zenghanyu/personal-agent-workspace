@@ -85,7 +85,7 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(mobile.post(f"/api/tasks/{job['id']}/cancel", json={}).status_code, 404)
 
     def test_public_steps_are_bounded_and_scoped(self):
-        async def outline(_settings, _client, _thread, _prompt, progress, activity):
+        async def outline(_settings, _client, _thread, _prompt, progress, activity, context):
             activity("approach", "Use the published prices.")
             activity("approach", "Use the published prices.")
             activity("plan", "password=fixture")

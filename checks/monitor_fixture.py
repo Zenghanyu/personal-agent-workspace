@@ -49,6 +49,7 @@ def main():
         invite = Store(home).invite(cfg, ["monitor", "chat"])
         with args.invite.open("x") as file:
             json.dump(invite, file)
+    cfg = cfg.model_copy(update={"chat_models": ["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]})
     app = create_app(home, cfg)
 
     def sample():
@@ -67,7 +68,25 @@ def main():
             ],
         )
 
-    async def answer(settings, owner, thread, prompt, progress, activity):
+    async def answer(settings, owner, thread, prompt, progress, activity, context):
+        if prompt == "Check saved preferences":
+            assert context.selected == "deepseek/deepseek-v4-pro"
+            assert context.notes == "short replies"
+            context.receive(
+                dict(
+                    prompt_tokens=87,
+                    completion_tokens=13,
+                    total_tokens=100,
+                    prompt_tokens_details=dict(cached_tokens=33),
+                )
+            )
+            print("Model and notes verified locally", flush=True)
+            return "模型和偏好已核对。", 100
+        if prompt == "Check cleared preferences":
+            assert context.selected == "default" and not context.notes
+            print("Cleared notes verified locally", flush=True)
+            return "笔记已移除。", 4
+        assert context.omit and not context.notes
         forbidden = (
             "SampleOne",
             "SampleTwo",

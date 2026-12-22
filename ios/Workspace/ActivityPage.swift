@@ -188,6 +188,14 @@ struct Preferences: View {
                 }
                 Section("主机") {
                     LabeledContent("OpenClaw", value: fleet.host?.name ?? "未连接")
+                    if let host = fleet.host, fleet.supportsAssistantSettings(host) {
+                        NavigationLink { AssistantSettingsPage(device: host) } label: {
+                            Label("模型与记忆", systemImage: "brain.head.profile")
+                        }.accessibilityIdentifier("assistantSettings")
+                        NavigationLink { UsagePage(device: host) } label: {
+                            Label("用量与费用", systemImage: "chart.bar")
+                        }.accessibilityIdentifier("assistantUsage")
+                    }
                     Button("管理设备") { dismiss(); fleet.selection = 1 }
                 }
                 Section {

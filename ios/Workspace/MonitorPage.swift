@@ -46,7 +46,8 @@ struct MonitorPage: View {
                                 let plan = fleet.approval(for: host, action: "chat", mode: mode, fallback: automaticChat)
                                 reviewing = DiagnosticRequest(host: host, request: Submission(
                                     thread: UUID().uuidString.lowercased(), prompt: sample.summary(status),
-                                    ref: nil, mode: plan.mode, automatic: plan.automatic))
+                                    ref: nil, mode: plan.mode, automatic: plan.automatic,
+                                    omitMemory: fleet.online[host.id]?.assistantSettings == true))
                             }.disabled(failure != nil)
                         }
                     } footer: {

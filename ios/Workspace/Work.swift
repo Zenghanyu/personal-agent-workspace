@@ -31,6 +31,7 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
     let tokens: Int?
     var steps: [TaskStep]? = nil
     var output: String? = nil
+    var omitMemory: Bool? = nil
     var publishedFiles: Bool {
         state == "completed" && action == "resume" && (output == "ready" || output == "partial")
     }
@@ -115,7 +116,7 @@ extension WorkItem {
         let approval = action == "resume" || self.mode == "assisted"
         return Submission(thread: thread, prompt: prompt, ref: ref, mode: approval ? .assisted : mode,
                           automatic: automaticChat && action == "chat" && !approval ? ["chat"] : [],
-                          project: project, collect: action == "resume" && output != nil)
+                          project: project, collect: action == "resume" && output != nil, omitMemory: omitMemory == true)
     }
 }
 
@@ -127,10 +128,11 @@ struct Submission: Encodable, Sendable {
     let automatic: [String]
     var project: String? = nil
     var collect = false
+    var omitMemory = false
     var intent: String { ref == nil ? "chat" : "auto" }
 
     func encode(to encoder: Encoder) throws {
-        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project, collect }
+        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project, collect, omitMemory }
         var values = encoder.container(keyedBy: Keys.self)
         try values.encode(id, forKey: .id)
         try values.encode(thread, forKey: .thread)
@@ -141,6 +143,7 @@ struct Submission: Encodable, Sendable {
         try values.encode(automatic, forKey: .automatic)
         try values.encode(intent, forKey: .intent)
         if collect && ref != nil { try values.encode(true, forKey: .collect) }
+        if omitMemory && ref == nil { try values.encode(true, forKey: .omitMemory) }
     }
 }
 
@@ -188,6 +191,10 @@ struct WorkFailure: LocalizedError {
         case "check_before_retry": "未能确认远端操作是否结束。请先核对工作状态，再决定是否重试。"
         case "gateway_policy", "gateway_unavailable": "请在主机上检查 Workspace 助手的配置。"
         case "gateway_failed", "gateway_refused": "助手未能响应，请检查 OpenClaw 和模型服务。"
+        case "preferences_changed": "助手设置已经变化，请重新核对后提交。"
+        case "model_not_granted": "主机不再提供该模型，请重新选择。"
+        case "profile_unavailable": "无法读取助手设置。请在主机核对存储和本地密钥。"
+        case "empty_preferences": "请先填写偏好，或关闭记忆。"
         case "timeout": "响应超时，请核对远端状态后重试。"
         default: "任务未完成（\(code)）。"
         }

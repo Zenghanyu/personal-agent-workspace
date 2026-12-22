@@ -66,6 +66,9 @@ class Settings(BaseModel):
     previews: dict[str, str] = Field(default_factory=dict)
     web_projects: list[str] = Field(default_factory=list, max_length=32)
     gateway: Path | None = None
+    chat_models: list[Literal["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]] = Field(
+        default_factory=list, max_length=2
+    )
     capture: Path | None = None
     terminal: bool = False
     resume: bool = False

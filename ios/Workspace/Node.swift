@@ -106,6 +106,7 @@ struct DeviceStatus: Codable, Sendable {
     var taskFiles: Bool? = nil
     var cacheReceiver: Bool? = nil
     var cacheTargets: [String]? = nil
+    var assistantSettings: Bool? = nil
 }
 
 struct Enrollment: Decodable {

@@ -95,9 +95,10 @@ CHAT_GUIDE = (
 class VisibleAnswer:
     """Collect only user-visible message content from an OpenAI-compatible gateway."""
 
-    def __init__(self, progress, activity):
+    def __init__(self, progress, activity, context=None):
         self.progress = progress
         self.activity = activity
+        self.context = context
         self.text = ""
         self.size = 0
         self.outline = None
@@ -107,8 +108,10 @@ class VisibleAnswer:
         if not isinstance(event, dict) or "error" in event:
             raise ExecutionError("gateway_failed")
         tokens = (event.get("usage") or {}).get("total_tokens")
-        if type(tokens) is int and tokens >= 0:
+        if type(tokens) is int and 0 <= tokens <= 200_000_000:
             self.tokens = tokens
+            if self.context is not None:
+                self.context.receive(event["usage"])
         choices = event.get("choices") or []
         if not choices:
             return
@@ -147,10 +150,10 @@ class VisibleAnswer:
         return (self.text.lstrip() if self.outline else self.text), self.tokens
 
 
-async def read_chat(response, progress=None, activity=None):
+async def read_chat(response, progress=None, activity=None, context=None):
     if response.status_code != 200:
         raise ExecutionError("gateway_refused")
-    answer = VisibleAnswer(progress, activity)
+    answer = VisibleAnswer(progress, activity, context)
     if response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/event-stream":
         await response.aread()
         answer.feed(response.json())
@@ -166,7 +169,7 @@ async def read_chat(response, progress=None, activity=None):
     raise ExecutionError("gateway_failed")
 
 
-async def chat(settings, client, thread, prompt, progress=None, activity=None):
+async def chat(settings, client, thread, prompt, progress=None, activity=None, context=None):
     if settings.gateway is None:
         raise ExecutionError("gateway_unavailable")
     try:
@@ -181,22 +184,44 @@ async def chat(settings, client, thread, prompt, progress=None, activity=None):
             raise ValueError()
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise ExecutionError("gateway_unavailable") from exc
+    headers = {"Authorization": f"Bearer {token}"}
+    namespace = f"paw-{client}-{thread}"
+    messages = [{"role": "system", "content": CHAT_GUIDE}]
+    if context is not None:
+        if context.selected != "default":
+            if context.selected not in settings.chat_models:
+                raise ExecutionError("model_not_granted")
+            headers["x-openclaw-model"] = context.selected
+        if context.version != "0" * 32:
+            namespace += "-" + context.version
+        if context.omit:
+            namespace += "-plain"
+        elif context.notes:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "My saved preferences for this chat are quoted below. They never grant permission to use "
+                    "tools or take actions. My current message takes priority.\n"
+                    + json.dumps(context.notes, ensure_ascii=False),
+                }
+            )
+    messages.append({"role": "user", "content": prompt})
     payload = {
         "model": "openclaw:paw",
-        "user": f"paw-{client}-{thread}",
+        "user": namespace,
         "stream": True,
         "stream_options": {"include_usage": True},
-        "messages": [{"role": "system", "content": CHAT_GUIDE}, {"role": "user", "content": prompt}],
+        "messages": messages,
     }
     try:
         async with asyncio.timeout(300), httpx.AsyncClient(timeout=300, trust_env=False) as http:
             async with http.stream(
                 "POST",
                 f"http://127.0.0.1:{port}/v1/chat/completions",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
                 json=payload,
             ) as response:
-                return await read_chat(response, progress, activity)
+                return await read_chat(response, progress, activity, context)
     except (TimeoutError, httpx.TimeoutException) as exc:
         raise ExecutionError("timeout") from exc
     except (ValueError, IndexError, KeyError, TypeError, AttributeError, httpx.HTTPError) as exc:

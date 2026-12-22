@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sqlite3
 import time
 from typing import Literal
 from uuid import UUID
@@ -11,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from . import execution
 from .access import authenticated, capabilities
+from .assistant import Profiles
 from .jobs import ACTIVE, Jobs, public
 from .reviews import Reviews
 from .task_files import GRANTS as OUTPUT_GRANTS
@@ -31,6 +33,7 @@ class Submission(BaseModel):
     automatic: list[Literal["chat", "resume"]] = Field(default_factory=list, max_length=2)
     intent: Literal["auto", "chat"] = "auto"
     collect: StrictBool = False
+    omitMemory: StrictBool = False
 
     @field_validator("prompt")
     @classmethod
@@ -67,7 +70,8 @@ async def route(body: Routing, client=Depends(authenticated)):
 
 class Engine:
     def __init__(self, store, settings, catalog):
-        self.jobs = Jobs(store)
+        self.profiles = Profiles(store, settings)
+        self.jobs = Jobs(store, self.profiles)
         self.outputs = TaskFiles(store, settings)
         self.reviews = Reviews(store, settings)
         self.settings = settings
@@ -120,6 +124,8 @@ class Engine:
 
     async def submit(self, client, request):
         body = request.model_dump(mode="json")
+        if not request.omitMemory:
+            del body["omitMemory"]
         if not request.collect:
             # Replays from earlier app versions retain their original fingerprint.
             del body["collect"]
@@ -194,9 +200,15 @@ class Engine:
             self.jobs.step(owner, job["id"], kind, detail)
 
         if action == "chat":
-            return await execution.chat(
-                self.settings, owner, job["thread"], job["prompt"], progress, activity
+            context = self.profiles.context(owner, job["id"])
+            answer = await execution.chat(
+                self.settings, owner, job["thread"], job["prompt"], progress, activity, context
             )
+            try:
+                self.profiles.record(owner, job["id"], context)
+            except sqlite3.Error:
+                log.warning("Usage unavailable for a completed chat")
+            return answer
         ref = job["ref"]
         current = (await self.catalog.refresh(force=True)).get(ref)
         if not current or current.updated != job["snapshot"] or current.project != job["project"]:

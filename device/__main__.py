@@ -40,6 +40,11 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    models = commands.add_parser("models", help="Allow chat model overrides for the Workspace assistant")
+    models.add_argument("operation", choices=["list", "allow", "remove"])
+    models.add_argument(
+        "model", nargs="?", choices=["deepseek/deepseek-flash", "deepseek/deepseek-v4-pro"]
+    )
     monitor = commands.add_parser("monitor", help="Configure read-only device diagnostics")
     monitor.add_argument(
         "operation",
@@ -108,6 +113,22 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
+    if args.action == "models":
+        if settings.gateway is None:
+            parser.error("A Workspace gateway is required")
+        if (args.operation == "list") != (args.model is None):
+            parser.error("Use models list, models allow MODEL or models remove MODEL")
+        models = set(settings.chat_models)
+        if args.operation == "list":
+            print(json.dumps(sorted(models)))
+            return
+        if args.operation == "allow":
+            models.add(args.model)
+        else:
+            models.discard(args.model)
+        settings.replace(home, chat_models=sorted(models))
+        print("Restart this node. This does not switch the gateway default or change other agents.")
+        return
     if args.action == "monitor":
         from .monitor import configure
 
