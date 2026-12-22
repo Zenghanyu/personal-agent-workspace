@@ -17,6 +17,7 @@
 - [架构与开发路线](docs/architecture.md)
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
 - [私网与 Clash TUN 共存](docs/networking.md)
+- [构建和验证自带 Python 的 Mac 与 Windows 桌面预览包](docs/desktop-build.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
 - [Mac 和 Windows 只读实时屏幕](docs/screen.md)
 - [Windows 节点安装、配对和 PowerShell 终端](docs/windows.md)

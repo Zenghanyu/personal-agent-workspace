@@ -1,0 +1,52 @@
+# 构建电脑端开发预览包
+
+已有 ZIP 时直接看[首次启动与配对](desktop.md)。本页适用于构建者。使用目标平台的 64 位 Python 3.13，在仓库根目录运行。构建需要联网下载依赖，解压后的基础配对窗口不需要用户安装 Python。请使用独立的构建环境。
+
+## Mac
+
+需要可用的 Swift 工具链和通过 Homebrew 安装的 tmux。脚本自动构建 WorkspaceCapture，收集 tmux 和相关动态库。目标架构跟随构建机的 Python。
+
+```sh
+python3.13 -m venv .build/packaging
+.build/packaging/bin/python -m pip install --only-binary=:all: -r desktop/bundle-requirements.txt
+.build/packaging/bin/python -m desktop.package --terminal
+```
+
+Apple 芯片 Mac 生成 `.build/desktop/Workspace-macOS-arm64.zip`。ZIP 内保留应用的资源、插件、辅助程序和符号链接。打包使用本机临时签名，不选择开发者团队，不申请证书或公证。
+
+本次 Apple 芯片预览版为 0.1.0，电脑端构建号 1，与 iPhone 的构建号分别管理。构建器检查主程序、Python、Qt、tmux、录屏组件及其动态库，以最高的部署目标填写 `LSMinimumSystemVersion`。本次构建需要 macOS 27.0 或更高版本，在 macOS 27.2.1 测试。要支持更早系统，需要换用兼容的依赖并在目标系统上测试。
+
+单独运行原生组件测试时需要完整 Xcode。若默认命令行工具找不到 `XCTest`，可以只为本次命令选择 Xcode。下面的测试使用合成画面和模拟的桌面操作，不会开启录屏和 Skydive。
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --package-path mac
+```
+
+## Windows
+
+在 Windows x64 的 PowerShell 中运行。
+
+```powershell
+py -3.13 -m venv .build\packaging
+.\.build\packaging\Scripts\python.exe -m pip install --only-binary=:all: -r desktop/bundle-requirements.txt
+.\.build\packaging\Scripts\python.exe -m desktop.package --terminal
+```
+
+产物位于 `.build\desktop\Workspace-Windows-amd64.zip`。请使用完整目录，屏幕和 PowerShell 在独立进程中运行。程序不要求管理员权限。预览包还没有 Windows 发行签名。
+
+终端依赖 pywinpty 提供的 `OpenConsole.exe` 和 `conpty.dll`。构建时会在解压后核对两者都在 `Workspace\_internal\winpty`，再通过手机使用的接口验证 PowerShell。已知打包警告和实机复测范围见[联调清单](iphone-checkpoint.md)。
+
+打包版的终端工作进程在加载 ConPTY 后恢复 Windows 的动态库搜索路径，避免系统 PowerShell 继承应用私有的库目录。详见 [PyInstaller 关于启动外部程序的说明](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html#launching-external-programs-from-the-frozen-application)。
+
+仓库维护者也可以在 [Windows node](https://github.com/Zenghanyu/personal-agent-workspace/actions/workflows/windows.yml) 选择 main 手动运行。只有手动运行且验证成功才会保留名为 `Workspace-Windows-preview` 的测试产物，期限 7 天。日常推送只做构建和验证，避免重复发布预览包。
+
+## 如何判断打包成功
+
+脚本把生成的 ZIP 解压到一个带空格的临时目录，清除命令搜索路径中的开发工具后启动程序。Mac 会检查签名和内置 tmux 的实际位置。两端都应打印 `Workspace package checked`、文件名和 SHA-256 摘要。默认不会覆盖旧产物。再次构建可加 `--output .build/preview-2`。
+
+- 测试使用临时节点、测试证书和仅监听本机的 HTTPS 服务。检查离屏窗口、图标和配对码图像、单次注册、服务重启后的身份连续性及撤权。没有调用 Tailscale、模型、相机或录屏。
+- 测试程序模拟手机上传 `测试 1.bin`，传到一半时检查文件仍不可见。重启后续传，分段下载并核对内容，撤权后再试一次下载应被拒绝。
+- 加上 `--terminal` 会新建一条临时终端连接，通过 WebSocket 发送固定指令。Mac 验证分段组成的输出，Windows 核对 PowerShell 计算出的乘积。只回显按键不能通过。测试结束后删除临时终端。预览包的 `--check` 跳过终端，`--check-terminal` 包含终端。
+- 脚本检查的是包内运行环境。首次从互联网下载后的系统拦截、真人扫码、外网连通性、实际录屏和系统授权仍需在目标电脑与手机上验证。
+
+自托管的 OpenClaw、各 Agent 工具、Tailscale 与用户项目不会打入 ZIP。高级配置中的任务规划和接续依赖外部 Ruby 与对应工具。此包不安装开机服务或改写已有节点，运行中的高级节点请继续按原部署方式维护。发行前仍需完成依赖及其许可复核和平台正式签名流程。

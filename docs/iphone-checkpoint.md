@@ -2,6 +2,12 @@
 
 ## 当前进度
 
+[电脑端预览包](desktop-build.md)已在 Apple 芯片 Mac 上解压自检。使用临时身份验证了单次配对、重启后原身份继续访问、中文文件名断点续传、终端输入、撤权后拒绝下载。额外复测使用只包含系统工具的命令搜索路径。电脑端构建号独立于 iPhone，目前尚未用预览包替换日常运行的节点。
+
+[Windows 预览包验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51130555591)在 Windows Server 2025 x64 上通过。66 项中 65 项通过，跳过 1 项 Mac 专用检查。源码启动器连续两次启动，源码与 ZIP 解压版都通过临时节点的配对、重启续传、撤权和真实 PowerShell 运算。未发布或保留此次自动构建的 Windows ZIP。
+
+Windows 11 普通用户桌面仍待验收。打包器扫描 `OpenConsole.exe` 时报告 `ext-ms-win-uiacore-l1-1-0.dll`、`ext-ms-win-uiacore-l1-1-1.dll` 两条依赖解析警告。实机需核对解压版的终端启动、中文输入、切换窗口、断开再接入和撤权退出。还需与 iPhone 验证屏幕授权弹窗、真实画面和文件双向传输。
+
 第 11 版的[自动接续](search.md)已在隔离模拟器验证点名电脑和 OMP 后拿到任务文件，再同时点名两台电脑时草稿保留，没有派发第二个接续任务。已验证只有状态权限的手机从状态接口拿不到项目名，[Windows 的 54 项检查与两次启动自检](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51123722774)通过。
 
 第 11 版的[最近回复](session-replies.md)已在两个隔离节点和 iPhone 模拟器中验证。测试手机没有会话接续权限，可以查看、刷新和关闭 OMP 的模拟答复。五种工具的格式、权限撤销和异常记录使用合成数据验证。[Windows 的 53 项检查与两次启动自检](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51122147729)通过。尚未在真实用户的会话或 iPhone 上启用。
