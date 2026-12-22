@@ -84,6 +84,33 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(mobile.get("/api/tasks/" + job["id"]).status_code, 404)
             self.assertEqual(mobile.post(f"/api/tasks/{job['id']}/cancel", json={}).status_code, 404)
 
+    def test_public_steps_are_bounded_and_scoped(self):
+        async def outline(_settings, _client, _thread, _prompt, progress, activity):
+            activity("approach", "Use the published prices.")
+            activity("approach", "Use the published prices.")
+            activity("plan", "password=fixture")
+            activity("internal", "hidden")
+            activity("command", "never persist arguments")
+            for _ in range(30):
+                activity("edit")
+                activity("read")
+            progress("partial")
+            return "answer", 2
+
+        self.chat.side_effect = outline
+        result = self.wait(self.submit())
+        self.assertEqual(result["result"], "answer")
+        steps = result["steps"]
+        self.assertEqual(len(steps), 24)
+        self.assertEqual(steps[0]["detail"], "Use the published prices.")
+        self.assertEqual(steps[1]["kind"], "command")
+        self.assertTrue(all(s["detail"] is None for s in steps[1:]))
+        path = "/api/tasks?thread=" + result["thread"]
+        self.assertEqual(self.client.get(path).json()[0]["steps"], steps)
+        self.assertNotIn("steps", self.client.get("/api/tasks").json()[0])
+        _, self.client.headers["Authorization"] = self.login("chat")
+        self.assertEqual(self.client.get(path).json(), [])
+
     def test_route_is_not_authorization(self):
         candidate = dict(
             ref="f" * 32, tool="Codex CLI", state="idle", project="project", updated=40, resumable=True

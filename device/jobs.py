@@ -7,6 +7,8 @@ import time
 
 from fastapi import HTTPException
 
+from .reviews import PRIVATE
+
 ACTIVE = ("waiting", "queued", "running")
 FINAL = ("completed", "failed", "cancelled", "interrupted")
 
@@ -61,6 +63,11 @@ class Jobs:
                     owner TEXT NOT NULL, item TEXT NOT NULL,
                     kind TEXT NOT NULL, timestamp REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS job_steps (
+                    owner TEXT NOT NULL, item TEXT NOT NULL, seq INTEGER NOT NULL,
+                    timestamp REAL NOT NULL, kind TEXT NOT NULL, detail TEXT,
+                    PRIMARY KEY(owner,item,seq)
+                );
                 CREATE INDEX IF NOT EXISTS event_history ON events(owner,seq);
             """)
 
@@ -75,7 +82,9 @@ class Jobs:
         with self.db() as db:
             row = db.execute("SELECT * FROM jobs WHERE owner=? AND id=?", (owner, identifier)).fetchone()
             if row is not None:
-                return dict(row)
+                result = dict(row)
+                self.attach_steps(db, owner, [result])
+                return result
         raise HTTPException(404, "task_not_found")
 
     def existing(self, owner, body):
@@ -123,6 +132,48 @@ class Jobs:
             raise HTTPException(409, "writer_busy") from exc
         return self.get(owner, identifier)
 
+    @staticmethod
+    def attach_steps(db, owner, items):
+        if not items:
+            return
+        targets = {row["id"]: row for row in items}
+        query = f"""SELECT item,kind,timestamp,detail FROM job_steps
+                    WHERE owner=? AND item IN ({",".join("?" for _ in targets)}) ORDER BY item,seq"""
+        for step in db.execute(query, (owner, *targets)):
+            row = dict(step)
+            targets[row.pop("item")].setdefault("steps", []).append(row)
+
+    def step(self, owner, identifier, kind, detail=None):
+        # Allow only public plans or fixed activity categories. Never keep arguments,
+        # permission prompts, user answers, tool results or hidden model messages.
+        if kind in {"plan", "approach"}:
+            if (
+                not isinstance(detail, str)
+                or not detail.strip()
+                or len(detail) > 480
+                or PRIVATE.search(detail)
+            ):
+                return
+            detail = detail.strip()
+        elif kind in {"command", "edit", "read", "search", "tool", "question", "permission"}:
+            detail = None
+        else:
+            return
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            last = db.execute(
+                """SELECT seq,kind,detail FROM job_steps WHERE owner=? AND item=?
+                   ORDER BY seq DESC LIMIT 1""",
+                (owner, identifier),
+            ).fetchone()
+            if last and (last["seq"] >= 24 or (kind, detail) == (last["kind"], last["detail"])):
+                return
+            db.execute(
+                """INSERT INTO job_steps(owner,item,seq,timestamp,kind,detail)
+                   SELECT owner,id,?,?,?,? FROM jobs WHERE owner=? AND id=? AND state='running'""",
+                ((last["seq"] if last else 0) + 1, time.time(), kind, detail, owner, identifier),
+            )
+
     def progress(self, owner, identifier, message):
         # Only the latest visible assistant text is needed while the worker is running.
         with self.db() as db:
@@ -153,7 +204,10 @@ class Jobs:
                    ORDER BY created DESC LIMIT ?""",
                 (owner, thread, thread, before, limit),
             )
-            return [public(r, include_text=thread is not None) for r in rows]
+            result = [public(r, include_text=thread is not None) for r in rows]
+            if thread is not None:
+                self.attach_steps(db, owner, result)
+            return result
 
     def events(self, owner, after):
         with self.db() as db:

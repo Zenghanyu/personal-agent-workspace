@@ -170,8 +170,22 @@ class Engine:
         owner, action = job["owner"], job["action"]
         if action not in capabilities(self.settings) or not self.jobs.allowed(owner, action):
             raise execution.ExecutionError("not_granted")
+        last = 0.0
+
+        def progress(text):
+            nonlocal last
+            now = time.monotonic()
+            if text and now - last >= 0.7:
+                self.jobs.progress(owner, job["id"], text)
+                last = now
+
+        def activity(kind, detail=None):
+            self.jobs.step(owner, job["id"], kind, detail)
+
         if action == "chat":
-            return await execution.chat(self.settings, owner, job["thread"], job["prompt"])
+            return await execution.chat(
+                self.settings, owner, job["thread"], job["prompt"], progress, activity
+            )
         ref = job["ref"]
         current = (await self.catalog.refresh(force=True)).get(ref)
         if not current or current.updated != job["snapshot"] or current.project != job["project"]:
@@ -182,6 +196,7 @@ class Engine:
         try:
 
             async def ask(prompt, timeout=300):
+                activity(prompt.kind)
                 return await self.reviews.ask(
                     owner,
                     current.project,
@@ -192,16 +207,9 @@ class Engine:
                     timeout=timeout,
                 )
 
-            last = 0.0
-
-            def progress(text):
-                nonlocal last
-                now = time.monotonic()
-                if text and now - last >= 0.7:
-                    self.jobs.progress(owner, job["id"], text)
-                    last = now
-
-            return await execution.resume(current, job["prompt"], ask=ask, progress=progress)
+            return await execution.resume(
+                current, job["prompt"], ask=ask, progress=progress, activity=activity
+            )
         finally:
             self.catalog.active.discard(ref)
             self.catalog.scanned = 0

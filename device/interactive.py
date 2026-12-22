@@ -118,7 +118,7 @@ def reply(text, tokens=None):
     return text.strip(), tokens if isinstance(tokens, int) and tokens >= 0 else None
 
 
-async def codex(peer, session, prompt, ask, progress):
+async def codex(peer, session, prompt, ask, progress, activity=None):
     await peer.call(
         "initialize",
         dict(
@@ -166,10 +166,18 @@ async def codex(peer, session, prompt, ask, progress):
                 peer.withdraw(params["requestId"])
             elif "id" in event:
                 peer.start(event["id"], lambda i=event["id"], m=method, p=params: answer(i, m, p))
+            elif method == "turn/plan/updated" and activity:
+                for step in params.get("plan") or []:
+                    if isinstance(step, dict) and step.get("status") == "inProgress":
+                        activity("plan", step.get("step"))
             elif method == "item/started":
                 item = params["item"]
                 if item["type"] in ("commandExecution", "fileChange"):
                     operations[item["id"]] = item
+                    if activity:
+                        activity("command" if item["type"] == "commandExecution" else "edit")
+                elif activity and item["type"] in ("mcpToolCall", "webSearch", "dynamicToolCall"):
+                    activity("search" if item["type"] == "webSearch" else "tool")
             elif method == "item/completed":
                 item = params["item"]
                 operations.pop(item.get("id"), None)
@@ -195,7 +203,7 @@ async def codex(peer, session, prompt, ask, progress):
         raise
 
 
-async def claude(peer, session, prompt, ask, progress):
+async def claude(peer, session, prompt, ask, progress, activity=None):
     async def answer(control):
         result = await claude_request(ask, control["request"])
         return dict(
@@ -224,6 +232,17 @@ async def claude(peer, session, prompt, ask, progress):
             for block in event.get("message", {}).get("content", []):
                 if isinstance(block, dict) and block.get("type") == "text":
                     progress(block.get("text", ""))
+                elif activity and isinstance(block, dict) and block.get("type") == "tool_use":
+                    activity(
+                        {
+                            "Read": "read",
+                            "Edit": "edit",
+                            "Write": "edit",
+                            "Bash": "command",
+                            "Grep": "search",
+                            "Glob": "search",
+                        }.get(block.get("name"), "tool")
+                    )
         elif kind == "result":
             if event.get("is_error") or event.get("subtype") != "success":
                 raise ExecutionError("tool_failed")
@@ -240,7 +259,7 @@ async def claude(peer, session, prompt, ask, progress):
             return reply(event.get("result"), tokens or None)
 
 
-async def omp(peer, session, prompt, ask, progress):
+async def omp(peer, session, prompt, ask, progress, activity=None):
     code = str(uuid.uuid4())
 
     async def answer(event):
@@ -261,6 +280,8 @@ async def omp(peer, session, prompt, ask, progress):
                 peer.start(event["id"], lambda e=event: answer(e))
         elif kind == "response" and event.get("id") == code and not event.get("success"):
             raise ExecutionError("tool_failed")
+        elif kind == "tool_execution_start" and activity:
+            activity("tool")
         elif kind == "message_end" and event.get("message", {}).get("role") == "assistant":
             message = event["message"]
             content = "".join(
@@ -283,7 +304,7 @@ async def omp(peer, session, prompt, ask, progress):
             return reply(text, tokens)
 
 
-async def deepseek(peer, session, prompt, ask, progress):
+async def deepseek(peer, session, prompt, ask, progress, activity=None):
     identity = session.identifier
     await peer.call("initialize", dict(protocolVersion=1, clientCapabilities={}), rpc=True)
     await peer.call(
@@ -317,6 +338,12 @@ async def deepseek(peer, session, prompt, ask, progress):
             kind = update.get("sessionUpdate")
             if kind == "tool_call":
                 tools[update["toolCallId"]] = update
+                if activity:
+                    activity(
+                        {"read": "read", "edit": "edit", "execute": "command", "search": "search"}.get(
+                            update.get("kind"), "tool"
+                        )
+                    )
             if kind == "tool_call_update":
                 tools.pop(update.get("toolCallId"), None)
             if kind == "agent_message_chunk":
@@ -370,7 +397,7 @@ def adapter(session):
     raise ExecutionError("tool_unavailable")
 
 
-async def resume(session, prompt, ask, progress=None):
+async def resume(session, prompt, ask, progress=None, activity=None):
     handler, args = adapter(session)
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -389,7 +416,7 @@ async def resume(session, prompt, ask, progress=None):
     peer = Channel(proc)
     try:
         async with asyncio.timeout(1800):
-            return await handler(peer, session, prompt, ask, progress)
+            return await handler(peer, session, prompt, ask, progress, activity)
     except (ValueError, KeyError, OSError, TypeError, RecursionError, AttributeError) as exc:
         raise ExecutionError("tool_protocol") from exc
     finally:

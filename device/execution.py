@@ -73,7 +73,91 @@ async def ruby(script, payload):
     return json.loads(await command(["ruby", str(CORE / script)], json.dumps(payload).encode()))
 
 
-async def chat(settings, client, thread, prompt):
+CHAT_GUIDE = (
+    "Your default name in Workspace is Link. Users may choose a different display name. "
+    "For a multi-step explanation only, you may prefix your answer with one short public "
+    "outline in the user's language, formatted <outline>one or two sentences</outline> "
+    "followed by a newline and the complete answer. Describe the method or evidence, "
+    "not internal reasoning. Skip the outline for simple requests, conversation, strict "
+    "output formats or if the user asks for only the answer. Never include secrets."
+)
+
+
+class VisibleAnswer:
+    """Collect only user-visible message content from an OpenAI-compatible gateway."""
+
+    def __init__(self, progress, activity):
+        self.progress = progress
+        self.activity = activity
+        self.text = ""
+        self.size = 0
+        self.outline = None
+        self.tokens = None
+
+    def feed(self, event):
+        if not isinstance(event, dict) or "error" in event:
+            raise ExecutionError("gateway_failed")
+        tokens = (event.get("usage") or {}).get("total_tokens")
+        if type(tokens) is int and tokens >= 0:
+            self.tokens = tokens
+        choices = event.get("choices") or []
+        if not choices:
+            return
+        choice = choices[0]
+        if choice.get("finish_reason") not in (None, "stop"):
+            raise ExecutionError("gateway_failed")
+        delta = choice.get("delta") or choice.get("message") or {}
+        content = delta.get("content")
+        if not isinstance(content, str) or not content:
+            return
+        self.size += len(content.encode())
+        if self.size > MAX_REPLY:
+            raise ExecutionError("output_limit")
+        self.text += content
+        if self.outline is None:
+            header = self.text.lstrip()
+            if "<outline>".startswith(header):
+                return
+            if header.startswith("<outline>"):
+                summary, end, rest = header[len("<outline>") :].partition("</outline>")
+                if not end and len(summary) <= 500:
+                    return
+                if end and 0 < len(summary.strip()) <= 480:
+                    self.outline = summary.strip()
+                    self.text = rest.lstrip()
+                    if self.activity:
+                        self.activity("approach", self.outline)
+            if self.outline is None:
+                self.outline = ""
+        if self.progress and self.text.strip():
+            self.progress(self.text[-8192:])
+
+    def finish(self):
+        if not self.text.strip():
+            raise ExecutionError("empty_reply")
+        return (self.text.lstrip() if self.outline else self.text), self.tokens
+
+
+async def read_chat(response, progress=None, activity=None):
+    if response.status_code != 200:
+        raise ExecutionError("gateway_refused")
+    answer = VisibleAnswer(progress, activity)
+    if response.headers.get("content-type", "").split(";")[0].strip().lower() != "text/event-stream":
+        await response.aread()
+        answer.feed(response.json())
+        return answer.finish()
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return answer.finish()
+        if data:
+            answer.feed(json.loads(data))
+    raise ExecutionError("gateway_failed")
+
+
+async def chat(settings, client, thread, prompt, progress=None, activity=None):
     if settings.gateway is None:
         raise ExecutionError("gateway_unavailable")
     try:
@@ -91,36 +175,29 @@ async def chat(settings, client, thread, prompt):
     payload = {
         "model": "openclaw:paw",
         "user": f"paw-{client}-{thread}",
-        "messages": [{"role": "user", "content": prompt}],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "messages": [{"role": "system", "content": CHAT_GUIDE}, {"role": "user", "content": prompt}],
     }
     try:
-        async with httpx.AsyncClient(timeout=300, trust_env=False, follow_redirects=False) as http:
-            response = await http.post(
+        async with asyncio.timeout(300), httpx.AsyncClient(timeout=300, trust_env=False) as http:
+            async with http.stream(
+                "POST",
                 f"http://127.0.0.1:{port}/v1/chat/completions",
                 headers={"Authorization": f"Bearer {token}"},
                 json=payload,
-            )
-            if response.status_code != 200:
-                raise ExecutionError("gateway_refused")
-            body = response.json()
-            text = body["choices"][0]["message"]["content"]
-            usage = body.get("usage") or {}
-            tokens = usage.get("total_tokens")
-            if not isinstance(text, str) or not text.strip():
-                raise ExecutionError("empty_reply")
-            if len(text.encode()) > MAX_REPLY:
-                raise ExecutionError("output_limit")
-            return text, tokens if isinstance(tokens, int) and tokens >= 0 else None
-    except httpx.TimeoutException as exc:
+            ) as response:
+                return await read_chat(response, progress, activity)
+    except (TimeoutError, httpx.TimeoutException) as exc:
         raise ExecutionError("timeout") from exc
-    except (ValueError, IndexError, KeyError, TypeError, httpx.HTTPError) as exc:
+    except (ValueError, IndexError, KeyError, TypeError, AttributeError, httpx.HTTPError) as exc:
         raise ExecutionError("gateway_failed") from exc
 
 
-async def resume(session, prompt, *, ask, progress=None):
+async def resume(session, prompt, *, ask, progress=None, activity=None):
     from . import interactive
     from .sessions import OPAQUE_ID
 
     if not session.executable or not OPAQUE_ID.fullmatch(session.identifier):
         raise ExecutionError("tool_unavailable")
-    return await interactive.resume(session, prompt, ask, progress)
+    return await interactive.resume(session, prompt, ask, progress, activity)

@@ -125,6 +125,7 @@ thread=req['params']['threadId']
 result(req,thread={'id':thread,'cwd':os.getcwd(),'status':{'type':'idle'}})
 turn=read()
 result(turn,turn={'id':'turn'})
+emit(method='turn/plan/updated',params={'plan':[{'step':'Read the project','status':'inProgress'}]})
 emit(method='item/completed',params={'item':{'type':'reasoning','text':'never forward'}})
 emit(method='item/completed',params={'item':{'type':'agentMessage','text':'preparing'}})
 emit(id=7,method='item/commandExecution/requestApproval',
@@ -185,6 +186,10 @@ class ManagedTests(unittest.TestCase):
         )
         job = self.client.get("/api/tasks/" + self.job).json()
         self.assertEqual(job["result"], "preparing")
+        self.assertEqual([s["kind"] for s in job["steps"]], ["plan", "permission"])
+        self.assertEqual(job["steps"][0]["detail"], "Read the project")
+        self.assertIsNone(job["steps"][1]["detail"])
+        self.assertNotIn("never forward", str(job))
         self.client.post(self.endpoint, json={"action": "allow"}).raise_for_status()
         for _ in range(80):
             job = self.client.get("/api/tasks/" + self.job).json()
