@@ -87,6 +87,25 @@ class ReplyTests(unittest.TestCase):
         self.assertNotIn(str(self.project), response.text)
         return response.json()
 
+    def test_project_list_follows_local_grants_without_repairing(self):
+        phone, auth = self.pair([])
+
+        def projects():
+            return self.api.get("/api/status", headers=auth).json()["projects"]
+
+        self.assertEqual(projects(), [])
+        self.assertTrue(self.store.set_grants(phone, ["sessions"]))
+        self.assertEqual(projects(), ["Example"])
+        self.assertTrue(self.store.set_grants(phone, ["review"]))
+        self.assertEqual(projects(), ["Example"])
+        self.settings.projects.update({"Docs": self.root / "docs", "Private": self.root / "private"})
+        self.settings.web_projects = ["Docs"]
+        self.settings.previews = {"Example": "http://127.0.0.1:8111", "Extra": "http://127.0.0.1:8112"}
+        self.assertTrue(self.store.set_grants(phone, ["preview"]))
+        self.assertEqual(projects(), ["Docs", "Example"])
+        self.assertTrue(self.store.set_grants(phone, []))
+        self.assertEqual(projects(), [])
+
     def test_tool_formats_and_status_only_clients(self):
         for origin in ("Codex Desktop", "codex_cli_rs"):
             (self.roots["Codex"] / (origin + ".jsonl")).write_bytes(

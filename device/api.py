@@ -155,6 +155,13 @@ def create_app(home: Path, settings: Settings):
     def status(client=Depends(authenticated)):
         # The Windows implementation passes this directly to the native string API.
         disk = psutil.disk_usage(str(home))
+        grants = set(client["grants"])
+        projects = set()
+        if grants.intersection({"sessions", "terminal", "review"}):
+            projects.update(settings.projects)
+        elif "preview" in grants:
+            projects.update(settings.web_projects)
+            projects.update(settings.projects.keys() & settings.previews.keys())
         return dict(
             id=settings.id,
             name=settings.name,
@@ -168,7 +175,7 @@ def create_app(home: Path, settings: Settings):
             disk=disk.percent,
             freeBytes=disk.free,
             uptime=time.time() - psutil.boot_time(),
-            projects=sorted(settings.projects),
+            projects=sorted(projects),
             assistantSettings="chat" in client["grants"],
             planHost=app.state.board.enabled and "chat" in client["grants"],
             planScheduling=True,
