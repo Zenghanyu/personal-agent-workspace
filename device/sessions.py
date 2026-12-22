@@ -222,8 +222,9 @@ class Catalog:
 
 
 @router.get("/api/sessions")
-async def sessions(request: Request, client=Depends(requires("sessions"))):
-    items = await request.app.state.catalog.snapshot(client["grants"])
+async def sessions(request: Request, fresh: bool = False, client=Depends(requires("sessions"))):
+    # Leave normal foreground polling cached. An explicit handoff must see new turns.
+    items = await request.app.state.catalog.snapshot(client["grants"], force=fresh)
     return dict(
         sessions=items,
         tools=[

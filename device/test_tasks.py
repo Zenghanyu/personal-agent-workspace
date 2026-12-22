@@ -17,6 +17,7 @@ from device import execution
 from device.api import create_app
 from device.config import Settings
 from device.identity import Store
+from device.sessions import scan
 from device.tasks import Submission
 
 
@@ -414,6 +415,30 @@ class TaskTests(unittest.TestCase):
             "session_missing",
         )
         self.assertEqual(self.client.post("/api/tasks", json=request(project="other")).status_code, 403)
+
+    def test_fresh_session_preview_observes_a_turn_started_during_the_cache_window(self):
+        path = self.source / "handoff.jsonl"
+        path.write_text(
+            json.dumps({"type": "session", "id": "omp-writing", "cwd": str(self.root)})
+            + '\n{"type":"message","message":{"role":"assistant","stopReason":"stop"}}\n'
+        )
+        os.utime(path, (time.time() - 60,) * 2)
+        with patch("device.sessions.agent_command", return_value=sys.executable):
+            (original,) = self.client.get("/api/sessions").json()["sessions"]
+            self.assertTrue(original["resumable"])
+            with path.open("a") as output:
+                output.write('{"type":"message","message":{"role":"user","content":"not public"}}\n')
+            with patch("device.sessions.scan", wraps=scan) as refresh:
+                (latest,) = self.client.get("/api/sessions?fresh=true").json()["sessions"]
+                refresh.assert_called_once()
+                self.assertEqual((latest["ref"], latest["state"]), (original["ref"], "busy"))
+                self.assertFalse(latest["resumable"])
+                self.assertNotIn("not public", str(latest))
+                self.assertEqual(self.client.get("/api/sessions").json()["sessions"], [latest])
+                refresh.assert_called_once()
+                _, self.client.headers["Authorization"] = self.login("chat")
+                self.assertEqual(self.client.get("/api/sessions?fresh=true").status_code, 403)
+                refresh.assert_called_once()
 
     def test_torn_tail_never_starts_even_with_matching_timestamp(self):
         path = self.source / "writing.jsonl"
