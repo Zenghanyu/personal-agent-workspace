@@ -26,6 +26,7 @@ CAPABILITIES = {
     "upload",
     "terminal",
     "screen",
+    "skydive",
     "preview",
     "monitor",
 }
@@ -109,6 +110,8 @@ class Store:
         grants = sorted(set(grants))
         if not set(grants) <= CAPABILITIES:
             raise ValueError("Unknown capability")
+        if "skydive" in grants and "screen" not in grants:
+            raise ValueError("Desktop work requires screen viewing")
         pin = certificate(self.home, config)
         code = secrets.token_urlsafe(32)
         now = int(time.time())
@@ -173,8 +176,13 @@ class Store:
         grants = set(grants)
         if not grants <= CAPABILITIES:
             raise ValueError("Unknown capability")
-        if ("resume" in grants and "sessions" not in grants) or (
-            "upload" in grants and "files" not in grants
+        if any(
+            action in grants and prerequisite not in grants
+            for action, prerequisite in [
+                ("resume", "sessions"),
+                ("upload", "files"),
+                ("skydive", "screen"),
+            ]
         ):
             raise ValueError("Missing capability dependency")
         with self.db() as db:

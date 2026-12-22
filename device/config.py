@@ -53,6 +53,19 @@ class MonitorSettings(BaseModel):
         return value
 
 
+class DesktopHelper(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: Path
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @field_validator("path")
+    @classmethod
+    def absolute(cls, path):
+        if not path.is_absolute():
+            raise ValueError("Use an absolute path")
+        return path
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -70,6 +83,7 @@ class Settings(BaseModel):
         default_factory=list, max_length=2
     )
     capture: Path | None = None
+    skydive: DesktopHelper | None = None
     terminal: bool = False
     resume: bool = False
     push: PushSettings | None = None
@@ -85,6 +99,8 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def validate_relay(self):
+        if self.skydive is not None and (self.role != "primary" or not self.capture):
+            raise ValueError("Desktop work requires a primary computer with screen viewing")
         if self.via_host is not None:
             if self.address != "127.0.0.1":
                 raise ValueError("A forwarded node must listen only on loopback")

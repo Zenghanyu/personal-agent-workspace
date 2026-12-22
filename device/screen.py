@@ -109,7 +109,7 @@ async def read_frames(pipe, queue):
         first = False
 
 
-async def broadcast(socket, pipe, valid):
+async def broadcast(socket, pipe, valid, on_frame=None):
     latest = asyncio.Queue(maxsize=1)
 
     async def send():
@@ -118,6 +118,8 @@ async def broadcast(socket, pipe, valid):
             if not valid():
                 return
             await asyncio.wait_for(socket.send_bytes(data), 8)
+            if on_frame is not None:
+                on_frame()
 
     async def receive():
         # No mouse events, key presses, or input commands are accepted.
@@ -172,10 +174,20 @@ async def view(
                 await socket.close(code=1008)
                 return
             await socket.accept()
+            client = state.store.authenticate(bearer)
+            if not client:
+                return
+            # A fresh lease binds optional desktop assistance to this exact screen stream.
+            lease = (client["id"], object())
+
+            def watched():
+                state.view_lease = lease
+
             async with helper(state.settings.capture, "stream", str(identifier), profile) as proc:
-                await broadcast(socket, proc.stdout, valid)
+                await broadcast(socket, proc.stdout, valid, watched)
         except (HTTPException, WebSocketDisconnect, ValueError, EOFError, TimeoutError, OSError):
             pass
         finally:
+            state.view_lease = None
             with contextlib.suppress(RuntimeError, OSError, WebSocketDisconnect):
                 await socket.close()

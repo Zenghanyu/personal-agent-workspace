@@ -29,6 +29,8 @@ def capabilities(settings):
         and os.access(settings.capture, os.X_OK)
     ):
         grants.add("screen")
+        if settings.role == "primary" and settings.skydive is not None:
+            grants.add("skydive")
     if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
         grants.update({"files", "upload"})
     return grants

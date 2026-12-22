@@ -36,6 +36,8 @@ from .reviews import router as review_router
 from .screen import router as screen_router
 from .sessions import Catalog
 from .sessions import router as sessions_router
+from .skydive import Desktop
+from .skydive import router as desktop_router
 from .tasks import Engine
 from .tasks import router as task_router
 from .terminal import Terminals
@@ -87,6 +89,9 @@ def create_app(home: Path, settings: Settings):
     app.state.forwarding = Forwarding(store, settings, app.state.deliveries, app.state.engine.outputs)
     app.state.uploads = Uploads(store, app.state.deliveries)
     app.state.viewing = asyncio.Lock()
+    app.state.view_lease = None
+    app.state.desktop = Desktop(store, settings)
+    app.include_router(desktop_router)
     app.state.preview = Preview(settings)
     app.state.monitor = Monitor(home, settings.monitor)
     app.include_router(monitor_router)

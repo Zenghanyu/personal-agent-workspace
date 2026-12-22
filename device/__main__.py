@@ -40,6 +40,9 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    desktop = commands.add_parser("skydive", help="Configure the optional attended Mac helper")
+    desktop.add_argument("operation", choices=["enable", "disable", "status"])
+    desktop.add_argument("--helper", type=Path)
     models = commands.add_parser("models", help="Allow chat model overrides for the Workspace assistant")
     models.add_argument("operation", choices=["list", "allow", "remove"])
     models.add_argument(
@@ -118,6 +121,32 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
+    if args.action == "skydive":
+        import asyncio
+
+        from .skydive import disable, identify, probe
+
+        if (args.operation == "enable") != bool(args.helper):
+            parser.error("Only enable expects --helper")
+        if args.operation == "status":
+            print("disabled" if not settings.skydive else asyncio.run(probe(settings.skydive)))
+            return
+        if args.operation == "disable":
+            settings.replace(home, skydive=None)
+            count = disable(store)
+            print(f"Removed desktop access from {count} pairings. Restart the node.")
+            return
+        if settings.role != "primary" or "screen" not in capabilities(settings):
+            parser.error("Set up screen viewing on a primary Mac first")
+        try:
+            helper = identify(args.helper.expanduser().absolute())
+            if helper.path.name != "WorkspaceSkydive":
+                parser.error("Select the installed WorkspaceSkydive executable")
+            settings.replace(home, skydive=helper)
+        except (OSError, ValueError):
+            parser.error("Check that the local helper is executable and not writable by other accounts")
+        print("Restart the node. No pairing has been granted desktop access.")
+        return
     if args.action == "models":
         if settings.gateway is None:
             parser.error("A Workspace gateway is required")
@@ -237,6 +266,8 @@ def main():
             grants = {name.strip() for name in args.grants.split(",")}
         if not grants <= available:
             parser.error(f"Available grants: {sorted(available)}")
+        if "skydive" in grants and "screen" not in grants:
+            parser.error("Desktop assistance requires screen viewing")
         if "resume" in grants and "sessions" not in grants:
             parser.error("The resume grant also needs sessions")
         if "upload" in grants and "files" not in grants:
@@ -256,6 +287,8 @@ def main():
             print("Single use · expires in 5 minutes · " + ", ".join(sorted(grants)))
             if "terminal" in grants:
                 print("Terminal grants full shell access as this operating system user.")
+            if "skydive" in grants:
+                print("Skydive can control the Mac and interact with signed-in applications.")
             qr = qrcode.QRCode(border=2)
             qr.add_data(encoded)
             qr.print_ascii(invert=True)
