@@ -84,6 +84,62 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    /// The test only moves its own random file. It never selects a user's existing file.
+    func testPairedDirectCopy() async throws {
+        let nonce = try ticket("Relay")
+        let source = try await existing("primary", ["files", "upload"])
+        let target = try await existing("host", ["files", "upload"])
+        let origin = try Node(source)
+        let receiver = try Node(target)
+        let sourceStatus = try await origin.status()
+        let targetStatus = try await receiver.status()
+        guard sourceStatus.cacheTargets?.contains(target.cacheMarker) == true, targetStatus.cacheReceiver == true
+        else { throw NodeError.forbidden }
+        let name = "Workspace-relay-check-\(nonce).txt"
+        let payload = Data(String(repeating: "Workspace \(nonce)\n", count: 24300).utf8)
+        let root = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: name)
+        try payload.write(to: url, options: .withoutOverwriting)
+        let hash = try Downloads.checksum(url)
+        let initial = try await origin.deliveries()
+        guard !initial.contains(where: { $0.name == name }) else { throw NodeError.integrity }
+        try await Uploads.send(url, name: name, device: source) { _, _ in }
+        let originals = try await origin.deliveries()
+        guard let sample = originals.first(where: {
+            $0.cache == nil && $0.name == name && $0.sha256 == hash && $0.size == Int64(payload.count)
+        }) else { throw NodeError.integrity }
+        try await Node.copy(sample, from: source, to: target, days: 1)
+        var ready: CacheRecord?
+        for _ in 0..<50 {
+            let copies = try await receiver.copies()
+            if let copy = copies.first(where: { $0.matches(sample, from: source) && $0.complete }) {
+                ready = copy
+                break
+            }
+            try await Task.sleep(for: .milliseconds(700))
+        }
+        guard let ready else { throw WorkFailure(code: "timeout") }
+        do {
+            let list = try await receiver.deliveries()
+            let copy = try XCTUnwrap(list.first { file in
+                file.cache?.matches(sample, from: source, copy: file, now: Date().timeIntervalSince1970) == true
+            })
+            let downloads = Downloads(cache: root.appending(path: "local", directoryHint: .isDirectory))
+            let file = try await downloads.fetch(copy, device: target) { _ in }
+            XCTAssertEqual(try Data(contentsOf: file), payload)
+            XCTAssertTrue(QLPreviewController.canPreview(file as NSURL))
+        } catch {
+            try? await receiver.removeCopy(ready.id)
+            throw error
+        }
+        try await receiver.removeCopy(ready.id)
+        let remaining = try await receiver.copies()
+        XCTAssertFalse(remaining.contains { $0.id == ready.id })
+        print("Pinned direct copy verified and temporary replica removed", payload.count)
+    }
+
     func testScopedReviewDenialAndAnswer() async throws {
         let nonce = try ticket("Review")
         let device = try await existing("primary", ["review"])
