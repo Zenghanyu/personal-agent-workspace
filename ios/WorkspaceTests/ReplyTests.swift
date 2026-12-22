@@ -2,6 +2,17 @@ import XCTest
 @testable import Workspace
 
 final class ReplyTests: XCTestCase {
+    func testStoredIdentityMatchesTheDesktopLabelsWithoutDisplayingTheCredential() {
+        let first = "123456789abc", last = "9876543210ab"
+        let address = NodeAddress(endpoint: "https://127.0.0.1:17443",
+                                  pin: first + String(repeating: "f", count: 40) + last)
+        let device = Device(id: "computer", name: "Studio", role: "primary", platform: "Darwin",
+                            client: String(repeating: "d", count: 18) + "659abc", address: address, grants: [])
+        XCTAssertEqual(device.address.displayedFingerprint, first + "…" + last)
+        XCTAssertEqual(device.pairedPhoneSuffix, "659abc")
+        XCTAssertNotEqual(address.pin, address.displayedFingerprint)
+    }
+
     @MainActor func testConnectionFailureReasonsPreserveReadRecovery() {
         let stopped = NodeError.connection(.cannotConnectToHost)
         let slow = NodeError.connection(.timedOut)

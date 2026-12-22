@@ -64,6 +64,19 @@ final class NoticeUITests: XCTestCase {
         bar.buttons["工作台"].tap()
         XCTAssertTrue(retry.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "原服务")).firstMatch.exists)
+        bar.buttons["设备"].tap()
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Poll Slow QA")).firstMatch.tap()
+        let inspect = app.buttons["inspectPairing"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 5))
+        inspect.tap()
+        let fingerprint = app.staticTexts["pairedFingerprint"]
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 5))
+        let saved = fingerprint.label
+        XCTAssertNotNil(saved.range(of: #"^[a-f0-9]{12}…[a-f0-9]{12}$"#, options: .regularExpression))
+        let suffix = app.descendants(matching: .any).matching(identifier: "pairedPhoneSuffix").firstMatch
+        XCTAssertNotNil(suffix.label.range(of: #"[a-f0-9]{6}$"#, options: .regularExpression))
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 4))
         bar.buttons["助手"].tap()
         XCTAssertTrue(banner.waitForExistence(timeout: 10))
         XCTAssertTrue(banner.label.contains("Poll Fast QA"))
@@ -75,6 +88,11 @@ final class NoticeUITests: XCTestCase {
         // A scheduled refresh may have already reconnected on slower simulators.
         if retry.exists { retry.tap() }
         XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+        bar.buttons["设备"].tap()
+        inspect.tap()
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 4))
+        XCTAssertEqual(fingerprint.label, saved)
+        app.buttons["关闭"].tap()
         bar.buttons["助手"].tap()
         XCTAssertTrue(banner.waitForExistence(timeout: 9))
         XCTAssertTrue(banner.label.contains("Poll Slow QA"))

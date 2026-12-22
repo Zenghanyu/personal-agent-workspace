@@ -40,7 +40,7 @@ struct PairDevice: View {
                     Section("核对设备") {
                         LabeledContent("名称", value: invite.name)
                         LabeledContent("地址", value: invite.endpoint.replacingOccurrences(of: "https://", with: ""))
-                        Text("指纹  \(invite.pin.prefix(12))…\(invite.pin.suffix(12))")
+                        Text("指纹  \(invite.address.displayedFingerprint)")
                             .font(.footnote.monospaced()).foregroundStyle(.secondary)
                     }
                     Section("这台 iPhone 将获得的权限") {

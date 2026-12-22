@@ -506,12 +506,50 @@ struct DevicesPage: View {
     }
 }
 
+private struct PairingIdentity: View {
+    let device: Device
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("设备", value: device.name)
+                    LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("证书指纹")
+                        Text(device.address.displayedFingerprint)
+                            .font(.callout.monospaced()).textSelection(.enabled)
+                            .accessibilityIdentifier("pairedFingerprint")
+                    }
+                    LabeledContent("手机标识末六位", value: device.pairedPhoneSuffix)
+                        .accessibilityIdentifier("pairedPhoneSuffix")
+                } footer: {
+                    Text("来自这台 iPhone 保存的配对，离线也能查看。在电脑端的「已配对的手机」中核对末六位。")
+                }
+                Section("恢复原连接") {
+                    if device.role == "host" || device.platform == "Linux" {
+                        Text("请在原主机上用原来的数据目录和启动方式恢复 Workspace 服务。")
+                    } else {
+                        Text("电脑端找到原配置时点「连接服务」。如果以前用过其他数据目录，在电脑端第 7 版点「打开原节点目录」，选择原文件夹。")
+                    }
+                    Text("核对设备名、地址和指纹。若不一致，先停止操作，保留现有配对。")
+                    Text("确认一致后启动原服务，回到设备详情点「重新连接」。")
+                }
+            }
+            .navigationTitle("核对原配对").navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { dismiss() } }
+        }
+    }
+}
+
 struct DevicePage: View {
     let device: Device
     @EnvironmentObject private var fleet: Fleet
     @Environment(\.dismiss) private var dismiss
     @State private var group = ""
     @State private var tags = ""
+    @State private var checkingIdentity = false
     @State private var confirming = false
     @State private var busy = false
     @State private var failure: String?
@@ -529,6 +567,8 @@ struct DevicePage: View {
                 }
                 LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
                     .textSelection(.enabled)
+                Button("核对原配对", systemImage: "checkmark.shield") { checkingIdentity = true }
+                    .accessibilityIdentifier("inspectPairing")
                 DeviceReconnect(device: device)
             }
             if let status = fleet.online[device.id] {
@@ -573,6 +613,7 @@ struct DevicePage: View {
         }
         .onDisappear { fleet.categorize(device, group: group, tags: tags) }
         .navigationTitle("设备详情").navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $checkingIdentity) { PairingIdentity(device: device) }
         .refreshable { await fleet.refresh(device) }
         .confirmationDialog("确认解除配对？", isPresented: $confirming, titleVisibility: .visible) {
             Button("撤销权限并移除", role: .destructive) { forget(local: false) }

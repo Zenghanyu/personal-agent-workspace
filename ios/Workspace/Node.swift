@@ -40,6 +40,9 @@ struct NodeAddress: Codable, Hashable, Sendable {
     let endpoint: String
     let pin: String
 
+    /// Matches the two groups shown on the desktop. TLS still checks the full pin.
+    var displayedFingerprint: String { "\(pin.prefix(12))…\(pin.suffix(12))" }
+
     func checkedURL() throws -> URL {
         guard let url = URL(string: endpoint), let host = url.host, let port = url.port,
               (1024...65535).contains(port), endpoint == "https://\(host):\(port)",
@@ -93,6 +96,7 @@ struct Device: Codable, Identifiable, Hashable, Sendable {
     var tags: [String] = []
 
     var credential: Credential { Credential(account: "paw:\(id):\(client)") }
+    var pairedPhoneSuffix: String { String(client.suffix(6)) }
     var label: String {
         switch role {
         case "host": "智能体主机"
