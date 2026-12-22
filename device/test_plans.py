@@ -218,6 +218,16 @@ class PlanTests(unittest.TestCase):
             self.assertEqual(self.control("resume")["phase"], "running")
             self.assertEqual(self.pulse(0), "start")
 
+    def test_unfinished_plans_remain_in_view_ahead_of_newer_history(self):
+        self.create()
+        for _ in range(2):
+            second, _ = graph([self.target] * 2, [[], [0]])
+            self.assertEqual(self.client.post("/api/plans", json=second).status_code, 200)
+            url = "/api/plans/" + second["id"] + "/control"
+            self.assertEqual(self.client.post(url, json={"operation": "cancel"}).status_code, 200)
+        (active,) = self.client.get("/api/plans?limit=1").json()
+        self.assertEqual(active["id"], self.plan["id"])
+
     def test_worker_executes_only_after_explicit_activation(self):
         expiry = self.create()["expires"]
         engine = self.app.state.engine

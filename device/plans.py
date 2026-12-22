@@ -349,7 +349,9 @@ class Board:
             if key:
                 return self.show(db, self.get(db, owner, key))
             rows = db.execute(
-                "SELECT * FROM plans WHERE owner=? ORDER BY created DESC LIMIT ?", (owner, limit)
+                """SELECT * FROM plans WHERE owner=?
+                   ORDER BY phase IN ('completed','cancelled','expired'),created DESC LIMIT ?""",
+                (owner, limit),
             ).fetchall()
             return [self.show(db, row) for row in rows]
 
