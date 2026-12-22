@@ -7,12 +7,14 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from . import execution
 from .access import authenticated, capabilities
 from .jobs import ACTIVE, Jobs, public
 from .reviews import Reviews
+from .task_files import GRANTS as OUTPUT_GRANTS
+from .task_files import TaskFiles
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -28,6 +30,7 @@ class Submission(BaseModel):
     mode: Literal["autonomous", "assisted", "custom"] = "autonomous"
     automatic: list[Literal["chat", "resume"]] = Field(default_factory=list, max_length=2)
     intent: Literal["auto", "chat"] = "auto"
+    collect: StrictBool = False
 
     @field_validator("prompt")
     @classmethod
@@ -65,6 +68,7 @@ async def route(body: Routing, client=Depends(authenticated)):
 class Engine:
     def __init__(self, store, settings, catalog):
         self.jobs = Jobs(store)
+        self.outputs = TaskFiles(store, settings)
         self.reviews = Reviews(store, settings)
         self.settings = settings
         self.catalog = catalog
@@ -116,6 +120,9 @@ class Engine:
 
     async def submit(self, client, request):
         body = request.model_dump(mode="json")
+        if not request.collect:
+            # Replays from earlier app versions retain their original fingerprint.
+            del body["collect"]
         owner = client["id"]
         existing = self.jobs.existing(owner, body)
         if existing:
@@ -124,6 +131,8 @@ class Engine:
             raise HTTPException(403, "project_not_granted")
         if request.intent == "chat" and request.ref:
             raise HTTPException(422, "invalid_intent")
+        if request.collect and not OUTPUT_GRANTS.issubset(client["grants"]):
+            raise HTTPException(403, "file_permission_required")
         snapshot = await self.catalog.snapshot(client["grants"]) if request.intent == "auto" else []
         try:
             plan = await execution.ruby(
@@ -134,6 +143,8 @@ class Engine:
         if plan["action"] == "blocked":
             raise HTTPException(403 if plan["reason"] == "not_granted" else 409, plan["reason"])
         action = plan["action"]
+        if request.collect and action != "resume":
+            raise HTTPException(422, "requires_session")
         if action not in ("chat", "resume") or action not in client["grants"]:
             raise HTTPException(403, "not_granted")
         session = None
@@ -193,6 +204,7 @@ class Engine:
         if not current.public(True, ref in self.catalog.active)["resumable"]:
             raise execution.ExecutionError("session_busy")
         self.catalog.active.add(ref)
+        slot = None
         try:
 
             async def ask(prompt, timeout=300):
@@ -207,10 +219,24 @@ class Engine:
                     timeout=timeout,
                 )
 
-            return await execution.resume(
-                current, job["prompt"], ask=ask, progress=progress, activity=activity
+            if job.get("output") == "requested":
+                try:
+                    slot = self.outputs.allocate(job)
+                except OSError:
+                    pass
+            result = await execution.resume(
+                current,
+                job["prompt"],
+                ask=ask,
+                progress=progress,
+                activity=activity,
+                delivery=self.outputs.root / slot.folder if slot else None,
             )
+            if job.get("output") == "requested":
+                await asyncio.to_thread(self.outputs.finish, job, current.tool, slot)
+            return result
         finally:
+            self.outputs.discard_empty(slot)
             self.catalog.active.discard(ref)
             self.catalog.scanned = 0
 

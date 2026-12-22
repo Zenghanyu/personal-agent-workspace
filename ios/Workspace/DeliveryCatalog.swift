@@ -70,6 +70,10 @@ extension Fleet {
             do {
                 let files = try await Node(device).deliveries()
                 guard !Task.isCancelled, canReadFiles(device) else { return false }
+                if files.contains(where: { $0.job != nil }) {
+                    guard let current = devices.first(where: { $0.client == client }),
+                          current.hasTaskFileGrants else { throw NodeError.reply }
+                }
                 let index = DeliveryCatalog(files: files, checked: Date())
                 let previous = deliveries[client]
                 let notice = index.arrival(since: previous, on: device)

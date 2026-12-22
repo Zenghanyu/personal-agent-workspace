@@ -30,6 +30,10 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
     let started: Double?
     let tokens: Int?
     var steps: [TaskStep]? = nil
+    var output: String? = nil
+    var publishedFiles: Bool {
+        state == "completed" && action == "resume" && (output == "ready" || output == "partial")
+    }
     var active: Bool { ["waiting", "queued", "running"].contains(state) }
     var title: String {
         switch state {
@@ -111,7 +115,7 @@ extension WorkItem {
         let approval = action == "resume" || self.mode == "assisted"
         return Submission(thread: thread, prompt: prompt, ref: ref, mode: approval ? .assisted : mode,
                           automatic: automaticChat && action == "chat" && !approval ? ["chat"] : [],
-                          project: project)
+                          project: project, collect: action == "resume" && output != nil)
     }
 }
 
@@ -122,10 +126,11 @@ struct Submission: Encodable, Sendable {
     let mode: Autonomy
     let automatic: [String]
     var project: String? = nil
+    var collect = false
     var intent: String { ref == nil ? "chat" : "auto" }
 
     func encode(to encoder: Encoder) throws {
-        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project }
+        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project, collect }
         var values = encoder.container(keyedBy: Keys.self)
         try values.encode(id, forKey: .id)
         try values.encode(thread, forKey: .thread)
@@ -135,6 +140,7 @@ struct Submission: Encodable, Sendable {
         try values.encode(mode, forKey: .mode)
         try values.encode(automatic, forKey: .automatic)
         try values.encode(intent, forKey: .intent)
+        if collect && ref != nil { try values.encode(true, forKey: .collect) }
     }
 }
 
@@ -174,6 +180,8 @@ struct WorkFailure: LocalizedError {
         case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
         case "host_missing": "请先添加已开启助手对话权限的智能体主机。"
         case "device_missing": "原设备当前不可用，请先检查设备连接。"
+        case "file_permission_required": "任务交付需要文件和会话接续权限。请刷新设备状态后再试。"
+        case "requires_session": "请选择可以接续的电脑会话。"
         case "tool_failed": "工作工具未能接续，请在电脑上核对登录状态和项目权限。"
         case "tool_protocol": "工具交互接口未能完成请求，请在电脑上确认版本和会话状态。"
         case "tool_unavailable": "设备上找不到对应的 Agent 命令。"

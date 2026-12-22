@@ -5,6 +5,15 @@ struct Delivery: Identifiable, Codable, Hashable, Sendable {
     let id, name, sha256: String
     let size: Int64
     let modified: TimeInterval
+    var job: String? = nil
+    var project: String? = nil
+    var tool: String? = nil
+    var published: TimeInterval? = nil
+
+    var origin: String? {
+        guard let project, let tool else { return nil }
+        return project + " · " + tool
+    }
 
     var byteLabel: String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
 
@@ -23,6 +32,13 @@ struct Delivery: Identifiable, Codable, Hashable, Sendable {
               !name.hasPrefix("."), name.utf8.count <= 240,
               name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:"))) == nil
         else { throw NodeError.reply }
+        if job != nil || project != nil || tool != nil || published != nil {
+            guard let job, UUID(uuidString: job)?.uuidString.lowercased() == job,
+                  let project, !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  project.utf8.count <= 1024, project.rangeOfCharacter(from: .controlCharacters) == nil,
+                  let tool, ["Codex App", "Codex CLI", "Claude Code", "OMP", "DeepSeek Harness"].contains(tool),
+                  let published, published.isFinite, published > 0 else { throw NodeError.reply }
+        }
     }
 }
 
@@ -128,7 +144,9 @@ actor Downloads {
 
     func fetch(_ file: Delivery, device: Device, progress: @Sendable (Int64) async -> Void) async throws -> URL {
         try file.validate()
-        guard device.grants.contains("files") else { throw NodeError.forbidden }
+        guard device.grants.contains("files"), file.job == nil || device.hasTaskFileGrants else {
+            throw NodeError.forbidden
+        }
         let directory = directory(file, device: device)
         guard inFlight.insert(directory).inserted else { throw TransferError.inProgress }
         defer { inFlight.remove(directory) }

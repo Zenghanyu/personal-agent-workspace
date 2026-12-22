@@ -16,7 +16,9 @@ struct DeliveryPage: View {
     @State private var draft: UploadDraft?
 
     private var filtered: [Delivery] {
-        query.isEmpty ? files : files.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        query.isEmpty ? files : files.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.origin?.localizedCaseInsensitiveContains(query) == true
+        }
     }
 
     var body: some View {
@@ -42,10 +44,13 @@ struct DeliveryPage: View {
                                 FileBadge(file: file)
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(file.name).font(.body.weight(.medium)).lineLimit(2)
+                                    if let source = file.origin {
+                                        Text(source).font(.caption).foregroundStyle(.indigo).lineLimit(1)
+                                    }
                                     HStack(spacing: 6) {
                                         Text(file.byteLabel)
                                         Text("·")
-                                        Text(Date(timeIntervalSince1970: file.modified), style: .relative)
+                                        Text(Date(timeIntervalSince1970: file.published ?? file.modified), style: .relative)
                                     }.font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -75,7 +80,7 @@ struct DeliveryPage: View {
             catch { failure = error.localizedDescription }
         }
         .sheet(item: $draft, onDismiss: { Task { await reload() } }) { UploadPage(draft: $0) }
-        .searchable(text: $query, prompt: "搜索文件名")
+        .searchable(text: $query, prompt: "搜索文件、项目或工具")
         .refreshable { await reload() }
         .task { await reload() }
     }
@@ -105,7 +110,7 @@ private struct LocalCopyMark: View {
     }
 }
 
-private struct FileBadge: View {
+struct FileBadge: View {
     let file: Delivery
     var symbol: String {
         let ext = (file.name as NSString).pathExtension
@@ -131,7 +136,9 @@ struct DeliveryDetail: View {
     @EnvironmentObject private var fleet: Fleet
 
     var body: some View {
-        if !fleet.canReadFiles(device) {
+        if !fleet.canReadFiles(device) || (file.job != nil && !fleet.devices.contains {
+            $0.client == device.client && $0.hasTaskFileGrants
+        }) {
             ContentUnavailableView("文件权限已撤销", systemImage: "lock")
         } else if let list = fleet.deliveries[device.client], !list.files.contains(where: { $0.id == file.id }) {
             ContentUnavailableView("该版本已移除", systemImage: "doc.badge.ellipsis",
@@ -206,6 +213,18 @@ private struct VerifiedDelivery: View {
             }
             Section("文件信息") {
                 LabeledContent("来源设备", value: device.name)
+                if let job = file.job, let project = file.project, let tool = file.tool {
+                    LabeledContent("项目", value: project)
+                        .accessibilityIdentifier("deliveryProject")
+                    LabeledContent("执行工具", value: tool)
+                        .accessibilityIdentifier("deliveryTool")
+                    LabeledContent("来源任务", value: String(job.prefix(8)))
+                    if let date = file.published {
+                        LabeledContent("交付时间") {
+                            Text(Date(timeIntervalSince1970: date), format: .dateTime.year().month().day().hour().minute())
+                        }
+                    }
+                }
                 LabeledContent("修改时间") {
                     Text(Date(timeIntervalSince1970: file.modified), format: .dateTime.year().month().day().hour().minute())
                 }

@@ -203,10 +203,10 @@ async def chat(settings, client, thread, prompt, progress=None, activity=None):
         raise ExecutionError("gateway_failed") from exc
 
 
-async def resume(session, prompt, *, ask, progress=None, activity=None):
+async def resume(session, prompt, *, ask, progress=None, activity=None, delivery=None):
     from . import interactive
     from .sessions import OPAQUE_ID
 
     if not session.executable or not OPAQUE_ID.fullmatch(session.identifier):
         raise ExecutionError("tool_unavailable")
-    return await interactive.resume(session, prompt, ask, progress, activity)
+    return await interactive.resume(session, prompt, ask, progress, activity, delivery=delivery)

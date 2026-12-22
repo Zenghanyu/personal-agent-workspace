@@ -170,6 +170,7 @@ struct AssistantRequestPanel: View {
                         Text(verbatim: job.item.prompt).foregroundStyle(.secondary)
                         Divider()
                         if let reply = job.item.result { Text(verbatim: reply).textSelection(.enabled) }
+                        TaskDeliveries(item: job.item, device: job.device)
                         if let code = job.item.error {
                             Text(WorkFailure(code: code).localizedDescription).foregroundStyle(.red)
                         }
@@ -221,6 +222,7 @@ struct AssistantRequestPanel: View {
                 Text(fleet.agentName(job) + " · 等你确认后开始").foregroundStyle(.secondary)
                 Divider()
                 Text(verbatim: job.item.prompt).textSelection(.enabled)
+                if job.item.output == "requested" { DeliveryConsent() }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }

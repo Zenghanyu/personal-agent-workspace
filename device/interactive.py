@@ -397,8 +397,18 @@ def adapter(session):
     raise ExecutionError("tool_unavailable")
 
 
-async def resume(session, prompt, ask, progress=None, activity=None):
+async def resume(session, prompt, ask, progress=None, activity=None, *, delivery=None):
     handler, args = adapter(session)
+    environment = {**os.environ, "PAW_MANAGED_SESSION": "1"}
+    environment.pop("PAW_DELIVERY_DIR", None)
+    if delivery is not None:
+        environment["PAW_DELIVERY_DIR"] = str(delivery)
+        prompt += (
+            "\n\n[Workspace 手机交付] 仅当用户要求生成成品时，请将本次任务的最终成品另存一份到"
+            "环境变量 PAW_DELIVERY_DIR 指向的目录顶层，供发起任务的手机接收。"
+            "不要复制项目目录、凭据、链接或中间文件。无需交付时保持目录为空。"
+            "沿用原有权限，无法写入时请说明。回复中只需给出文件名，不要包含该目录路径。"
+        )
     try:
         proc = await asyncio.create_subprocess_exec(
             session.executable,
@@ -407,7 +417,7 @@ async def resume(session, prompt, ask, progress=None, activity=None):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
             limit=8 * 1024**2,
-            env={**os.environ, "PAW_MANAGED_SESSION": "1"},
+            env=environment,
             cwd=session.cwd,
             start_new_session=os.name == "posix",
         )

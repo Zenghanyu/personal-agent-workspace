@@ -123,15 +123,15 @@ final class Fleet: ObservableObject {
         if conversation.deviceID == device.id { conversation = Conversation() }
     }
 
-    func refresh() async {
+    func refresh(waitForFiles: Bool = true) async {
         await withTaskGroup(of: Void.self) { group in
             for device in devices {
-                group.addTask { await self.refresh(device) }
+                group.addTask { await self.refresh(device, waitForFiles: waitForFiles) }
             }
         }
     }
 
-    func refresh(_ device: Device) async {
+    func refresh(_ device: Device, waitForFiles: Bool = true) async {
         guard refreshing.insert(device.id).inserted else { return }
         defer { refreshing.remove(device.id) }
         do {
@@ -149,6 +149,10 @@ final class Fleet: ObservableObject {
                 save(updated)
             }
             if status.grants.contains("files") {
+                if device.hasTaskFileGrants && !status.hasTaskFileGrants {
+                    await invalidateFiles(device)
+                    guard devices.contains(where: { $0.client == device.client }) else { return }
+                }
                 blockedFiles.remove(device.client)
             } else if device.grants.contains("files") || deliveries[device.client] != nil {
                 await invalidateFiles(device)
@@ -164,10 +168,15 @@ final class Fleet: ObservableObject {
                 catalogs.removeValue(forKey: device.id)
             }
             if let jobs = try? await node.jobs(), devices.contains(where: { $0.client == device.client }) {
+                if let past = history[device.id],
+                   jobs.contains(where: { job in
+                       job.publishedFiles && !past.contains { $0.id == job.id && $0.publishedFiles }
+                   }) { nextFileCheck[device.client] = nil }
                 history[device.id] = jobs
             }
             if let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
-                await synchronizeFiles(live)
+                if waitForFiles { await synchronizeFiles(live) }
+                else { Task { await synchronizeFiles(live) } }
             }
         } catch {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
@@ -245,7 +254,7 @@ final class Fleet: ObservableObject {
             await restoreFiles(device)
         }
         while !Task.isCancelled {
-            await refresh()
+            await refresh(waitForFiles: false)
             let delay = jobs.contains { $0.item.active } ? 4 : 15
             do { try await Task.sleep(for: .seconds(delay)) } catch { break }
         }
@@ -253,6 +262,7 @@ final class Fleet: ObservableObject {
 
     func record(_ item: WorkItem, on device: Device) {
         guard devices.contains(where: { $0.client == device.client }) else { return }
+        if item.publishedFiles { nextFileCheck[device.client] = nil }
         history[device.id] = [item] + (history[device.id] ?? []).filter { $0.id != item.id }
     }
 }

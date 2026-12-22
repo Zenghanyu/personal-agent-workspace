@@ -32,8 +32,8 @@ def fingerprint(info):
 
 
 @contextmanager
-def root_fd(root: Path):
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def root_fd(root: Path, *, parent=None):
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
     try:
         info = os.fstat(fd)
         if info.st_mode & 0o077 or info.st_uid != os.geteuid():
@@ -83,8 +83,10 @@ class Deliveries:
         self.items = {}
 
     @staticmethod
-    def inspect(fd, name, cached):
+    def inspect(fd, name, cached, *, max_bytes=None):
         with entry(fd, name) as (stream, info):
+            if max_bytes is not None and info.st_size > max_bytes:
+                raise ValueError("size_limit")
             key = fingerprint(info)
             if cached and cached.version == key:
                 return cached
@@ -114,10 +116,18 @@ class Deliveries:
         item = self.items.get(identifier)
         if item is None:
             raise HTTPException(404, "file_missing")
+        try:
+            with root_fd(self.root) as directory:
+                return self.read_chunk(directory, item, offset, length)
+        except OSError as exc:
+            raise HTTPException(409, "file_changed") from exc
+
+    @staticmethod
+    def read_chunk(directory, item, offset, length):
         if offset > item.size or (offset == item.size and item.size > 0):
             raise HTTPException(416, "range_invalid")
         try:
-            with root_fd(self.root) as directory, entry(directory, item.name) as (stream, info):
+            with entry(directory, item.name) as (stream, info):
                 if fingerprint(info) != item.version:
                     raise HTTPException(409, "file_changed")
                 stream.seek(offset)
@@ -134,7 +144,10 @@ class Deliveries:
 @router.get("/api/files")
 def index(request: Request, client=Depends(read)):
     try:
-        return [item.public() for item in request.app.state.deliveries.refresh()]
+        state = request.app.state
+        sources = [item.public() for item in state.deliveries.refresh()]
+        sources.extend(state.engine.outputs.list_for(client))
+        return sorted(sources, key=lambda item: (-item.get("published", item["modified"]), item["name"]))
     except OSError as exc:
         raise HTTPException(503, "delivery_directory_unavailable") from exc
 
@@ -147,7 +160,11 @@ def fetch(
     length: int = Query(default=CHUNK, ge=1, le=CHUNK),
     client=Depends(read),
 ):
-    item, data = request.app.state.deliveries.download(identifier, offset, length)
+    state = request.app.state
+    if identifier in state.deliveries.items:
+        item, data = state.deliveries.download(identifier, offset, length)
+    else:
+        item, data = state.engine.outputs.download(client, identifier, offset, length)
     return Response(
         data,
         headers={

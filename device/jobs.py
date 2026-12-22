@@ -69,6 +69,10 @@ class Jobs:
                     PRIMARY KEY(owner,item,seq)
                 );
                 CREATE INDEX IF NOT EXISTS event_history ON events(owner,seq);
+                CREATE TABLE IF NOT EXISTS job_outputs (
+                    owner TEXT NOT NULL, item TEXT NOT NULL, state TEXT NOT NULL,
+                    PRIMARY KEY(owner,item)
+                );
             """)
 
     @staticmethod
@@ -84,6 +88,7 @@ class Jobs:
             if row is not None:
                 result = dict(row)
                 self.attach_steps(db, owner, [result])
+                self.attach_outputs(db, owner, [result])
                 return result
         raise HTTPException(404, "task_not_found")
 
@@ -124,6 +129,8 @@ class Jobs:
                         now,
                     ),
                 )
+                if body.get("collect") and plan["action"] == "resume":
+                    db.execute("INSERT INTO job_outputs VALUES(?,?,'requested')", (owner, identifier))
                 self.event(db, owner, identifier, state)
         except sqlite3.IntegrityError as exc:
             previous = self.existing(owner, body)
@@ -131,6 +138,16 @@ class Jobs:
                 return previous
             raise HTTPException(409, "writer_busy") from exc
         return self.get(owner, identifier)
+
+    @staticmethod
+    def attach_outputs(db, owner, items):
+        if not items:
+            return
+        targets = {row["id"]: row for row in items}
+        query = f"""SELECT item,state FROM job_outputs
+                    WHERE owner=? AND item IN ({",".join("?" for _ in targets)})"""
+        for item, state in db.execute(query, (owner, *targets)):
+            targets[item]["output"] = state
 
     @staticmethod
     def attach_steps(db, owner, items):
@@ -205,6 +222,7 @@ class Jobs:
                 (owner, thread, thread, before, limit),
             )
             result = [public(r, include_text=thread is not None) for r in rows]
+            self.attach_outputs(db, owner, result)
             if thread is not None:
                 self.attach_steps(db, owner, result)
             return result

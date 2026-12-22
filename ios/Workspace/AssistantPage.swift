@@ -33,6 +33,7 @@ struct AssistantPage: View {
     @AppStorage("mode") private var mode: Autonomy = .autonomous
     @AppStorage("automaticChat") private var automaticChat = true
     @AppStorage("automaticResume") private var automaticResume = false
+    @AppStorage("workspace.collectTaskFiles") private var collectTaskFiles = true
 
     private var conversation: Conversation { fleet.conversation }
     private var target: Device? { fleet.devices.first { $0.id == conversation.deviceID } ?? fleet.host }
@@ -142,7 +143,7 @@ struct AssistantPage: View {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if messages.isEmpty && pending == nil && !sending { welcome }
                     ForEach(messages) { item in
-                        MessagePair(item: item, device: target?.name ?? "",
+                        MessagePair(item: item, device: target,
                                     canRegenerate: !busy && pending == nil && !running,
                                     regenerate: { Task { await send(again: item) } },
                                     update: { approve in Task { await update(item, approve: approve) } })
@@ -257,6 +258,11 @@ struct AssistantPage: View {
                     Picker("执行模式", selection: $mode) {
                         ForEach(Autonomy.allCases) { Text($0.title).tag($0) }
                     }
+                    if fleet.devices.contains(where: { fleet.supportsTaskFiles(on: $0) }) {
+                        Section("接续已授权的电脑会话时") {
+                            Toggle("接收任务成品", systemImage: "tray.and.arrow.down", isOn: $collectTaskFiles)
+                        }
+                    }
                 } label: {
                     Label(mode.title, systemImage: "chevron.up.chevron.down")
                 }
@@ -286,6 +292,10 @@ struct AssistantPage: View {
             let node = try Node(device)
             let list = try await node.jobs(thread: thread.thread)
             guard thread == conversation, !Task.isCancelled else { return }
+            if let latest = list.first, latest.publishedFiles,
+               latest.id == messages.last?.id, messages.last?.active == true {
+                fleet.record(latest, on: device)
+            }
             messages = Array(list.reversed())
             if let pending, list.contains(where: { $0.id == pending.submission.id }) {
                 self.pending = nil
@@ -319,8 +329,9 @@ struct AssistantPage: View {
             if let original {
                 guard pending == nil, let target, target.id == prior.deviceID,
                       messages.contains(original),
-                      let submission = original.regenerate(in: prior, mode: mode, automaticChat: automaticChat)
+                      var submission = original.regenerate(in: prior, mode: mode, automaticChat: automaticChat)
                 else { return }
+                submission.collect = submission.collect && collectTaskFiles && fleet.supportsTaskFiles(on: target)
                 turn = PendingTurn(submission: submission, client: target.client, regeneration: true)
             } else if let pending {
                 // Retry transport failures with the original idempotency key.
@@ -334,7 +345,8 @@ struct AssistantPage: View {
                 fleet.conversation = next
                 let automatic = [automaticChat ? "chat" : nil, automaticResume ? "resume" : nil].compactMap { $0 }
                 let submission = Submission(thread: next.thread, prompt: text, ref: next.ref,
-                                            mode: mode, automatic: automatic)
+                                            mode: mode, automatic: automatic,
+                                            collect: next.ref != nil && collectTaskFiles && fleet.supportsTaskFiles(on: device))
                 turn = PendingTurn(submission: submission, client: device.client, regeneration: false)
                 if text == prompt { draft = "" }
             }
@@ -401,7 +413,7 @@ struct PromptBubble: View {
 
 struct MessagePair: View {
     let item: WorkItem
-    let device: String
+    let device: Device?
     let canRegenerate: Bool
     let regenerate: () -> Void
     let update: (Bool) -> Void
@@ -410,12 +422,15 @@ struct MessagePair: View {
         VStack(alignment: .leading, spacing: 12) {
             PromptBubble(text: item.prompt)
             VStack(alignment: .leading, spacing: 4) {
-                TaskTimeline(item: item, device: device)
+                TaskTimeline(item: item, device: device?.name ?? "")
                 if let reply = item.result, !reply.isEmpty {
                     Text(verbatim: reply).textSelection(.enabled).lineSpacing(4)
                         .accessibilityIdentifier("replyText")
                 }
                 if item.state == "completed" {
+                    if let device {
+                        TaskDeliveries(item: item, device: device)
+                    }
                     ReplyFooter(reply: item.result ?? "", summary: item.summary,
                                 canRegenerate: canRegenerate, regenerate: regenerate)
                 }
@@ -423,6 +438,7 @@ struct MessagePair: View {
                     Text(WorkFailure(code: error).localizedDescription).foregroundStyle(.secondary)
                 }
                 if item.state == "waiting" {
+                    if item.output == "requested" { DeliveryConsent() }
                     HStack {
                         Button("确认执行") { update(true) }.buttonStyle(.borderedProminent)
                         Button("取消任务", role: .destructive) { update(false) }.buttonStyle(.bordered)

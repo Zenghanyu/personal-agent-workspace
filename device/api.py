@@ -130,6 +130,7 @@ def create_app(home: Path, settings: Settings):
             freeBytes=disk.free,
             uptime=time.time() - psutil.boot_time(),
             projects=sorted(settings.projects),
+            taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             **app.state.push.status(client),
         )
 
