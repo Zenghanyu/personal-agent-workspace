@@ -2,6 +2,16 @@
 
 ## 当前进度
 
+### 桌面第 8 版与 VPS 更新
+
+- 节点 `9a29a7b` 在排队步骤准备执行时再次向指定的协调节点核实状态。断联时保持排队，已取消的计划不会因为迟到的批准而继续。执行步骤的电脑也需要更新。详见[多设备协作](coordination.md)。
+- 在 Mac 和 VPS 的临时节点上通过 Tailscale 联调。用程序模拟手机提交计划，执行端调用 OMP，下一步经 OpenClaw 调用 DeepSeek。测试中断的是临时协调服务。恢复后两步各执行一次，另一次测试中取消的计划没有执行。文件测试模拟首段回执丢失，接收端重启后续传，下载的 1,048,691 字节与原件一致，另一配对无法读取。
+- 常用 VPS 已更新并保留原有配对、授权和 Bark 设置。更新过程中用第 25 版 iPhone 读取过 VPS 状态、偏好和用量。最终版本核对了服务进程、证书和未认证请求被拒绝。Mac 原节点尚未恢复监听，以上跨设备测试没有使用日常 Mac 配对。
+- macOS 两个 Python 版本各通过 224 项、跳过 6 项。Linux 通过 222 项、跳过 8 项，Ruby 通过 11 项。[Windows 打包和 PowerShell 验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51186943292)通过。
+- [Linux 安装](#在-linux-vps-上保持节点在线)在 VPS 临时用户目录中验证到生成服务文件和单次对话邀请。测试使用回环服务验证冷启动，未替换系统中已有的服务。另在 macOS 和 Linux 各通过 5 项检查，涵盖证书不符、证书丢失、节点离线和未配对访问。
+
+### 第 25 版装机
+
 第 25 版已从第 23 版直接覆盖更新到 iPhone 15，包含第 24 版的离线核对。现在可以[查看最近回复后选中原会话](session-replies.md#看完答复后接着工作)。从回复页接续或发起会话任务时请求即时刷新，日常轮询仍可复用会话列表。电脑端需要更新到支持 `GET /api/sessions?fresh=true` 的版本才能跳过 4 秒缓存。旧节点仍可返回缓存内的记录。
 
 - 真机 40 项通过。沿用原个人签名，安装前后两份配对、地址、证书指纹和权限相同。手机读取了两份钥匙串凭据，用原配对核验 VPS 身份、偏好和 7 天用量。VPS 报告 Bark 已启用且未暂停。未发送通知或执行真实任务。Mac 原节点仍未监听，本次未更新日常 Mac 和 VPS 的服务，也未添加查看回复的权限。
@@ -237,10 +247,32 @@ python -m device set-grants CLIENT_ID --grants sessions,resume,terminal,files,up
 
 `files` 可读专用交付目录，`upload` 允许向该目录写入文件。`screen` 允许观看整个显示器。移除终端权限会结束这个配对名下的终端，包括已断开连接的会话。仅保留设备状态可传入 `--grants none`。手机遗失时直接用 `revoke` 撤销配对。
 
+## 在 Linux VPS 上保持节点在线
+
+适用于使用 systemd 用户服务的全新主机。先按照[节点运行与授权](#节点运行与授权)准备 Python、Ruby、Tailscale 和 OpenClaw 网关，跳过那里的手动初始化和启动命令。Python 需要自带 `venv` 和 `ensurepip`，缺少时也可使用已安装的 `uv`。以运行网关的普通用户在仓库根目录执行。以下配置从当前 Git 提交部署服务，不启用交互终端或项目接续。
+
+```bash
+bash deploy/install-linux.sh
+```
+
+[安装脚本](../deploy/install-linux.sh)检查旧数据、服务和依赖，遇到已有节点就停止。脚本启用[用户服务](../deploy/paw.service)后，核对节点证书，并检查未带配对凭据的请求是否被拒绝。后续可在 `~/.local/share/paw/current` 下用 `"$HOME/.local/share/paw/venv/bin/python" -m deploy.check_node` 复查。此检查不会发送聊天请求。若安装中途失败，先检查报错和已经创建的目录，不要删除或重建原身份。
+
+需要在 SSH 退出后继续运行时，检查是否显示 `Linger=yes`。若为 `no`，由有权限的用户运行 `loginctl enable-linger "$(id -un)"`。此设置适用于该用户的全部用户服务。模板中的 `After` 只安排启动顺序，OpenClaw 网关需自行设置开机启动。服务异常退出后等待 15 秒重试。若反复重启，用 `journalctl --user -u paw.service -n 30` 在本机查看原因。
+
+在私密终端生成一次性邀请。用 iPhone 扫码，核对节点身份并发一条测试消息，再断开 SSH 复测。
+
+```sh
+cd "$HOME/.local/share/paw/current"
+"$HOME/.local/share/paw/venv/bin/python" -m device invite --grants chat
+```
+
+已有节点升级时不要再次初始化。先等任务和终端结束，停用服务并备份整个 `~/.paw`，包括身份文件、数据库与交付目录。将新代码解包到另一个版本目录，核对虚拟环境依赖后切换 `current` 链接，重启服务并用原配对复测。保留旧代码和备份直到核验通过。若要关闭服务并取消自启动，运行 `systemctl --user disable --now paw.service`，原配对数据会保留。
+
 ## 复现检查
 
 ```sh
 python -m unittest discover -s device -v
+python -m unittest discover -s deploy -v
 ruby core/test_planner.rb
 ruby core/test_coordination.rb
 xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace \

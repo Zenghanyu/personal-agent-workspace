@@ -1,0 +1,17 @@
+[Unit]
+Description=Workspace personal agent node
+After=openclaw-gateway.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+UMask=0077
+WorkingDirectory=%h/.local/share/paw/current
+ExecStart=%h/.local/share/paw/venv/bin/python -m device serve
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
