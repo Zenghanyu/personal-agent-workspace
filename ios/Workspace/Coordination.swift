@@ -50,17 +50,30 @@ struct PlanReceipt: Identifiable, Sendable {
 
 extension Fleet {
     func showPlan(on host: Device, id: String, uncertain: Bool, fromNotice: Bool = false) {
-        guard devices.contains(where: { $0.client == host.client }) else { return }
+        guard chatHosts.contains(where: { $0.client == host.client && $0.address == host.address }) else { return }
+        planBrowserClient = host.client
         planReceipt = PlanReceipt(client: host.client, id: id, uncertain: uncertain, fromNotice: fromNotice)
         displaySessions = false
         activityTab = 3
         selection = 3
     }
 
-    var coordinator: Device? {
-        guard let host, online[host.id]?.planHost == true else { return nil }
-        return host
+    // Opening a previous host's plan never changes the destination for new work.
+    var planBrowserHost: Device? {
+        guard let client = planBrowserClient else { return host }
+        return chatHosts.first { $0.client == client }
     }
+
+    func activeCoordinator(_ device: Device?) -> Device? {
+        guard let device, let current = chatHosts.first(where: {
+            $0.id == device.id && $0.client == device.client && $0.address == device.address
+        }), let status = online[device.id], status.planHost == true, status.grants.contains("chat")
+        else { return nil }
+        return current
+    }
+
+    var coordinator: Device? { activeCoordinator(host) }
+    var planBrowserCoordinator: Device? { activeCoordinator(planBrowserHost) }
 
     func planTargets(on host: Device) -> [PlanTarget] {
         let marker = host.cacheMarker

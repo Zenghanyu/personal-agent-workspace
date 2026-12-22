@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct HostBinding: Codable, Equatable {
+    let id, client: String
+    let address: NodeAddress
+
+    init(_ device: Device) {
+        id = device.id
+        client = device.client
+        address = device.address
+    }
+}
+
 @MainActor
 final class Fleet: ObservableObject {
     @Published private(set) var devices: [Device] = []
@@ -11,6 +22,7 @@ final class Fleet: ObservableObject {
     @Published private(set) var executionRules = ExecutionRules()
     @Published var activityTab = 0
     @Published var planReceipt: PlanReceipt?
+    @Published var planBrowserClient: String?
     @Published var request: RequestRoute?
     @Published var receipt: AssistantReceipt?
     @Published var alertedDevice: Device?
@@ -42,6 +54,8 @@ final class Fleet: ObservableObject {
     private let defaults: UserDefaults
     private var refreshing = Set<String>()
     private static let key = "workspace.pairedDevices.v1"
+    private static let hostKey = "workspace.assistantHost.v1"
+    @Published private var preferredHost: HostBinding?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -57,6 +71,10 @@ final class Fleet: ObservableObject {
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
             devices = saved
         }
+        if let data = defaults.data(forKey: Self.hostKey) {
+            preferredHost = try? JSONDecoder().decode(HostBinding.self, from: data)
+        }
+        rememberFirstHost()
         if let data = defaults.data(forKey: "workspace.currentThread"),
            let last = try? JSONDecoder().decode(Conversation.self, from: data),
            devices.contains(where: { $0.id == last.deviceID && last.canRead(with: $0.grants) }) {
@@ -64,8 +82,35 @@ final class Fleet: ObservableObject {
         }
     }
 
-    var host: Device? {
-        devices.first { $0.role == "host" && $0.grants.contains("chat") }
+    var hosts: [Device] { devices.filter { $0.role == "host" } }
+    var chatHosts: [Device] { hosts.filter { $0.grants.contains("chat") } }
+    var host: Device? { chatHosts.first { HostBinding($0) == preferredHost } }
+
+    // Upgrade existing phones once, using the same host as before. Losing a
+    // grant, losing connectivity or reordering devices must never move a chat.
+    private func rememberFirstHost() {
+        guard defaults.object(forKey: Self.hostKey) == nil, let first = chatHosts.first else { return }
+        storeHost(first)
+    }
+
+    private func storeHost(_ device: Device) {
+        let binding = HostBinding(device)
+        guard let data = try? JSONEncoder().encode(binding) else { return }
+        defaults.set(data, forKey: Self.hostKey)
+        preferredHost = binding
+    }
+
+    func chooseHost(_ candidate: Device) async throws {
+        let binding = HostBinding(candidate)
+        guard chatHosts.contains(where: { HostBinding($0) == binding }) else { throw NodeError.forbidden }
+        let previous = preferredHost
+        try await verifyConnection(to: candidate)
+        try Task.checkCancellation()
+        guard previous == preferredHost, let current = chatHosts.first(where: { HostBinding($0) == binding }),
+              let status = online[current.id], status.role == "host", status.grants.contains("chat")
+        else { throw NodeError.grantsChanged }
+        storeHost(current)
+        if planReceipt == nil { planBrowserClient = nil }
     }
 
     func changeRules(for device: Device, _ edit: (inout ExecutionRules) -> Void) {
@@ -90,6 +135,7 @@ final class Fleet: ObservableObject {
     private func save(_ value: [Device]) {
         devices = value
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.key)
+        rememberFirstHost()
     }
 
     private func closeInaccessibleConversation(on device: Device, grants: [String]) {
@@ -131,6 +177,10 @@ final class Fleet: ObservableObject {
         setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)
         save(devices.filter { $0.id != device.id })
+        if device.role == "host", hosts.isEmpty {
+            preferredHost = nil
+            defaults.removeObject(forKey: Self.hostKey)
+        }
         await invalidateFiles(device)
         blockedFiles.remove(device.client)
         online.removeValue(forKey: device.id)
@@ -142,6 +192,7 @@ final class Fleet: ObservableObject {
         reviewGeneration.removeValue(forKey: device.client)
         if request?.client == device.client { request = nil }
         if planReceipt?.client == device.client { planReceipt = nil }
+        if planBrowserClient == device.client { planBrowserClient = nil }
         unavailable.remove(device.client)
         consecutiveErrors.removeValue(forKey: device.client)
         if alertedDevice?.id == device.id { alertedDevice = nil }
@@ -173,6 +224,10 @@ final class Fleet: ObservableObject {
             var updated = devices
             updated[index].grants = status.grants
             let removed = Set(previous.grants).subtracting(status.grants)
+            if removed.contains("chat") {
+                if planReceipt?.client == device.client { planReceipt = nil }
+                if planBrowserClient == device.client { planBrowserClient = nil }
+            }
             if !removed.isDisjoint(with: ["sessions", "resume", "chat"]) {
                 changeRules(for: device) { $0.revoked(removed, client: device.client) }
             }

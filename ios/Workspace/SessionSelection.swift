@@ -40,9 +40,15 @@ struct SessionSelection {
         return names
     }
 
-    static func destinations(in input: String, devices: [Device]) -> [Device] {
+    static func destinations(in input: String, devices: [Device], defaultHost: String? = nil) -> [Device] {
         let names = mentions(in: input, names: Set(devices.flatMap(Self.names)))
-        return devices.filter { !Self.names(of: $0).isDisjoint(with: names) }
+        return devices.filter { device in
+            var aliases = Self.names(of: device)
+            if let defaultHost, defaultHost != device.client, device.name != "智能体主机" {
+                aliases.remove("智能体主机")
+            }
+            return !aliases.isDisjoint(with: names)
+        }
     }
 
     // Only interpret explicit project selectors. A bare "继续这个项目" asks for recency.
@@ -77,9 +83,9 @@ struct SessionSelection {
 
     init(_ input: String, devices: [Device], sessions: [LocatedSession],
          online: Set<String>, projects: [String: [String]], pinned: LocatedSession? = nil,
-         unscanned: Set<String> = []) {
+         unscanned: Set<String> = [], defaultHost: String? = nil) {
         let command = Self.command(input)
-        let targets = Self.destinations(in: input, devices: devices)
+        let targets = Self.destinations(in: input, devices: devices, defaultHost: defaultHost)
         // Only normalize the planning prompt. The executor receives the original text.
         prompt = command.map { $0.action + $0.body + ($0.tool.map { " " + $0 } ?? "") } ?? input
         if let part = command?.device {

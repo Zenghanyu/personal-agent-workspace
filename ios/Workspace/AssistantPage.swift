@@ -92,6 +92,7 @@ struct AssistantPage: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if fleet.request == nil {
                         Button("个人设置", systemImage: "slider.horizontal.3") { openSettings = true }
+                            .disabled(sending)
                     } else {
                         Button("返回对话", systemImage: "chevron.left") { fleet.request = nil }
                             .accessibilityIdentifier("backToChat")
@@ -305,7 +306,11 @@ struct AssistantPage: View {
                     .foregroundStyle(.indigo)
                 Text("\(AssistantIdentity.greeting())，我是 \(assistantName)").font(.title.bold())
                 if fleet.host == nil {
-                    Button("添加智能体主机") { fleet.pairing = true }.buttonStyle(.borderedProminent)
+                    if fleet.hosts.isEmpty {
+                        Button("添加智能体主机") { fleet.pairing = true }.buttonStyle(.borderedProminent)
+                    } else {
+                        Button("选择默认主机") { openSettings = true }.buttonStyle(.borderedProminent)
+                    }
                 }
                 if let action = fleet.recentHandoff {
                     Button {
@@ -342,6 +347,12 @@ struct AssistantPage: View {
 
     private var composer: some View {
         VStack(spacing: 12) {
+            if conversation.ref == nil, let id = conversation.deviceID, let target,
+               let host = fleet.host, id != host.id {
+                Text("这段对话保留在 \(target.name)。点「新对话」使用 \(host.name)。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("originalChatHost")
+            }
             if reconnecting {
                 Label("暂时无法读取对话，正在重连…", systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote).foregroundStyle(.secondary)

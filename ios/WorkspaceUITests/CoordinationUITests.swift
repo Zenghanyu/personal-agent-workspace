@@ -44,6 +44,46 @@ final class CoordinationUITests: XCTestCase {
         tap("协作")
     }
 
+    func testHostChoicePreservesOldConversationAndPlan() throws {
+        try open(simulator: "Workspace Host Choice QA")
+        func message(_ text: String, _ reply: String) {
+            enter("prompt", text)
+            tap("发送")
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", reply))
+                .firstMatch.waitForExistence(timeout: 15), reply)
+        }
+        message("First", "Alpha First")
+        enter("prompt", "Second")
+        tap("个人设置")
+        if !item("assistantHost").isHittable { app.swipeUp() }
+        item("assistantHost").tap()
+        tap("chooseHost-Beta")
+        tap("设为默认主机")
+        let selected = NSPredicate(format: "value == %@", "默认主机")
+        let choice = XCTNSPredicateExpectation(predicate: selected, object: item("chooseHost-Beta"))
+        XCTAssertEqual(XCTWaiter.wait(for: [choice], timeout: 12), .completed)
+        app.navigationBars["默认主机"].buttons.element(boundBy: 0).tap()
+        tap("完成")
+        wait("originalChatHost", "Alpha", timeout: 6)
+        XCTAssertEqual(item("prompt").value as? String, "Second")
+        tap("发送")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Alpha Second"))
+            .firstMatch.waitForExistence(timeout: 15))
+        app.terminate()
+        app.launch()
+        wait("originalChatHost", "Beta", timeout: 10)
+        tap("新对话")
+        message("Third", "Beta Third")
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let openButton = system.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Open", "打开"])).firstMatch
+        if openButton.waitForExistence(timeout: 8) { openButton.tap() }
+        XCTAssertTrue(app.navigationBars["协作详情"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Alpha plan"].waitForExistence(timeout: 6))
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        message("Fourth", "Beta Fourth")
+    }
+
     private func readOlderReply() {
         let read = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "recentReplies-"))
             .element(boundBy: 1)

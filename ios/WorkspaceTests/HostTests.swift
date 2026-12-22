@@ -19,6 +19,38 @@ func disposableInvite(_ file: String) throws -> Invitation {
 }
 
 final class HostTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor func testPrepareHostChoice() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Host Choice QA"
+        else { throw XCTSkip("Use the dedicated dual-host simulator") }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        for name in ["Alpha", "Beta"] {
+            let invite = try disposableInvite("WorkspaceHost" + name + ".json")
+            guard invite.name == name, invite.grants == ["chat"] else { throw NodeError.invite }
+            try await fleet.pair(invite)
+        }
+        XCTAssertEqual(fleet.host?.name, "Alpha")
+        XCTAssertEqual(fleet.chatHosts.map(\.name), ["Alpha", "Beta"])
+        UserDefaults.standard.set(Autonomy.autonomous.rawValue, forKey: "mode")
+        UserDefaults.standard.set(AssistantIdentity.original, forKey: AssistantIdentity.key)
+        XCTAssertTrue(UserDefaults.standard.synchronize())
+        XCTAssertEqual(Fleet().devices, fleet.devices)
+        // XCTest can terminate the host immediately. Wait for the simulator's
+        // preferences daemon to finish writing before the UI test relaunch.
+        let file = URL.libraryDirectory.appending(path: "Preferences/app.personalagent.workspace.plist")
+        for _ in 0..<40 {
+            if let data = try? Data(contentsOf: file),
+               let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+               let pairs = saved["workspace.pairedDevices.v1"] as? Data,
+               let devices = try? JSONDecoder().decode([Device].self, from: pairs), devices == fleet.devices,
+               saved["workspace.assistantHost.v1"] != nil { return }
+            try await Task.sleep(for: .milliseconds(125))
+        }
+        XCTFail("Simulator did not persist both host pairings")
+    }
+    #endif
+
     private func server(_ id: String, client: String? = nil, grants: [String] = ["chat"],
                         role: String = "host") -> Device {
         Device(id: id, name: id, role: role, platform: "Linux", client: client ?? "pair-" + id,
@@ -46,6 +78,59 @@ final class HostTests: XCTestCase {
             _ = try await Fleet(defaults: defaults).route("补充上一条", from: previous)
             XCTFail("Revoked conversation must not be forwarded")
         } catch let error as WorkFailure { XCTAssertEqual(error.code, "read_only") }
+    }
+
+    @MainActor func testDefaultIsBoundToThePairingAndNeverFallsBack() async throws {
+        let suite = "host." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func restore(_ devices: [Device]) throws -> Fleet {
+            defaults.set(try JSONEncoder().encode(devices), forKey: "workspace.pairedDevices.v1")
+            return Fleet(defaults: defaults)
+        }
+        let first = server("Alpha"), second = server("Beta")
+        let local = server("Studio", role: "primary")
+        let initial = try restore([local, first, second])
+        XCTAssertEqual(initial.chatHosts, [first, second])
+        XCTAssertEqual(initial.host, first)
+        XCTAssertEqual(try restore([second, first]).host, first)
+        do {
+            try await initial.chooseHost(local)
+            XCTFail("A primary device cannot be assigned as a host")
+        } catch NodeError.forbidden {}
+        let changed = Device(id: first.id, name: first.name, role: "host", platform: "Linux",
+                             client: first.client, address: second.address, grants: ["chat"])
+        for replacement in [server("Alpha", client: "new"), server("Alpha", grants: []), changed, local] {
+            let fleet = try restore([second, replacement])
+            XCTAssertNil(fleet.host)
+            do {
+                _ = try await fleet.route("新对话", from: Conversation())
+                XCTFail("Missing host must not fall back")
+            } catch let error as WorkFailure { XCTAssertEqual(error.code, "host_selection") }
+        }
+        let fleet = try restore([first, second])
+        let old = fleet.conversation
+        fleet.openNotice(RequestRoute(client: second.client, kind: .plan, id: UUID().uuidString.lowercased()))
+        XCTAssertEqual(fleet.planBrowserHost, second)
+        XCTAssertEqual(fleet.host, first)
+        XCTAssertEqual(fleet.conversation, old)
+        guard case let .send(device, thread, nil) = try await fleet.route("新的消息", from: old) else {
+            return XCTFail("A new chat should use the preferred OpenClaw host")
+        }
+        XCTAssertEqual(device, first)
+        XCTAssertEqual(thread.deviceID, first.id)
+    }
+
+    func testHostAliasDoesNotExpandToUnrelatedServers() {
+        let first = server("Alpha"), second = server("Beta")
+        let targets = [first, second]
+        func resolve(_ text: String) -> [Device] {
+            SessionSelection.destinations(in: text, devices: targets, defaultHost: second.client)
+        }
+        XCTAssertEqual(resolve("在智能体主机上继续"), [second])
+        XCTAssertEqual(resolve("在 Alpha 上继续"), [first])
+        XCTAssertEqual(resolve("继续 Alpha 和智能体主机的工作"), targets)
+        XCTAssertEqual(resolve("在副设备上继续"), targets)
     }
 
     @MainActor

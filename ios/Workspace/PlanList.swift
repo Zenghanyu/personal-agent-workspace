@@ -75,18 +75,35 @@ struct PlanList: View {
     @State private var refreshID = UUID()
 
     private var receipt: PlanReceipt? {
-        guard let item = fleet.planReceipt, item.client == fleet.host?.client else { return nil }
+        guard let item = fleet.planReceipt, item.client == fleet.planBrowserHost?.client else { return nil }
         return item
     }
-    private var current: [PlanRecord] { fleet.host?.client == owner ? records : [] }
+    private var current: [PlanRecord] { fleet.planBrowserHost?.client == owner ? records : [] }
     private var monitor: String {
         [phase == .active && fleet.selection == 3 && focused == nil ? "visible" : "hidden",
-         fleet.coordinator?.client ?? "", receipt?.id ?? ""].joined(separator: "-")
+         fleet.planBrowserCoordinator?.client ?? "", receipt?.id ?? ""].joined(separator: "-")
     }
 
     var body: some View {
         List {
-            if let host = fleet.coordinator {
+            if fleet.chatHosts.count > 1 || (fleet.host == nil && !fleet.chatHosts.isEmpty) {
+                Menu {
+                    ForEach(fleet.chatHosts) { device in
+                        Button {
+                            fleet.planReceipt = nil
+                            fleet.planBrowserClient = device.client
+                        } label: {
+                            let label = device.name + " · " + device.pairedPhoneSuffix
+                            if fleet.planBrowserHost?.client == device.client {
+                                Label(label, systemImage: "checkmark")
+                            } else { Text(label) }
+                        }
+                    }
+                } label: {
+                    LabeledContent("查看计划", value: fleet.planBrowserHost?.name ?? "选择主机")
+                }.accessibilityIdentifier("planHostMenu")
+            }
+            if let host = fleet.planBrowserCoordinator, host.client == fleet.host?.client {
                 Section {
                     Button { editing = host } label: {
                         Label("新建协作", systemImage: "plus.circle.fill").font(.body.weight(.medium))
@@ -94,11 +111,23 @@ struct PlanList: View {
                 } footer: {
                     Text("由 \(host.name) 协调。启动后，即使手机离线也能继续执行。")
                 }
-            } else if let host = fleet.host {
+            } else if let host = fleet.planBrowserCoordinator {
+                Section {
+                    if let current = fleet.host {
+                        Button("返回默认主机 · " + current.name) {
+                            fleet.planReceipt = nil
+                            fleet.planBrowserClient = nil
+                        }
+                    }
+                } footer: {
+                    Text("正在查看 \(host.name) 上的计划。新协作使用个人设置中的默认主机。")
+                }
+            } else if let host = fleet.planBrowserHost {
                 Label(fleet.online[host.id] == nil ? "正在等待 \(host.name) 上线" : "请将智能体主机更新到支持协作的版本",
                       systemImage: "server.rack").foregroundStyle(.secondary)
             } else {
-                Label("请先配对一台带 OpenClaw 的智能体主机。", systemImage: "server.rack")
+                Label(fleet.hosts.isEmpty ? "请先配对一台带 OpenClaw 的智能体主机。" : "请在个人设置里选择默认主机。",
+                      systemImage: "server.rack")
             }
             if receipt?.uncertain == true {
                 Label("启动回执未到，请下拉刷新并核对最新计划，避免重复提交。", systemImage: "wifi.exclamationmark")
@@ -107,7 +136,7 @@ struct PlanList: View {
             if let issue { Text(issue).font(.callout).foregroundStyle(.orange) }
             if current.isEmpty {
                 if loading { ProgressView("正在读取计划") }
-                else if fleet.coordinator != nil && issue == nil {
+                else if fleet.planBrowserCoordinator != nil && issue == nil {
                     ContentUnavailableView("暂无协作计划", systemImage: "arrow.triangle.branch",
                         description: Text("可以安排不同 Agent 同时工作，也可以让它们按顺序接力。"))
                 }
@@ -117,17 +146,22 @@ struct PlanList: View {
             }
         }
         .navigationDestination(item: $focused) { id in
-            if let host = fleet.host, let plan = current.first(where: { $0.id == id }) {
+            if let host = fleet.planBrowserHost, let plan = current.first(where: { $0.id == id }) {
                 PlanDetails(host: host, plan: plan).id(host.client + id)
             } else { ContentUnavailableView("计划不可用", systemImage: "questionmark.folder") }
         }
         .sheet(item: $editing) { host in PlanEditor(host: host) }
+        .onChange(of: fleet.planBrowserHost?.client) {
+            focused = nil
+            issue = nil
+            loading = false
+        }
         .onChange(of: receipt?.id) {
             if receipt?.fromNotice == true { focused = nil }
         }
         .refreshable { await fleet.refresh(waitForFiles: false); await refresh() }
         .task(id: monitor) {
-            guard phase == .active, fleet.selection == 3, focused == nil, fleet.coordinator != nil else { return }
+            guard phase == .active, fleet.selection == 3, focused == nil, fleet.planBrowserCoordinator != nil else { return }
             while !Task.isCancelled {
                 await refresh()
                 if focused != nil { return }
@@ -153,7 +187,7 @@ struct PlanList: View {
     }
 
     @MainActor private func refresh() async {
-        guard let host = fleet.coordinator else { return }
+        guard let host = fleet.planBrowserCoordinator else { return }
         let generation = UUID()
         refreshID = generation
         loading = true
@@ -162,7 +196,7 @@ struct PlanList: View {
             if let receipt, receipt.fromNotice {
                 // An old notification may refer to a plan outside the first page.
                 let record = try await Node(host).plan(receipt.id)
-                guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client,
+                guard generation == refreshID, !Task.isCancelled, fleet.planBrowserCoordinator?.client == host.client,
                       self.receipt?.id == receipt.id else { return }
                 records = [record] + current.filter { $0.id != record.id }
                 owner = host.client
@@ -172,7 +206,7 @@ struct PlanList: View {
                 return
             }
             let response = try await Node(host).plans()
-            guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client else { return }
+            guard generation == refreshID, !Task.isCancelled, fleet.planBrowserCoordinator?.client == host.client else { return }
             records = response
             owner = host.client
             issue = nil
@@ -181,7 +215,7 @@ struct PlanList: View {
                 focused = plan.id
             }
         } catch {
-            guard generation == refreshID, !Task.isCancelled, fleet.coordinator?.client == host.client else { return }
+            guard generation == refreshID, !Task.isCancelled, fleet.planBrowserCoordinator?.client == host.client else { return }
             if receipt?.fromNotice == true, case NodeError.response(404, _) = error {
                 fleet.planReceipt = nil
                 fleet.selection = 0

@@ -23,7 +23,7 @@ struct PlanDetails: View {
     @State private var working = false
     @State private var generation = 0
 
-    private var online: Bool { fleet.coordinator?.client == host.client }
+    private var online: Bool { fleet.planBrowserCoordinator?.client == host.client }
     private var visible: Bool { phase == .active && fleet.selection == 3 && online }
     private var visibleNotice: String? {
         guard visible, let bark = fleet.online[host.id]?.bark, bark.active,
@@ -43,6 +43,9 @@ struct PlanDetails: View {
         List {
             Section {
                 PlanProgress(plan: plan)
+                if fleet.chatHosts.count > 1 || fleet.host?.client != host.client {
+                    LabeledContent("协作主机", value: host.name).font(.subheadline)
+                }
                 if !online {
                     Label("主机离线，显示上次进度。", systemImage: "wifi.slash").foregroundStyle(.secondary)
                 } else if let error {

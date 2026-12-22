@@ -210,7 +210,13 @@ struct Preferences: View {
                     }
                 }
                 Section("主机") {
-                    LabeledContent("OpenClaw", value: fleet.host?.name ?? "未连接")
+                    if fleet.hosts.isEmpty {
+                        LabeledContent("OpenClaw", value: "未连接")
+                    } else {
+                        NavigationLink { HostPicker() } label: {
+                            LabeledContent("默认主机", value: fleet.host?.name ?? "请选择")
+                        }.accessibilityIdentifier("assistantHost")
+                    }
                     if let host = fleet.host, fleet.supportsAssistantSettings(host) {
                         NavigationLink { AssistantSettingsPage(device: host) } label: {
                             Label("模型与记忆", systemImage: "brain.head.profile")
@@ -239,6 +245,70 @@ struct Preferences: View {
             .navigationTitle("个人设置")
             .toolbar { Button("完成") { dismiss() } }
             .sheet(isPresented: $direct) { DirectChat() }
+        }
+    }
+}
+
+private struct HostPicker: View {
+    @EnvironmentObject private var fleet: Fleet
+    @State private var choice: Device?
+    @State private var checking: String?
+    @State private var issue: String?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(fleet.hosts) { device in
+                    let selected = device.client == fleet.host?.client
+                    let allowed = device.grants.contains("chat")
+                    let online = fleet.online[device.id] != nil
+                    Button {
+                        guard !selected else { return }
+                        issue = nil
+                        choice = device
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "server.rack").foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(device.name).fontWeight(.medium).foregroundStyle(.primary)
+                                Text((allowed ? (online ? "在线" : "未连接") : "无对话权限") +
+                                     " · 配对尾号 " + device.pairedPhoneSuffix)
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if checking == device.client { ProgressView() }
+                            else if selected { Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(.indigo) }
+                        }.padding(.vertical, 4).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityIdentifier("chooseHost-" + device.name)
+                        .accessibilityValue(selected ? "默认主机" : "")
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .disabled(!allowed || checking != nil)
+                }
+            } header: { Text("智能体主机") } footer: {
+                Text("新对话、跨设备会话匹配和新建协作使用默认主机。旧对话和计划留在原主机，记忆和设备授权不会转移。主机离线时不会自动切换。")
+            }
+            if let issue {
+                Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+        }
+        .navigationTitle("默认主机").navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("更换默认主机？", isPresented: Binding(get: { choice != nil },
+                            set: { if !$0 { choice = nil } }), titleVisibility: .visible, presenting: choice) { device in
+            Button("设为默认主机") { checking = device.client }
+            Button("取消", role: .cancel) {}
+        } message: { device in
+            Text("将使用 \(device.name)（配对尾号 \(device.pairedPhoneSuffix)）。已有对话会留在原主机。点「新对话」即可使用新主机。")
+        }
+        .task(id: checking) {
+            guard let checking else { return }
+            defer { if self.checking == checking { self.checking = nil } }
+            guard let candidate = fleet.hosts.first(where: { $0.client == checking }) else {
+                issue = "这台主机已解除配对。"
+                return
+            }
+            do { try await fleet.chooseHost(candidate) }
+            catch { if !Task.isCancelled { issue = "未切换主机。" + error.localizedDescription } }
         }
     }
 }

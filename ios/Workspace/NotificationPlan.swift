@@ -152,7 +152,7 @@ extension Fleet {
             return
         }
         if route.kind == .plan {
-            guard device.client == host?.client else {
+            guard device.role == "host", device.grants.contains("chat") else {
                 selection = 0
                 request = nil
                 receipt = .unavailable("原协作主机已不可用，请核对设备配对和对话权限。")

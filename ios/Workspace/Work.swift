@@ -308,6 +308,7 @@ struct WorkFailure: LocalizedError {
         case "invalid_answer": "请核对每个问题的选项和回答，请勿提交密码或密钥。"
         case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
         case "host_missing": "请先添加已开启助手对话权限的智能体主机。"
+        case "host_selection": "原默认主机不可用。请在个人设置中选择默认主机。"
         case "coordinator_disabled": "需要一台已开启协作的智能体主机。请检查主机版本和对话权限。"
         case "untrusted_coordinator": "执行设备尚未登记这台协作主机。请在电脑上核对主机证书。"
         case "plan_missing": "未找到这个计划，请检查主机和配对。"
@@ -407,7 +408,8 @@ extension Fleet {
         let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
         let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys),
                                      projects: known, pinned: pinned,
-                                     unscanned: Set(devices.filter { catalogs[$0.id] == nil }.map(\.id)))
+                                     unscanned: Set(devices.filter { catalogs[$0.id] == nil }.map(\.id)),
+                                     defaultHost: host?.client)
         if let issue = scope.issue { throw WorkFailure(code: issue) }
         return scope
     }
@@ -436,12 +438,15 @@ extension Fleet {
             }
         }
         if !continuing {
-            guard let host else { throw WorkFailure(code: "host_missing") }
+            guard let host else { throw WorkFailure(code: hosts.isEmpty ? "host_missing" : "host_selection") }
             return .send(host, Conversation(thread: previous.thread, deviceID: host.id))
         }
-        let targets = SessionSelection.destinations(in: prompt, devices: devices)
+        let chosen = host?.client
+        if chosen == nil, prompt.contains("智能体主机") { throw WorkFailure(code: "host_selection") }
+        let targets = SessionSelection.destinations(in: prompt, devices: devices, defaultHost: chosen)
         guard targets.count <= 1 else { throw WorkFailure(code: "ambiguous_device") }
         try await refreshForHandoff(targets.isEmpty ? devices : targets)
+        guard host?.client == chosen else { throw WorkFailure(code: "session_changed") }
         let scope = try selection(for: prompt)
         guard let first = scope.choices.first else { throw WorkFailure(code: "session_missing") }
         let coordinator: Device
@@ -455,7 +460,8 @@ extension Fleet {
             Routing(prompt: scope.prompt, sessions: scope.choices.map(\.session)))
         try Task.checkCancellation()
         let latest = try selection(for: prompt)
-        guard devices.contains(where: { $0.client == coordinator.client && $0.address == coordinator.address }),
+        guard host?.client == chosen,
+              devices.contains(where: { $0.client == coordinator.client && $0.address == coordinator.address }),
               online[coordinator.id] != nil else { throw WorkFailure(code: "session_changed") }
         if route.action == "blocked", route.reason == "session_busy", route.ref == nil, let ref = route.busyRef {
             _ = try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys))

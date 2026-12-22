@@ -24,7 +24,7 @@ struct PlanReportPage: View {
     @State private var preview: PlanDiagnosis?
     @State private var expanded = Set<String>()
 
-    private var online: Bool { fleet.coordinator?.client == host.client }
+    private var online: Bool { fleet.planBrowserCoordinator?.client == host.client }
     private var report: PlanReport {
         let participants = fleet.planParticipants
         let connected = participants.filter { fleet.online[$0.id] != nil }.map(\.client)
@@ -178,7 +178,7 @@ private struct PlanDiagnosisPreview: View {
 
     private var allowed: Bool {
         guard let status = fleet.online[host.id] else { return false }
-        return fleet.coordinator?.client == host.client && status.grants.contains("chat") &&
+        return fleet.planBrowserCoordinator?.client == host.client && status.grants.contains("chat") &&
             status.assistantSettings == true
     }
 
