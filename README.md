@@ -17,6 +17,7 @@
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
 - [私网与 Clash TUN 共存](docs/networking.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
+- [Mac 只读实时屏幕](docs/screen.md)
 
 ## 开发预览
 
