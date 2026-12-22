@@ -5,8 +5,8 @@ import XCTest
 final class CoordinationUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func open() throws {
-        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Plan QA" else {
+    private func open(simulator: String = "Workspace Plan QA") throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == simulator else {
             throw XCTSkip("Use the dedicated loopback plan simulator")
         }
         continueAfterFailure = false
@@ -42,6 +42,25 @@ final class CoordinationUITests: XCTestCase {
     private func activity() {
         app.tabBars.firstMatch.buttons["动态"].tap()
         tap("协作")
+    }
+
+    func testReadRepliesWithoutResume() throws {
+        try open(simulator: "Workspace Replies QA")
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        tap("会话")
+        let read = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "recentReplies-")).firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 15))
+        XCTAssertTrue(read.isEnabled)
+        XCTAssertFalse(item("sessionReply0").exists)
+        read.tap()
+        wait("sessionReply0", "QA answer only", timeout: 8)
+        XCTAssertEqual(item("sessionReply0").label, "QA answer only")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "excluded")).firstMatch.exists)
+        tap("刷新")
+        wait("sessionReply0", "QA answer only", timeout: 8)
+        tap("关闭")
+        XCTAssertTrue(item("sessionReply0").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(read.exists)
     }
 
     func testScheduledPlanWaitsAcrossRelaunchAndCancels() throws {

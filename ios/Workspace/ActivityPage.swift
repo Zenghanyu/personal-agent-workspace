@@ -24,6 +24,7 @@ struct SessionList: View {
     @EnvironmentObject private var fleet: Fleet
     let select: (LocatedSession) -> Void
     @State private var search = ""
+    @State private var reading: LocatedSession?
     var body: some View {
         List {
             if !fleet.sessions.isEmpty {
@@ -34,20 +35,30 @@ struct SessionList: View {
                     }) { work in
                         let item = work.session
                         let connected = fleet.online[work.device.id] != nil
-                        Button { select(work) } label: {
-                            VStack(alignment: .leading, spacing: 7) {
-                                HStack {
-                                    Text(item.project).font(.headline).foregroundStyle(.primary)
-                                    Spacer()
-                                    Text(connected ? item.label : "设备离线")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(item.resumable && connected ? Color.indigo : .secondary)
+                        HStack(spacing: 12) {
+                            Button { select(work) } label: {
+                                VStack(alignment: .leading, spacing: 7) {
+                                    HStack {
+                                        Text(item.project).font(.headline).foregroundStyle(.primary)
+                                        Spacer()
+                                        Text(connected ? item.label : "设备离线")
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(item.resumable && connected ? Color.indigo : .secondary)
+                                    }
+                                    Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
+                                    Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }.padding(.vertical, 4).contentShape(Rectangle())
+                            }.buttonStyle(.plain).disabled(!item.resumable || !connected)
+                            if SessionReplies.allowed(on: work.device) {
+                                Button { reading = work } label: {
+                                    Image(systemName: "text.bubble").frame(width: 42, height: 44)
                                 }
-                                Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
-                                Text(Date(timeIntervalSince1970: item.updated), style: .relative)
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.padding(.vertical, 4).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(!item.resumable || !connected)
+                                .buttonStyle(.borderless).disabled(!connected)
+                                .accessibilityLabel("查看 \(item.project) 的 \(item.tool) 最近回复")
+                                .accessibilityIdentifier("recentReplies-" + work.id)
+                            }
+                        }
                     }
                 } footer: {
                     Text("仅显示已授权项目。电脑上的会话结束当前操作后，手机才可接续。")
@@ -71,6 +82,7 @@ struct SessionList: View {
             }
         }
         .searchable(text: $search, prompt: "项目、工具或设备")
+        .sheet(item: $reading) { SessionRepliesPage(source: $0) }
         .refreshable { await fleet.refresh() }
     }
 }

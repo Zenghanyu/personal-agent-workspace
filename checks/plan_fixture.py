@@ -22,7 +22,7 @@ from device.identity import Store, certificate
 from device.test_task_files import SCRIPT
 
 
-def fixture(folder, kind):
+def fixture(folder, kind, replies=False):
     home = folder / kind
     host = kind == "host"
     project = home / "QA"
@@ -45,6 +45,8 @@ def fixture(folder, kind):
             raise ValueError("Use a dedicated Plan QA directory")
         config = saved
     grants = {"chat"} if host else {"sessions", "resume", "files"}
+    if replies and not host:
+        grants = {"sessions", "replies"}
     if (
         home.is_symlink()
         or config.directory.is_symlink()
@@ -75,6 +77,7 @@ def fixture(folder, kind):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", type=Path, required=True)
+    parser.add_argument("--replies", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     folder = args.home.resolve()
@@ -82,7 +85,7 @@ def main():
         parser.error("Use a private plan-qa directory")
     ensure_private(folder)
     host, cloud, config = fixture(folder, "host")
-    worker, node, local = fixture(folder, "worker")
+    worker, node, local = fixture(folder, "worker", replies=args.replies)
     node.state.plan_worker.trusted.trust(CachePeer.describe(folder / "host", config))
 
     async def chat(settings, owner, thread, prompt, *args):
@@ -92,12 +95,13 @@ def main():
 
     with TemporaryDirectory(dir=folder) as directory:
         source = Path(directory) / "sample.jsonl"
-        source.write_text(
-            json.dumps(dict(type="session", id="test-omp", cwd=str(local.projects["QA"])))
-            + "\n"
-            + json.dumps(dict(type="message", message=dict(role="assistant", stopReason="stop")))
-            + "\n"
-        )
+        blocks = [dict(type="thinking", thinking="excluded"), dict(type="text", text="QA answer only")]
+        rows = [
+            dict(type="session", id="test-omp", cwd=str(local.projects["QA"])),
+            dict(type="message", message=dict(role="user", content="excluded")),
+            dict(type="message", message=dict(role="assistant", stopReason="stop", content=blocks)),
+        ]
+        source.write_text("".join(json.dumps(row) + "\n" for row in rows))
         os.utime(source, (time.time() - 120,) * 2)
         with (
             patch("device.catalog.roots", return_value={"OMP": Path(directory)}),

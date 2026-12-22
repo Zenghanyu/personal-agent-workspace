@@ -2,6 +2,8 @@
 
 ## 当前进度
 
+第 11 版的[最近回复](session-replies.md)已在两个隔离节点和 iPhone 模拟器中验证。测试手机没有会话接续权限，可以查看、刷新和关闭 OMP 的模拟答复。五种工具的格式、权限撤销和异常记录使用合成数据验证。[Windows 的 53 项检查与两次启动自检](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51122147729)通过。尚未在真实用户的会话或 iPhone 上启用。
+
 第 10 版之后的开发预览加入了[电脑端配对窗口](desktop.md)和[协作计划预约](coordination.md)。桌面端通过[Windows 的 46 项检查与两次启动自检](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51118204331)。配对测试从窗口读取二维码，使用临时身份验证权限修改和撤销。iPhone 模拟器已验证新配对说明、预约协作、重新打开 App 后找回计划以及提前取消。两个回环节点另测到时派发、重启、暂停和步骤依赖。尚未更新到日常使用的 iPhone、Mac 和 VPS。
 
 Windows 节点已通过[原生环境的 33 项检查](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51113099430)，包括实际 PowerShell 断线重连与撤权清理、NTFS 分段传输和目录改名保护。显示器枚举使用 Windows 接口，画面内容由测试生成。还需在用户登录的 Windows 桌面与 iPhone 之间验证弹窗、真实画面和文件双向传输。

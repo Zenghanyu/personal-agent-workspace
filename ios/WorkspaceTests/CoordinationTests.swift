@@ -39,7 +39,9 @@ private actor BoardFixture: PlanTransport {
 final class CoordinationTests: XCTestCase {
     #if targetEnvironment(simulator)
     @MainActor func testPreparePlanFixture() async throws {
-        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Plan QA" else {
+        let simulator = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+        let replies = simulator == "Workspace Replies QA"
+        guard replies || simulator == "Workspace Plan QA" else {
             throw XCTSkip("Dedicated multi-node fixture required")
         }
         let fleet = Fleet()
@@ -50,14 +52,22 @@ final class CoordinationTests: XCTestCase {
         }
         for (i, name) in expected.enumerated() where !fleet.devices.contains(where: { $0.name == name }) {
             let invite = try disposableInvite(i == 0 ? "WorkspacePlanHost.json" : "WorkspacePlanWorker.json")
+            let grantSet: Set<String> = replies ? ["sessions","replies"] : ["sessions","resume","files"]
             guard invite.name == name, try invite.address.checkedURL().host == "127.0.0.1",
-                  Set(invite.grants ?? []) == (i == 0 ? ["chat"] : ["sessions","resume","files"])
+                  Set(invite.grants ?? []) == (i == 0 ? ["chat"] : grantSet)
             else { throw NodeError.invite }
             try await fleet.pair(invite)
         }
         await fleet.refresh()
         let coordinator = try XCTUnwrap(fleet.coordinator)
         XCTAssertEqual(fleet.devices.count, 2)
+        if replies {
+            let work = try XCTUnwrap(fleet.sessions.first)
+            XCTAssertTrue(SessionReplies.allowed(on: work.device))
+            XCTAssertFalse(work.session.resumable)
+            XCTAssertEqual(work.session.tool, "OMP")
+            return
+        }
         let options = fleet.planTargets(on: coordinator)
         XCTAssertEqual(options.map(\.tool), ["OpenClaw","OMP"])
         XCTAssertTrue(options.allSatisfy(\.available))

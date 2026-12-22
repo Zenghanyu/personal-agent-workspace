@@ -56,6 +56,7 @@ struct Invitation: Decodable, Sendable {
         if let grants = invite.grants {
             guard Set(grants).count == grants.count,
                   !grants.contains("skydive") || grants.contains("screen"),
+                  !grants.contains("replies") || grants.contains("sessions"),
                   grants.allSatisfy({ Device.capabilities[$0] != nil })
             else { throw NodeError.invite }
         }
@@ -65,6 +66,7 @@ struct Invitation: Decodable, Sendable {
 
 struct Device: Codable, Identifiable, Hashable, Sendable {
     static let capabilities = [
+        "replies": "查看项目会话最近的公开回复",
         "chat": "智能体对话", "sessions": "发现会话", "resume": "接续工作", "terminal": "交互终端",
         "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览",
         "skydive": "在观看画面时请求 Skydive 操作主电脑",

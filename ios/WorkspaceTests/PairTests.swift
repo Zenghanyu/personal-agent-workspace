@@ -41,12 +41,41 @@ final class PairTests: XCTestCase {
             try Invitation.parse(String(decoding: JSONSerialization.data(withJSONObject: input), as: UTF8.self))
         }
         XCTAssertNil(try parse().grants)
+        input["grants"] = ["replies"]
+        XCTAssertThrowsError(try parse())
+        input["grants"] = ["sessions", "replies"]
+        XCTAssertEqual(try parse().grants, ["sessions", "replies"])
         input["grants"] = ["terminal", "sessions"]
         XCTAssertEqual(try parse().grants, ["terminal", "sessions"])
         input["grants"] = ["unknown"]
         XCTAssertThrowsError(try parse())
         input["grants"] = ["terminal", "terminal"]
         XCTAssertThrowsError(try parse())
+    }
+
+    func testReplyConsentAndResponseBinding() throws {
+        var device = Device(id: "Mac", name: "Test", role: "primary", platform: "macOS", client: "test",
+                            address: NodeAddress(endpoint: "https://127.0.0.1:17443", pin: pin), grants: [])
+        for grants in [["sessions"], ["sessions","resume"], ["replies"]] {
+            device.grants = grants
+            XCTAssertFalse(SessionReplies.allowed(on: device))
+        }
+        device.grants = ["sessions","replies"]
+        XCTAssertTrue(SessionReplies.allowed(on: device))
+        let ref = String(repeating: "a", count: 32)
+        let session = AgentSession(ref: ref, tool: "OMP", project: "QA", state: "busy", updated: 0, resumable: false)
+        let good = SessionReplies(ref: ref, project: "QA", tool: "OMP",
+                                  messages: [String(repeating: "好", count: 3000), "OK", "早"], hidden: true)
+        XCTAssertEqual(try good.checked(for: session), good)
+        for (id, project, tool) in [(String(repeating: "b", count: 32), "QA", "OMP"),
+                                    (ref, "Other", "OMP"), (ref, "QA", "Codex CLI")] {
+            let changed = SessionReplies(ref: id, project: project, tool: tool, messages: ["ok"], hidden: false)
+            XCTAssertThrowsError(try changed.checked(for: session))
+        }
+        for texts in [[""], ["a\0b"], ["1","2","3","4"], [String(repeating: "好", count: 3001)]] {
+            let invalid = SessionReplies(ref: ref, project: "QA", tool: "OMP", messages: texts, hidden: false)
+            XCTAssertThrowsError(try invalid.checked(for: session))
+        }
     }
 
     func testTransportReuseAndPinIsolation() throws {
