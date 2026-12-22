@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from typing import Literal
 from uuid import UUID
 
@@ -179,7 +180,28 @@ class Engine:
             raise execution.ExecutionError("session_busy")
         self.catalog.active.add(ref)
         try:
-            return await execution.resume(current, job["prompt"])
+
+            async def ask(prompt, timeout=300):
+                return await self.reviews.ask(
+                    owner,
+                    current.project,
+                    current.tool,
+                    prompt,
+                    ref=current.ref,
+                    job=job["id"],
+                    timeout=timeout,
+                )
+
+            last = 0.0
+
+            def progress(text):
+                nonlocal last
+                now = time.monotonic()
+                if text and now - last >= 0.7:
+                    self.jobs.progress(owner, job["id"], text)
+                    last = now
+
+            return await execution.resume(current, job["prompt"], ask=ask, progress=progress)
         finally:
             self.catalog.active.discard(ref)
             self.catalog.scanned = 0

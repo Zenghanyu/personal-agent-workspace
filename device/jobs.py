@@ -123,6 +123,15 @@ class Jobs:
             raise HTTPException(409, "writer_busy") from exc
         return self.get(owner, identifier)
 
+    def progress(self, owner, identifier, message):
+        # Only the latest visible assistant text is needed while the worker is running.
+        with self.db() as db:
+            db.execute(
+                """UPDATE jobs SET result=?,updated=?
+                         WHERE owner=? AND id=? AND state='running'""",
+                (message[-8192:], time.time(), owner, identifier),
+            )
+
     def move(self, owner, identifier, states, target, *, result=None, error=None, tokens=None):
         now = time.time()
         with self.db() as db:

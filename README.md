@@ -18,6 +18,7 @@
 - [私网与 Clash TUN 共存](docs/networking.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
 - [Mac 只读实时屏幕](docs/screen.md)
+- [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 
 ## 开发预览
 
@@ -32,7 +33,7 @@
 
 ### 本地会话发现
 
-独立扫描只依赖 Python 标准库。默认仅输出工具与条数。加上 `--sessions` 可在本机列出会话 ID、项目目录名和时间。节点接口只列出允许访问的项目。
+默认仅输出工具与条数。加上 `--sessions` 可在本机列出会话 ID、项目目录名和时间。节点接口只列出允许访问的项目。Python 3.14 之前的版本需要安装节点依赖中的 zstandard 才能识别压缩会话。
 
 ```sh
 python3 device/catalog.py
@@ -43,6 +44,6 @@ python3 device/catalog.py
 | Codex App、Codex CLI | Codex 会话元数据的来源与客户端标识 |
 | Claude Code | 项目下的会话标识和工作目录 |
 | OMP | OMP 会话头，兼容首行标题 |
-| DeepSeek Harness | DSH_HOME 下的 JSONL 和 .segments/sessions.sqlite 索引 |
+| DeepSeek Harness | DSH_HOME 下的 JSONL、分帧压缩的 JSONL.zstd 和 .segments/sessions.sqlite 索引 |
 
 检测到明确结束事件、用户授予接续权限且对应工具可用时，节点才允许接续。已实现五套命令适配，仍需逐个在真实项目验证。工作中的会话不会被强制接管。

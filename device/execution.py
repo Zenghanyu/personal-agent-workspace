@@ -5,7 +5,6 @@ import contextlib
 import json
 import os
 import signal
-import tempfile
 from pathlib import Path
 
 import httpx
@@ -118,23 +117,10 @@ async def chat(settings, client, thread, prompt):
         raise ExecutionError("gateway_failed") from exc
 
 
-async def resume(session, prompt):
-    with tempfile.TemporaryDirectory(prefix="paw-run-") as directory:
-        result = Path(directory) / "final.txt"
-        stdout = await command(
-            session.argv(result),
-            (prompt + "\n").encode(),
-            cwd=session.cwd,
-            timeout=1800,
-            limit=4 * MAX_REPLY,
-        )
-        if session.tool.startswith("Codex"):
-            if result.is_symlink() or not result.is_file() or result.stat().st_size > MAX_REPLY:
-                raise ExecutionError("missing_result")
-            stdout = result.read_bytes()
-        if len(stdout) > MAX_REPLY:
-            raise ExecutionError("output_limit")
-        text = stdout.decode(errors="replace").strip()
-        if not text:
-            raise ExecutionError("empty_reply")
-        return text, None
+async def resume(session, prompt, *, ask, progress=None):
+    from . import interactive
+    from .sessions import OPAQUE_ID
+
+    if not session.executable or not OPAQUE_ID.fullmatch(session.identifier):
+        raise ExecutionError("tool_unavailable")
+    return await interactive.resume(session, prompt, ask, progress)

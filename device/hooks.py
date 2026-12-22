@@ -117,7 +117,7 @@ def main():
     result = {}
     try:
         data = sys.stdin.buffer.read(MAX_EVENT + 1)
-        if len(data) <= MAX_EVENT:
+        if len(data) <= MAX_EVENT and os.environ.get("PAW_MANAGED_SESSION") != "1":
             settings = Settings.load(args.home)
             result = asyncio.run(
                 handle(

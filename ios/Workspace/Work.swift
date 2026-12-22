@@ -152,6 +152,8 @@ struct WorkFailure: LocalizedError {
         case "host_missing": "请先添加已开启助手对话权限的智能体主机。"
         case "device_missing": "原设备当前不可用，请先检查设备连接。"
         case "tool_failed": "工作工具未能接续，请在电脑上核对登录状态和项目权限。"
+        case "tool_protocol": "工具交互接口未能完成请求，请在电脑上确认版本和会话状态。"
+        case "tool_unavailable": "设备上找不到对应的 Agent 命令。"
         case "check_before_retry": "未能确认远端操作是否结束。请先核对工作状态，再决定是否重试。"
         case "gateway_policy", "gateway_unavailable": "请在主机上检查 Workspace 助手的配置。"
         case "gateway_failed", "gateway_refused": "助手未能响应，请检查 OpenClaw 和模型服务。"

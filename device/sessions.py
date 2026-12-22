@@ -116,19 +116,6 @@ class Session:
             resumable=bool(writable and state == "idle" and self.executable),
         )
 
-    def argv(self, result: Path):
-        if not self.executable or not OPAQUE_ID.fullmatch(self.identifier):
-            raise ValueError("invalid_session")
-        if self.tool.startswith("Codex"):
-            return [self.executable, "exec", "resume", "-o", str(result), self.identifier, "-"]
-        if self.tool == "Claude Code":
-            return [self.executable, "--print", "--resume", self.identifier, "--output-format", "text"]
-        if self.tool == "OMP":
-            return [self.executable, "--print", f"--resume={self.path}"]
-        if self.tool == "DeepSeek Harness":
-            return [self.executable, "--profile", "headless", "--session-id", self.identifier, "-"]
-        raise ValueError("unknown_tool")
-
 
 def scan(settings, roots=None):
     # Resolve both sides before comparison. Do not trust a cwd from session JSON.

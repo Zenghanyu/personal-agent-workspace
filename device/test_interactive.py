@@ -1,0 +1,205 @@
+"""Agent-protocol fixtures run locally without credentials, a model or a live project."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from device import interactive
+from device.agent_questions import (
+    acp_request,
+    claude_request,
+    codex_request,
+    omp_request,
+)
+from device.api import create_app
+from device.config import Settings
+from device.reviews import Reply
+
+ALLOW = Reply(action="allow")
+DENY = Reply(action="deny")
+
+
+class ProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_codex(self):
+        ask = AsyncMock(return_value=ALLOW)
+        method = "item/commandExecution/requestApproval"
+        result = await codex_request(ask, method, {"command": "git status", "cwd": "/demo"}, {})
+        self.assertEqual(result, {"decision": "accept"})
+        self.assertIn("git status", ask.await_args.args[0].detail)
+        self.assertEqual(
+            (await codex_request(ask, method, {"command": "--token private"}, {}))["decision"], "decline"
+        )
+        self.assertEqual(
+            (await codex_request(ask, method, dict(availableDecisions=["cancel"]), {}))["decision"],
+            "cancel",
+        )
+        self.assertIsNone(await codex_request(ask, "unknown", {}, {}))
+        root = await codex_request(ask, "item/permissions/requestApproval", {}, {})
+        self.assertEqual(root["permissions"], {})
+        ask.assert_awaited_once()
+        ask = AsyncMock(return_value=Reply(action="answer", answers={"target": ["iOS"]}))
+        data = {
+            "questions": [
+                dict(id="target", header="Build", question="Target?", options=[dict(label="iOS")])
+            ]
+        }
+        self.assertEqual(
+            (await codex_request(ask, "item/tool/requestUserInput", data, {}))["answers"]["target"][
+                "answers"
+            ],
+            ["iOS"],
+        )
+        data["questions"][0]["isSecret"] = True
+        self.assertEqual(
+            (await codex_request(ask, "item/tool/requestUserInput", data, {}))["answers"], {}
+        )
+        ask.assert_awaited_once()
+
+    async def test_claude_code(self):
+        ask = AsyncMock(return_value=ALLOW)
+        request = dict(subtype="can_use_tool", tool_name="Bash", input=dict(command="git status"))
+        result = await claude_request(ask, request)
+        self.assertEqual(result, dict(behavior="allow", updatedInput=request["input"]))
+        self.assertEqual(
+            (await claude_request(ask, {**request, "tool_name": "ExitPlanMode"}))["behavior"], "deny"
+        )
+        ask = AsyncMock(return_value=Reply(action="answer", answers={"0": ["iOS"]}))
+        params = dict(questions=[dict(header="Build", question="Target?", options=[dict(label="iOS")])])
+        answered = await claude_request(
+            ask, {**request, "tool_name": "AskUserQuestion", "input": params}
+        )
+        self.assertEqual(answered["updatedInput"]["answers"], {"Target?": "iOS"})
+
+    async def test_omp_never_authorizes_future_runs(self):
+        ask = AsyncMock(return_value=ALLOW)
+        event = dict(
+            method="select",
+            title="Allow tool: bash\nCommand: git status",
+            options=["Approve", "Approve bash for this session", "Deny"],
+        )
+        self.assertEqual(await omp_request(ask, event), {"value": "Approve"})
+        self.assertEqual(ask.await_args.args[0].kind, "permission")
+        ask.return_value = DENY
+        self.assertEqual(await omp_request(ask, event), {"value": "Deny"})
+        self.assertTrue((await omp_request(ask, dict(method="input", secret=True)))["cancelled"])
+        self.assertTrue((await omp_request(ask, dict(method="form", html="untrusted")))["cancelled"])
+        ask.return_value = Reply(action="answer", answers={"os": ["Mac", "iOS"]})
+        event = dict(
+            method="ask", questions=[dict(id="os", multi=True, question="OS?", options=["iOS", "Mac"])]
+        )
+        self.assertEqual(
+            (await omp_request(ask, event))["answers"], [dict(id="os", selectedOptions=["Mac", "iOS"])]
+        )
+
+    async def test_deepseek_must_have_the_matching_operation(self):
+        ask = AsyncMock(return_value=ALLOW)
+        params = dict(
+            options=[dict(kind=k, optionId=k) for k in ("allow_always", "allow_once", "reject_once")]
+        )
+        self.assertEqual((await acp_request(ask, params, {}))["outcome"]["optionId"], "reject_once")
+        ask.assert_not_awaited()
+        tool = dict(title="bash", rawInput={"command": "git status"})
+        self.assertEqual((await acp_request(ask, params, tool))["outcome"]["optionId"], "allow_once")
+        self.assertEqual((await acp_request(ask, {}, tool))["outcome"]["outcome"], "cancelled")
+
+
+# A tiny interactive app-server checks that the task worker, API and running process
+# agree on the same request ID. It deliberately sends a private reasoning item too.
+SERVER = """
+import json, os, sys
+def emit(**event): print(json.dumps(event), flush=True)
+def read(): return json.loads(sys.stdin.readline())
+def result(req, **payload): emit(id=req['id'], result=payload)
+result(read())
+read()
+req=read()
+thread=req['params']['threadId']
+result(req,thread={'id':thread,'cwd':os.getcwd(),'status':{'type':'idle'}})
+turn=read()
+result(turn,turn={'id':'turn'})
+emit(method='item/completed',params={'item':{'type':'reasoning','text':'never forward'}})
+emit(method='item/completed',params={'item':{'type':'agentMessage','text':'preparing'}})
+emit(id=7,method='item/commandExecution/requestApproval',
+     params={'threadId':thread,'turnId':'turn','itemId':'op','command':'git status'})
+decision=read()
+if decision.get('id')!=7: sys.exit(0)
+emit(method='item/completed',params={'item':{'type':'agentMessage','text':decision['result']['decision']}})
+emit(method='turn/completed',params={'turn':{'id':'turn','status':'completed'}})
+"""
+
+
+class ManagedTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.settings = Settings(projects={"sample": root}, resume=True, directory=root / "files")
+        server = root / "fixture.py"
+        server.write_text(SERVER)
+        path = root / "thread.jsonl"
+        meta = dict(id=str(uuid.uuid4()), cwd=str(root), originator="Codex Desktop", source="vscode")
+        path.write_text(
+            json.dumps(dict(type="session_meta", payload=meta))
+            + "\n"
+            + json.dumps(dict(type="event_msg", payload=dict(type="task_complete")))
+            + "\n"
+        )
+        os.utime(path, (time.time() - 45,) * 2)
+        self.enterContext(patch("device.catalog.roots", return_value={"Codex": root}))
+        self.enterContext(patch.dict("device.sessions.COMMANDS", {"Codex App": sys.executable}))
+        self.enterContext(
+            patch("device.interactive.adapter", return_value=(interactive.codex, ["-u", str(server)]))
+        )
+        self.app = create_app(root, self.settings)
+        self.client = self.enterContext(TestClient(self.app))
+        store = self.app.state.store
+        invite = store.invite(self.settings, ["sessions", "resume"])
+        credentials = store.enroll(invite["code"], "phone")
+        self.owner = credentials["id"]
+        self.client.headers["Authorization"] = "Bearer " + credentials["token"]
+        self.job = str(uuid.uuid4())
+        r = self.client.post(
+            "/api/tasks", json=dict(id=self.job, thread=str(uuid.uuid4()), prompt="继续 Codex App")
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        for _ in range(100):
+            rows = self.client.get("/api/reviews").json()
+            if rows:
+                break
+            time.sleep(0.035)
+        self.assertTrue(rows, self.client.get("/api/tasks/" + self.job).json()["error"])
+        self.row = rows[0]
+        self.endpoint = f"/api/reviews/{self.row['id']}/reply"
+
+    def test_owned_approval_progress_and_result(self):
+        self.assertEqual(
+            (self.row["job"], self.row["project"], self.row["tool"]), (self.job, "sample", "Codex App")
+        )
+        job = self.client.get("/api/tasks/" + self.job).json()
+        self.assertEqual(job["result"], "preparing")
+        self.client.post(self.endpoint, json={"action": "allow"}).raise_for_status()
+        for _ in range(80):
+            job = self.client.get("/api/tasks/" + self.job).json()
+            if job["state"] == "completed":
+                break
+            time.sleep(0.05)
+        self.assertEqual((job["state"], job["result"]), ("completed", "accept"))
+        self.assertEqual(self.client.post(self.endpoint, json={"action": "allow"}).status_code, 409)
+
+    def test_cancellation_closes_active_request(self):
+        self.client.post("/api/tasks/" + self.job + "/cancel", json={}).raise_for_status()
+        self.assertEqual(self.client.get("/api/reviews").json(), [])
+        self.assertEqual(self.client.post(self.endpoint, json={"action": "allow"}).status_code, 409)
+
+    def test_removing_grants_blocks_reply(self):
+        self.app.state.store.set_grants(self.owner, {"sessions"})
+        self.assertEqual(self.client.post(self.endpoint, json={"action": "allow"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/reviews").status_code, 403)
