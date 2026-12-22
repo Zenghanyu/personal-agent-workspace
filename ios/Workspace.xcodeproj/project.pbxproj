@@ -33,6 +33,7 @@
 		E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */; };
 		E5DFE7A15B5E7CDF4FA0746F /* WorkspacePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 558649DBA03CC2164742AFFC /* WorkspacePage.swift */; };
 		E840D5AA977EA6204B6EC0CE /* PairTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C445106A67D5462D5F021F4 /* PairTests.swift */; };
+		F6B6F0861C1B20F05F1A1DA3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C90021B0F955EF7EFAA6015B /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -78,6 +79,7 @@
 		AE23E356F2254A726708511C /* ScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTests.swift; sourceTree = "<group>"; };
 		BBECFE66050766170128D4CD /* ScreenPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenPage.swift; sourceTree = "<group>"; };
 		C4F1A00619D212A3053C0D5A /* Upload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Upload.swift; sourceTree = "<group>"; };
+		C90021B0F955EF7EFAA6015B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D1667AAECF0A553FA67CB68D /* Delivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Delivery.swift; sourceTree = "<group>"; };
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB6E4240D9A427CA664F05E1 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 			isa = PBXGroup;
 			children = (
 				846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */,
+				C90021B0F955EF7EFAA6015B /* Assets.xcassets */,
 				0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */,
 				D1667AAECF0A553FA67CB68D /* Delivery.swift */,
 				376063CF606BF92C21786CEE /* DeliveryPage.swift */,
@@ -263,6 +266,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F6B6F0861C1B20F05F1A1DA3 /* Assets.xcassets in Resources */,
 				C07AD50B9C5C3D4E371BB75F /* SwiftTerm-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -410,7 +414,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
@@ -455,7 +459,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;

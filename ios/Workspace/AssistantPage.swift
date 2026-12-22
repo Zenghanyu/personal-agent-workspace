@@ -1,5 +1,18 @@
 import SwiftUI
 
+private struct WorkspaceMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(.workspaceLogo)
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel("Workspace")
+    }
+}
+
 struct AssistantPage: View {
     @EnvironmentObject private var fleet: Fleet
     @State private var draft = ""
@@ -61,6 +74,15 @@ struct AssistantPage: View {
             }
             .navigationTitle("助手").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !fleet.devices.isEmpty {
+                    ToolbarItem(placement: .principal) {
+                        HStack(spacing: 3) {
+                            WorkspaceMark(size: 30)
+                            Text("助手").font(.headline)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button("个人设置", systemImage: "slider.horizontal.3") { openSettings = true }
                 }
@@ -100,10 +122,8 @@ struct AssistantPage: View {
     @ViewBuilder private var welcome: some View {
         if fleet.devices.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 39, weight: .medium)).foregroundStyle(.white)
-                    .frame(width: 74, height: 74)
-                    .background(.indigo.gradient, in: RoundedRectangle(cornerRadius: 23))
+                WorkspaceMark(size: 108)
+                    .padding(-17)
                 Text("把工作带在身边").font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
                 Text("先连接运行 OpenClaw 的 VPS，再添加你的电脑，就能从手机继续工作。")
                     .font(.body).foregroundStyle(.secondary).lineSpacing(4)
