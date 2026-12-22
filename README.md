@@ -14,6 +14,7 @@
 
 - [双击启动 Mac 或 Windows 电脑端，扫码配对并授权手机接续项目](docs/desktop.md)
 - [更换电脑端版本后，用原来的数据目录恢复手机连接](docs/desktop.md#打开原节点目录)
+- [电脑限时防休眠，Mac 熄屏后继续运行](docs/desktop.md#临时阻止电脑自动睡眠)
 - [产品需求](docs/product-requirements.md)
 - [架构与开发路线](docs/architecture.md)
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
