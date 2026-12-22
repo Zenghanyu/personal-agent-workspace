@@ -1,11 +1,15 @@
 name: Windows node
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
       - '.github/workflows/windows.yml'
       - 'desktop/**'
+      - 'core/planner.rb'
+      - 'core/coordination.rb'
+      - 'ios/Workspace/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark-1024.png'
       - 'Workspace.cmd'
       - 'device/*windows*'
       - 'device/terminal.py'
@@ -46,7 +50,7 @@ jobs:
       - name: Check the local node using disposable pairings and synthetic frames
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
-          desktop.test_node desktop.test_window
+          desktop.test_node desktop.test_window desktop.test_bundled
           device.test_session_replies
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
@@ -60,3 +64,18 @@ jobs:
           call Workspace.cmd --check || exit /b 1
           set PIP_NO_INDEX=1
           call Workspace.cmd --check || exit /b 1
+      - name: Unpack and check the offline Windows app with a real temporary PowerShell
+        shell: cmd
+        run: |
+          python -m venv .build\packaging || exit /b 1
+          .build\packaging\Scripts\python.exe -m pip install --only-binary=:all: -r desktop/bundle-requirements.txt || exit /b 1
+          .build\packaging\Scripts\python.exe -m desktop.package --terminal || exit /b 1
+      - name: Keep the checked preview for a manually requested build
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Workspace-Windows-preview
+          path: .build/desktop/Workspace-Windows-*.zip
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
