@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct WorkspaceApp: App {
     @StateObject private var fleet = Fleet()
+    @UIApplicationDelegateAdaptor(WorkspaceNotifications.self) private var notifications
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
@@ -15,6 +16,8 @@ struct WorkspaceApp: App {
             }
             .tint(.indigo)
             .sheet(isPresented: $fleet.pairing) { PairDevice() }
+            .modifier(NoticeObserver())
+            .environmentObject(notifications)
             .environmentObject(fleet)
             .task(id: phase) {
                 if phase == .active { await fleet.observe() }

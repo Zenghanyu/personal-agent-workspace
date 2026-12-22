@@ -99,6 +99,8 @@ struct DeviceStatus: Codable, Sendable {
     let timestamp, cpu, memory, disk, uptime: Double
     let freeBytes: Int64
     let projects: [String]
+    var pushEnvironment: String? = nil
+    var pushSubscribed: Bool? = nil
 }
 
 struct Enrollment: Decodable {

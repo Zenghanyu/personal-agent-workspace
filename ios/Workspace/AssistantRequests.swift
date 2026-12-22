@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Only opaque identifiers may cross the boundary between system notifications and the app.
 struct RequestRoute: Hashable, Sendable {
-    enum Kind: String, Sendable { case review, job }
+    enum Kind: String, Sendable { case review, job, result, device }
     let client: String
     let kind: Kind
     let id: String
@@ -123,6 +123,7 @@ struct AssistantRequestPanel: View {
     @Environment(\.scenePhase) private var phase
     @State private var checking = true
     @State private var verified = false
+    @State private var fullJob: WorkItem?
     @State private var retry = 0
     @State private var sending = false
     @State private var failure: String?
@@ -134,8 +135,15 @@ struct AssistantRequestPanel: View {
         return fleet.pendingReviews.first { $0.device.client == route.client && $0.review.id == route.id }
     }
     private var job: LocatedJob? {
-        guard route.kind == .job else { return nil }
-        return fleet.waitingJobs.first { $0.device.client == route.client && $0.item.id == route.id }
+        guard let device, let fullJob, fullJob.id == route.id,
+              fleet.online[device.id]?.grants.contains(fullJob.action) == true else { return nil }
+        if route.kind == .job {
+            guard fleet.waitingJobs.contains(where: {
+                $0.device.client == route.client && $0.item.id == route.id
+            }) else { return nil }
+        } else if route.kind != .result { return nil }
+        // The activity feed only carries the first 128 characters. Never approve a truncated prompt.
+        return LocatedJob(device: device, item: fullJob)
     }
 
     var body: some View {
@@ -146,6 +154,21 @@ struct AssistantRequestPanel: View {
                 ReviewForm(entry: entry) { action in
                     let message = action == "answer" ? "回答已提交" : action == "allow" ? "已提交单次授权" : "已提交拒绝"
                     fleet.finish(route, message: "\(message) · \(entry.device.name)")
+                }
+            } else if verified, route.kind == .result, let job {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Label(job.device.name, systemImage: job.device.icon).font(.headline)
+                        Text(job.item.project ?? "助手对话").font(.title2.bold())
+                        Label(job.item.title, systemImage: job.item.icon).foregroundStyle(job.item.tint)
+                        Text(verbatim: job.item.prompt).foregroundStyle(.secondary)
+                        Divider()
+                        if let reply = job.item.result { Text(verbatim: reply).textSelection(.enabled) }
+                        if let code = job.item.error {
+                            Text(WorkFailure(code: code).localizedDescription).foregroundStyle(.red)
+                        }
+                        Button("查看完整对话") { fleet.open(job) }.buttonStyle(.borderedProminent)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                 }
             } else if verified, let job {
                 confirmation(job)
@@ -169,9 +192,10 @@ struct AssistantRequestPanel: View {
             guard let device else { failure = "这台设备已解除配对。"; return }
             do {
                 try await fleet.verifyConnection(to: device)
-                if route.kind == .job {
+                if route.kind == .job || route.kind == .result {
                     let current = try await Node(device).job(route.id)
-                    guard current.id == route.id else { throw NodeError.reply }
+                    guard current.id == route.id, route.kind != .result || !current.active else { throw NodeError.reply }
+                    fullJob = current
                     fleet.record(current, on: device)
                 } else {
                     try await fleet.verifyReview(route, on: device)

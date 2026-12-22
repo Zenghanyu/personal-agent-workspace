@@ -131,6 +131,7 @@ struct ActivityPage: View {
 
 struct Preferences: View {
     @EnvironmentObject private var fleet: Fleet
+    @EnvironmentObject private var notifications: WorkspaceNotifications
     @Environment(\.dismiss) private var dismiss
     @AppStorage("mode") private var mode: Autonomy = .autonomous
     @AppStorage("automaticChat") private var automaticChat = true
@@ -140,6 +141,17 @@ struct Preferences: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        NotificationSettings()
+                    } label: {
+                        HStack {
+                            Label("通知", systemImage: "bell.badge")
+                            Spacer()
+                            Text(notifications.active ? "已开启" : "未开启").foregroundStyle(.secondary)
+                        }
+                    }.accessibilityIdentifier("notificationPreferences")
+                }
                 Section {
                     ForEach(Autonomy.allCases) { value in
                         Button { mode = value } label: {

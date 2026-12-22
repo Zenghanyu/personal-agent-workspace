@@ -18,6 +18,13 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "5"
+        WORKSPACE_PUSH: "off"
+        PAW_ENTITLEMENTS_development: WorkspacePush.entitlements
+        PAW_ENTITLEMENTS_production: WorkspacePush.entitlements
+        PAW_CONDITIONS_development: WORKSPACE_APNS
+        PAW_CONDITIONS_production: "WORKSPACE_APNS WORKSPACE_PRODUCTION_PUSH"
+        CODE_SIGN_ENTITLEMENTS: "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(PAW_CONDITIONS_$(WORKSPACE_PUSH))"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Transport.plist
         GENERATE_INFOPLIST_FILE: YES

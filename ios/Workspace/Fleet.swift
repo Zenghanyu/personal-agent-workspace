@@ -11,6 +11,9 @@ final class Fleet: ObservableObject {
     @Published var activityTab = 0
     @Published var request: RequestRoute?
     @Published var receipt: String?
+    @Published var alertedDevice: Device?
+    @Published private(set) var unavailable = Set<String>()
+    private var consecutiveErrors: [String: Int] = [:]
     @Published private(set) var reviewItems: [String: [AgentReview]] = [:]
     private var reviewGeneration: [String: Int] = [:]
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
@@ -84,6 +87,9 @@ final class Fleet: ObservableObject {
         reviewItems.removeValue(forKey: device.id)
         reviewGeneration.removeValue(forKey: device.client)
         if request?.client == device.client { request = nil }
+        unavailable.remove(device.client)
+        consecutiveErrors.removeValue(forKey: device.client)
+        if alertedDevice?.id == device.id { alertedDevice = nil }
         if conversation.deviceID == device.id { conversation = Conversation() }
     }
 
@@ -104,6 +110,8 @@ final class Fleet: ObservableObject {
             guard status.id == device.id, status.version == 1 else { throw NodeError.identity }
             guard let index = devices.firstIndex(where: { $0.client == device.client }) else { return }
             online[device.id] = status
+            consecutiveErrors[device.client] = 0
+            if unavailable.contains(device.client) { unavailable.remove(device.client) }
             errors.removeValue(forKey: device.id)
             if status.grants != devices[index].grants {
                 var updated = devices
@@ -130,6 +138,10 @@ final class Fleet: ObservableObject {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
             online.removeValue(forKey: device.id)
             reviewItems.removeValue(forKey: device.id)
+            if let failures = consecutiveErrors[device.client] {
+                consecutiveErrors[device.client] = failures + 1
+                if failures == 1 { unavailable.insert(device.client) }
+            }
             errors[device.id] = error.localizedDescription
             if case NodeError.unauthorized = error { await Downloads.shared.clear(device) }
         }
@@ -283,6 +295,12 @@ struct DevicesPage: View {
                 }
             }
             .navigationTitle("设备")
+            .sheet(item: $fleet.alertedDevice) { device in
+                NavigationStack {
+                    DevicePage(device: device)
+                        .toolbar { Button("关闭") { fleet.alertedDevice = nil } }
+                }
+            }
             .searchable(text: $search, prompt: "设备、分组或标签")
             .refreshable { await fleet.refresh() }
             .toolbar {

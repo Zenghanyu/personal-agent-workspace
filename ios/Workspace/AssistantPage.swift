@@ -17,6 +17,7 @@ struct AssistantPage: View {
     @EnvironmentObject private var fleet: Fleet
     @State private var draft = ""
     @State private var openSettings = false
+    @State private var showNotifications = false
     @State private var choosing = false
     @State private var busy = false
     @State private var failure: String?
@@ -66,6 +67,8 @@ struct AssistantPage: View {
                     if fleet.request != nil {
                         RequestMenu()
                     } else {
+                        Button("通知", systemImage: "bell") { showNotifications = true }
+                            .accessibilityIdentifier("assistantNotifications")
                         Button("新对话", systemImage: "square.and.pencil") {
                             draft = ""
                             pending = nil
@@ -89,10 +92,16 @@ struct AssistantPage: View {
                 if fleet.request != nil {
                     composing = false
                     openSettings = false
+                    showNotifications = false
                     choosing = false
                 }
             }
             .sheet(isPresented: $openSettings) { Preferences() }
+            .sheet(isPresented: $showNotifications) {
+                NavigationStack {
+                    NotificationSettings().toolbar { Button("关闭") { showNotifications = false } }
+                }
+            }
             .sheet(isPresented: $choosing) {
                 NavigationStack {
                     SessionList(select: { work in
