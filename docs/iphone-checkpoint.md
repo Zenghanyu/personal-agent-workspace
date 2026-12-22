@@ -2,6 +2,21 @@
 
 ## 当前进度
 
+### 第 26 版装机 · 多台助手主机
+
+- iPhone 15 从第 25 版覆盖升级，沿用原个人签名。50 项真机测试通过。两份配对的设备标识、地址、证书、客户端标识和授权保持一致。两份钥匙串凭据均可读取。升级后保存的默认主机指向原 VPS。
+- 真机通过原配对读取 VPS 状态、助手偏好及七天用量，Bark 已启用且未暂停。本轮未向日常手机发送测试推送，未使用日常主机运行模型。Mac 原节点未监听。
+- 无签名 Release 构建通过。模拟器 126 项中 101 项通过，25 项依赖专项环境，另完成下面的双主机配对和界面测试。两端任务记录及旧计划查询与预期一致。测试中的两台主机均为回环服务，模型回复和通知链接由测试程序模拟。
+
+新增[默认主机选择](assistant-settings.md#选择默认主机)。从其他主机打开历史对话时，回复仍发回原主机。改变默认主机只改变新对话、跨设备匹配和新协作的主机。旧计划通知可打开原主机的计划。模拟器上曾复现从第二台主机打开历史对话后，回复错误发给第一台的问题。`HostTests/testChatNeverChangesServersWhenOpeningAnOldThread` 同时检查正常回复和撤权后禁止转发。
+
+#### 复测两台主机
+
+1. 启动独立的 `Workspace Host Choice QA` 模拟器，安装 Workspace，保持应用数据为空。用节点的开发环境执行 `python -m checks.host_fixture --simulator "$SIM" --invites "$INVITES"`。`SIM` 为这台模拟器的 UDID，`INVITES` 为新的临时目录。服务只监听本机 17481 和 17482 端口，不连接模型或 Bark。
+2. 输出 `Loopback pairings ready` 后，把 `WorkspaceHostAlpha.json` 和 `WorkspaceHostBeta.json` 移到测试 App 容器的 `Library/Caches`。用 Workspace 方案运行 `WorkspaceTests/HostTests/testPrepareHostChoice`。
+3. 在同一模拟器切到 WorkspaceUI 方案，运行 `WorkspaceUITests/CoordinationUITests/testHostChoicePreservesOldConversationAndPlan`。这个用例会录入草稿、切换主机、回复旧对话、重启 App、新建对话，并打开模拟的旧计划通知。测试期间不操作真机。
+4. 同时检查界面测试与服务进程的退出结果。服务端要求前两条消息属于 Alpha 同一对话，后两条是 Beta 上的两段独立对话。旧计划只能向 Alpha 查询。再次运行时使用新的临时目录和空白模拟器数据。
+
 ### 桌面第 8 版与 VPS 更新
 
 - 节点 `9a29a7b` 在排队步骤准备执行时再次向指定的协调节点核实状态。断联时保持排队，已取消的计划不会因为迟到的批准而继续。执行步骤的电脑也需要更新。详见[多设备协作](coordination.md)。
