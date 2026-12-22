@@ -207,6 +207,17 @@ class TaskTests(unittest.TestCase):
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups")
+    async def test_exit_during_signal_does_not_mask_output_limit(self):
+        with patch("device.execution.os.killpg", side_effect=PermissionError) as signal_group:
+            with self.assertRaisesRegex(execution.ExecutionError, "output_limit"):
+                await execution.command(
+                    [sys.executable, "-c", "import time;print('x'*1000, flush=True);time.sleep(.05)"],
+                    b"",
+                    limit=10,
+                )
+            signal_group.assert_called_once()
+
     async def test_input_and_limits(self):
         out = await execution.command(
             [sys.executable, "-c", "import sys;print(sys.stdin.read())"], "中文 $()".encode()

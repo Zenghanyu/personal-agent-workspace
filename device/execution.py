@@ -45,6 +45,23 @@ async def command(argv, data, *, cwd=None, timeout=10, limit=MAX_REPLY):
             proc.stdin.close()
             await proc.stdin.wait_closed()
 
+    async def signal_group(force=False):
+        with contextlib.suppress(ProcessLookupError):
+            try:
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+                elif force:
+                    proc.kill()
+                else:
+                    proc.terminate()
+            except PermissionError as error:
+                # Darwin can refuse a group signal while a short-lived child is
+                # already exiting. Preserve the task error only after confirming exit.
+                try:
+                    await asyncio.wait_for(proc.wait(), 0.2)
+                except TimeoutError:
+                    raise error
+
     try:
         async with asyncio.timeout(timeout):
             output, _, code = await asyncio.gather(read(), send(), proc.wait())
@@ -53,19 +70,11 @@ async def command(argv, data, *, cwd=None, timeout=10, limit=MAX_REPLY):
             return output
     finally:
         if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                if os.name == "posix":
-                    os.killpg(proc.pid, signal.SIGTERM)
-                else:
-                    proc.terminate()
+            await signal_group()
             try:
                 await asyncio.wait_for(proc.communicate(), 2)
             except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    if os.name == "posix":
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    else:
-                        proc.kill()
+                await signal_group(force=True)
                 await proc.communicate()
 
 
