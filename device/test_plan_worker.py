@@ -349,6 +349,67 @@ class LinkedTests(unittest.TestCase):
         self.assertEqual(self.phone.get(record).json()["state"], "cancelled")
         self.assertFalse(self.chats)
 
+    def queued_after_approval(self):
+        self.left["task"]["mode"] = "assisted"
+        self.register()
+        self.step(self.worker, self.worker)
+        key = self.first["id"]
+        self.assertEqual(self.worker.job(self.local, key, 1)["state"], "waiting")
+        with patch.object(self.worker.engine, "schedule"):
+            result = self.phone.post(f"/api/tasks/{key}/approve", json={})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["state"], "queued")
+        return key
+
+    def test_cancel_on_board_prevents_queued_work_before_next_heartbeat(self):
+        key = self.queued_after_approval()
+        self.assertEqual(self.order("cancel")["phase"], "cancelling")
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        with patch("device.execution.resume") as execute:
+            asyncio.run(worker.engine.run(self.local, key))
+            execute.assert_not_called()
+        self.assertEqual(worker.job(self.local, key, 1)["state"], "cancelled")
+        self.step(worker, self.remote)
+        self.assertEqual(self.control.get(self.path).json()["phase"], "cancelled")
+        self.assertEqual(self.chats, [])
+
+    def test_queued_plan_waits_for_board_and_recovers_once_without_phone(self):
+        key = self.queued_after_approval()
+        with patch("device.plan_worker.remote_pulse", side_effect=OSError):
+            asyncio.run(self.worker.engine.run(self.local, key))
+            self.assertEqual(self.worker.job(self.local, key, 1)["state"], "queued")
+            self.step(self.worker, self.remote)
+            self.assertFalse(self.chats)
+        self.step(self.worker, self.worker, self.remote, self.remote)
+        self.assertEqual(self.control.get(self.path).json()["phase"], "completed")
+        self.assertEqual(self.chats, ["sample task 1"])
+        self.assertEqual(len(self.phone.get("/api/tasks").json()), 1)
+        with self.worker.db() as db:
+            runs = db.execute("SELECT count(*) FROM events WHERE item=? AND kind='running'", (key,))
+            self.assertEqual(runs.fetchone()[0], 1)
+
+    def test_queued_plan_requires_matching_receipt_and_current_trust(self):
+        key = self.queued_after_approval()
+        report = self.worker.report
+
+        async def stale(*args):
+            decision = await report(*args)
+            return decision.model_copy(update={"attempt": decision.attempt + 1})
+
+        async def untrusted(*args):
+            decision = await report(*args)
+            self.worker.trusted.remove(self.host.id)
+            return decision
+
+        with patch("device.execution.resume") as execute:
+            with patch.object(self.worker, "report", stale):
+                asyncio.run(self.worker.engine.run(self.local, key))
+                self.assertEqual(self.worker.job(self.local, key, 1)["state"], "queued")
+            with patch.object(self.worker, "report", untrusted):
+                asyncio.run(self.worker.engine.run(self.local, key))
+                self.assertEqual(self.worker.job(self.local, key, 1)["error"], "not_granted")
+            execute.assert_not_called()
+
     def test_trust_withdrawal_or_expiry_prevents_a_delayed_execution(self):
         self.left["task"]["mode"] = "assisted"
         self.register()

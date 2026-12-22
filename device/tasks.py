@@ -89,6 +89,7 @@ class Engine:
         self.closing = False
         self.observer = None
         self.assignment_allowed = None
+        self.confirm_queued = None
 
     async def start(self):
         self.closing = False
@@ -310,6 +311,10 @@ class Engine:
     async def run(self, owner, identifier):
         key = (owner, identifier)
         async with self.slots:
+            # Acquire a slot before checking a delayed release. A lost reply leaves
+            # the task queued, so restart recovery never mistakes it for an execution.
+            if self.confirm_queued and not await self.confirm_queued(*key):
+                return
             if not self.jobs.move(*key, ("queued",), "running"):
                 return
             try:

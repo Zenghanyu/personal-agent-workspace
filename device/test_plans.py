@@ -403,6 +403,31 @@ class PlanTests(unittest.TestCase):
         (active,) = self.client.get("/api/plans?limit=1").json()
         self.assertEqual(active["id"], self.plan["id"])
 
+    def test_local_cancellation_stops_an_approved_step_after_restart(self):
+        expiry = self.create()["expires"]
+        worker = self.app.state.plan_worker
+        first = self.plan["steps"][0]["id"]
+        body = hold(self.plan, 0, worker.local, self.secrets[0], expiry, mode="assisted")
+        self.client.post("/api/plan-holds", json=body).raise_for_status()
+        self.control("start")
+        for index in (1, 2):
+            self.pulse(index)
+        with worker.db() as db:
+            row = db.execute("SELECT * FROM plan_holds").fetchone()
+        asyncio.run(worker.tick(row))
+        with patch.object(worker.engine, "schedule"):
+            for _ in range(2):
+                response = self.client.post(f"/api/tasks/{first}/approve", json={})
+                self.assertEqual(response.json()["state"], "queued")
+        self.assertEqual(self.control("cancel")["phase"], "cancelling")
+        restarted = create_app(self.root, self.config).state.plan_worker
+        with patch("device.execution.chat") as execute:
+            asyncio.run(restarted.engine.run(self.owner, first))
+            execute.assert_not_called()
+        self.assertEqual(restarted.job(self.owner, first, 1)["state"], "cancelled")
+        asyncio.run(restarted.tick(row))
+        self.assertEqual(self.client.get(self.endpoint).json()["phase"], "cancelled")
+
     def test_worker_executes_only_after_explicit_activation(self):
         expiry = self.create()["expires"]
         engine = self.app.state.engine

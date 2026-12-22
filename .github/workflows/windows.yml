@@ -25,6 +25,9 @@ on:
       - 'device/tasks.py'
       - 'device/jobs.py'
       - 'device/test_tasks.py'
+      - 'device/plan_worker.py'
+      - 'device/plans.py'
+      - 'device/test_plans.py'
       - 'device/reviews.py'
       - 'device/test_reviews.py'
       - 'device/session_replies.py'
@@ -67,6 +70,7 @@ jobs:
           device.test_sessions.SessionTests.test_harness_active_segment_beats_stale_json_copy_even_if_never_reopened
           device.test_tasks.TaskTests.test_torn_tail_never_starts_even_with_matching_timestamp
           device.test_tasks.TaskTests.test_fresh_session_preview_observes_a_turn_started_during_the_cache_window
+          device.test_plans.PlanTests.test_local_cancellation_stops_an_approved_step_after_restart
           device.test_interactive.PreviewTests
           device.test_reviews.ReviewTests.test_no_revival_or_stale_read_after_grant_changes
           device.test_reviews.ReviewTests.test_withdrawal_does_not_cancel_unrelated_reviews

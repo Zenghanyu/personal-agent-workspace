@@ -156,6 +156,7 @@ class PlanWorker:
         self.settings = settings
         self.engine = engine
         self.engine.assignment_allowed = self.assignment_allowed
+        self.engine.confirm_queued = self.confirm_queued
         self.board = board
         self.trusted = Coordinators(store, settings)
         self.next = {}
@@ -266,32 +267,81 @@ class PlanWorker:
             raise ValueError("Invalid assignment")
         return job
 
-    def assignment_allowed(self, job):
-        # A queued or approved task might start after a reboot or long wait for an execution slot.
+    def assignment(self, owner, identifier):
+        """Return the original reservation, or None for a standalone task."""
         with self.db() as db:
             row = db.execute(
                 """SELECT h.* FROM reserved_jobs r LEFT JOIN plan_holds h
                            ON h.step=r.step AND h.owner=r.owner WHERE r.owner=? AND r.item=?""",
-                (job["owner"], job["id"]),
+                (owner, identifier),
             ).fetchone()
             if row is None:
-                return True
+                return None
             if not row["step"] or row["expires"] <= time.time() or row["problem"]:
-                return False
-            if job["id"] != job_id(row["step"], row["attempt"]):
-                return False
-            try:
-                hold = self.unpack(row)
-                self.authorized(db, job["owner"], hold)
-                if time.time() < (hold.startAt or 0):
-                    return False
-            except (OSError, ValueError, InvalidToken, KeyError, TypeError, HTTPException):
-                return False
-            if hold.action == "chat" and row["profile"] != self.engine.profiles.version(
-                db, job["owner"]
-            ):
-                return False
-        return hold.coordinator == self.local or hold.coordinator in self.trusted.all()
+                raise ValueError("Inactive assignment")
+            if identifier != job_id(row["step"], row["attempt"]):
+                raise ValueError("Stale attempt")
+            hold = self.unpack(row)
+            self.authorized(db, owner, hold)
+            if time.time() < (hold.startAt or 0):
+                raise ValueError("Too early")
+            if hold.action == "chat" and row["profile"] != self.engine.profiles.version(db, owner):
+                raise ValueError("Changed profile")
+        peer = None if hold.coordinator == self.local else self.trusted.all()[hold.coordinator]
+        return hold, row["attempt"], peer
+
+    def assignment_allowed(self, job):
+        try:
+            self.assignment(job["owner"], job["id"])
+            return True
+        except (OSError, ValueError, InvalidToken, KeyError, TypeError, HTTPException):
+            return False
+
+    async def report(self, peer, hold, owner, attempt, state, issue, has_job, idle_ready):
+        pulse = Pulse(
+            plan=hold.plan,
+            step=hold.id,
+            tool=hold.tool,
+            project=hold.task.project,
+            target=pairing(self.settings, owner),
+            lane=lane(hold.task.ref, hold.id),
+            attempt=attempt,
+            state=state,
+            issue=issue,
+            hasJob=has_job,
+            idleReady=idle_ready,
+            afterPlan=hold.afterPlan,
+        )
+        if peer is None:
+            return self.board.pulse(hold.token, pulse, local_owner=owner)
+        return await asyncio.to_thread(remote_pulse, peer, hold.token, pulse)
+
+    async def confirm_queued(self, owner, identifier):
+        """Check for a cancellation after approval, queueing or executor restart."""
+        try:
+            assignment = self.assignment(owner, identifier)
+        except (OSError, ValueError, InvalidToken, KeyError, TypeError, HTTPException):
+            self.engine.jobs.move(owner, identifier, ("queued",), "failed", error="not_granted")
+            return False
+        if assignment is None:
+            return True
+        hold, attempt, peer = assignment
+        try:
+            decision = await self.report(
+                peer, hold, owner, attempt, "queued", None, True, True if hold.waitForIdle else None
+            )
+        except (OSError, ValueError, http.client.HTTPException, HTTPException):
+            # The regular worker will retry this same job once the board responds.
+            return False
+        if decision.plan != hold.plan or decision.step != hold.id or decision.attempt != attempt:
+            return False
+        if decision.order in {"cancel", "discard"} or min(hold.expires, decision.expires) <= time.time():
+            self.engine.jobs.move(owner, identifier, ("queued",), "cancelled")
+            self.next[hold.id] = 0
+            return False
+        # In the pulse protocol a released step with an existing job receives
+        # "hold" to keep its current assignment. Only ready steps receive "start".
+        return decision.order == "hold"
 
     def change(self, key, attempt, issue=None):
         with self.db() as db:
@@ -356,25 +406,10 @@ class PlanWorker:
             if problem:
                 state = "cancelled" if problem == "cancelled" else "failed"
                 issue = safe_issue(problem)
-        pulse = Pulse(
-            plan=hold.plan,
-            step=key,
-            tool=hold.tool,
-            project=hold.task.project,
-            target=pairing(self.settings, owner),
-            lane=lane(hold.task.ref, key),
-            attempt=attempt,
-            state=state,
-            issue=issue,
-            hasJob=job is not None,
-            idleReady=idle_ready,
-            afterPlan=hold.afterPlan,
-        )
         try:
-            if local:
-                decision = self.board.pulse(hold.token, pulse, local_owner=owner)
-            else:
-                decision = await asyncio.to_thread(remote_pulse, peer, hold.token, pulse)
+            decision = await self.report(
+                peer, hold, owner, attempt, state, issue, job is not None, idle_ready
+            )
         except (OSError, ValueError, http.client.HTTPException, HTTPException):
             self.next[key] = time.monotonic() + 6
             return
@@ -390,7 +425,9 @@ class PlanWorker:
             self.next[key] = 0
             return
         if decision.order != "start":
-            if state in RETRY:
+            if state == "queued" and decision.attempt == attempt:
+                self.engine.schedule(owner, job["id"])
+            elif state in RETRY:
                 self.next[key] = time.monotonic() + 5
             elif state == "ready" and hold.startAt is not None:
                 # A day-long wait should not require a TLS handshake every three seconds.
