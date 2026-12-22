@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -174,6 +175,36 @@ class Wire:
 
 @unittest.skipUnless(sys.platform == "win32", "Native Windows ConPTY")
 class NativeConsoleTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_prerequisites_in_isolated_worker(self):
+        # Exercise the same Win32 calls in a disposable process. Report failures only
+        # in the native test, without logging live terminal output on paired nodes.
+        program = """
+import os, sys, runpy, traceback
+worker = runpy.run_path(sys.argv[1])
+try:
+    job = worker['contain']()
+    console = worker['open_console'](80, 24)
+    assert console.isalive()
+    console.set_size(90, 31)
+    assert console.pid
+except BaseException:
+    traceback.print_exc()
+    sys.stderr.flush()
+    os._exit(1)
+os._exit(0)
+"""
+        with tempfile.TemporaryDirectory() as cwd:
+            subprocess.run(
+                [sys.executable, "-I", "-c", program, str(win.WORKER)],
+                cwd=cwd,
+                env=win.environment(),
+                check=True,
+                timeout=20,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+            )
+
     async def test_powershell_rejoin_and_job_cleanup(self):
         self.assertTrue(win.supported())
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
