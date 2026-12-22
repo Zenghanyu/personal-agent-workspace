@@ -6,12 +6,14 @@ struct PlanLaunch: Identifiable, Sendable {
         let id, target, tool, proof, lane: String
         let project: String?
         let after: [String]
+        let waitForIdle: Bool?
     }
 
     struct Outline: Encodable, Sendable {
         let id, title: String
         let hours: Int
         let startAt: Int?
+        let afterPlan: String?
         let steps: [Step]
     }
 
@@ -19,6 +21,8 @@ struct PlanLaunch: Identifiable, Sendable {
         let plan, coordinator, token, tool: String
         let expires: Double
         let startAt: Int?
+        let afterPlan: String?
+        let waitForIdle: Bool?
         let task: Submission
     }
 
@@ -27,6 +31,7 @@ struct PlanLaunch: Identifiable, Sendable {
         let task: Submission
         let token: String
         let after: [String]
+        let waitForIdle: Bool
         var id: String { task.id }
 
         var metadata: Step {
@@ -34,7 +39,8 @@ struct PlanLaunch: Identifiable, Sendable {
                 SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
             }
             return Step(id: id, target: target.device.planIdentity, tool: target.tool,
-                        proof: hash(token), lane: hash(task.ref ?? id), project: task.project, after: after)
+                        proof: hash(token), lane: hash(task.ref ?? id), project: task.project, after: after,
+                        waitForIdle: waitForIdle ? true : nil)
         }
     }
 
@@ -45,16 +51,19 @@ struct PlanLaunch: Identifiable, Sendable {
     let title: String
     let hours: Int
     let startAt: Int?
+    let previous: PlanPrerequisite?
     let items: [Item]
 
     var outline: Outline {
-        Outline(id: id, title: title, hours: hours, startAt: startAt, steps: items.map(\.metadata))
+        Outline(id: id, title: title, hours: hours, startAt: startAt, afterPlan: previous?.id,
+                steps: items.map(\.metadata))
     }
 
     init(host: Device, title: String, hours: Int, steps: [PlanDraftStep], targets: [PlanTarget],
          collectFiles: Bool, omitMemory: Bool, startAt: Int? = nil,
+         previous: PlanPrerequisite? = nil,
          approval: (PlanTarget, Bool) -> ApprovalPlan) throws {
-        try PlanDraftStep.validate(steps, among: targets)
+        try PlanDraftStep.validate(steps, among: targets, triggered: previous != nil || (steps.count == 1 && startAt != nil))
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...80).contains(name.unicodeScalars.count), (1...24).contains(hours),
               !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
@@ -69,6 +78,7 @@ struct PlanLaunch: Identifiable, Sendable {
             }
         }
         self.startAt = startAt
+        self.previous = previous
         // Editing a cancelled draft must never reuse its server-side task identifiers.
         let ids = Dictionary(uniqueKeysWithValues: steps.map { ($0.id, UUID().uuidString.lowercased()) })
         self.items = try steps.map { step in
@@ -84,22 +94,25 @@ struct PlanLaunch: Identifiable, Sendable {
                                   project: target.project, collect: collectFiles && target.offersFiles,
                                   omitMemory: omitMemory && target.session == nil)
             return Item(target: target, task: task, token: token,
-                        after: steps.map(\.id).filter(step.after.contains).compactMap { ids[$0] })
+                        after: steps.map(\.id).filter(step.after.contains).compactMap { ids[$0] },
+                        waitForIdle: step.waitForIdle)
         }
     }
 
     func assignment(_ item: Item, expires: Double) -> Assignment {
         Assignment(plan: id, coordinator: host.cacheMarker, token: item.token, tool: item.target.tool,
-                   expires: expires, startAt: startAt, task: item.task)
+                   expires: expires, startAt: startAt, afterPlan: previous?.id,
+                   waitForIdle: item.waitForIdle ? true : nil, task: item.task)
     }
 
     func verify(_ record: PlanRecord) throws {
         let checked = try record.checked(id)
         guard checked.title == title, checked.steps.count == items.count, checked.startAt == startAt,
+              checked.afterPlan == previous?.id, checked.previousTitle == previous?.title,
               zip(checked.steps, items).allSatisfy({ step, item in
                   step.id == item.id && step.target == item.target.device.planIdentity &&
                       step.tool == item.target.tool && step.project == item.target.project &&
-                      step.after == item.after
+                      step.after == item.after && (step.waitForIdle == true) == item.waitForIdle
               }) else { throw NodeError.reply }
     }
 

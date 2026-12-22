@@ -4,6 +4,7 @@ struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     let ref, tool, project, state: String
     let updated: Double
     let resumable: Bool
+    var canWaitForIdle: Bool? = nil
     var id: String { ref }
     var label: String {
         if state == "busy" { return "工作中" }
@@ -188,7 +189,9 @@ struct WorkFailure: LocalizedError {
         case "coordinator_disabled": "需要一台已开启协作的智能体主机。请检查主机版本和对话权限。"
         case "untrusted_coordinator": "执行设备尚未登记这台协作主机。请在电脑上核对主机证书。"
         case "plan_missing": "未找到这个计划，请检查主机和配对。"
-        case "plan_limit": "一次可安排 2 至 10 步，同一配对最多保留 8 个进行中的计划。"
+        case "plan_limit": "普通协作需要 2 至 10 步。设置触发条件后可以只安排 1 步。每个配对最多同时保留 8 个计划。"
+        case "trigger_unavailable": "触发条件需要更新协作主机和参与设备。请确认设备在线并支持此功能。"
+        case "prerequisite_unavailable": "前置计划已取消、已到期或尚未启动，请重新选择。"
         case "plan_changed", "id_already_used": "计划状态已变化，请先刷新并核对进度。"
         case "plan_expired": "计划已到期，或设备时间与主机不一致。"
         case "invalid_start_time": "请选择未来的开始时间，并在有效期内至少留出 5 分钟执行。"

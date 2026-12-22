@@ -86,6 +86,114 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertFalse(item("taskDelivery").exists)
     }
 
+    func testSingleStepFollowUpSurvivesRelaunchAndFollowsCancellation() throws {
+        try open()
+        let parent = "Parent" + String(UUID().uuidString.prefix(5))
+        let child = "Next" + String(UUID().uuidString.prefix(5))
+        func reopenPlans() {
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8))
+            activity()
+        }
+        func enable(_ id: String) {
+            let toggle = app.switches[id].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 6), id)
+            if !toggle.isHittable { app.swipeUp() }
+            XCTAssertTrue(toggle.isEnabled)
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+            XCTAssertEqual(toggle.value as? String, "1")
+        }
+        func addStep(_ tool: String, title: String) {
+            tap("newPlan", timeout: 18)
+            tap("addPlanStep")
+            tap("choosePlanTarget")
+            tap("pickAgent-" + tool)
+            if tool == "OMP" { enable("waitForIdle") }
+            enter("stepPrompt", "Synthetic " + title)
+            tap("saveStep")
+            enter("planTitle", title + "\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        }
+        activity()
+        addStep("OMP", title: parent)
+        enable("schedulePlan")
+        tap("reviewPlan")
+        XCTAssertTrue(app.staticTexts["等待此会话空闲，不会改派"].firstMatch.waitForExistence(timeout: 6))
+        tap("startPlan")
+        wait("planStage", "已预约")
+        reopenPlans()
+        addStep("OpenClaw", title: child)
+        XCTAssertFalse(item("reviewPlan").isEnabled)
+        if !item("choosePreviousPlan").isHittable { app.swipeUp() }
+        tap("choosePreviousPlan")
+        tap("previousPlan-" + parent)
+        tap("reviewPlan")
+        wait("startPlan", "登记", timeout: 6)
+        tap("startPlan")
+        wait("planStage", "等待前置计划")
+        wait("stepState0", "等待前置计划")
+        reopenPlans()
+        tap("openPlan-" + child)
+        wait("planStage", "等待前置计划")
+        XCTAssertFalse(item("openStep0").exists)
+        reopenPlans()
+        tap("openPlan-" + parent)
+        tap("cancelPlan")
+        tap("取消整个计划")
+        wait("planStage", "已取消")
+        reopenPlans()
+        tap("openPlan-" + child)
+        wait("planStage", "已取消")
+        XCTAssertFalse(item("openStep0").exists)
+    }
+
+    func testBusySessionWaitsForAnExplicitEndBeforeRequestingApproval() throws {
+        try open()
+        let title = "Idle" + String(UUID().uuidString.prefix(5))
+        func externalTurn(_ active: Bool) {
+            app.tabBars.firstMatch.buttons["助手"].tap()
+            tap("新对话")
+            enter("prompt", active ? "Begin fixture turn" : "End fixture turn")
+            tap("发送")
+            wait("replyText", active ? "Fixture turn active" : "Fixture turn ended", timeout: 16)
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 9))
+            activity()
+        }
+        externalTurn(true)
+        tap("newPlan", timeout: 16)
+        tap("addPlanStep")
+        tap("choosePlanTarget")
+        wait("pickAgent-OMP", "工作中", timeout: 10)
+        tap("pickAgent-OMP")
+        let idle = app.switches["waitForIdle"].firstMatch
+        XCTAssertTrue(idle.waitForExistence(timeout: 6))
+        XCTAssertEqual(idle.value as? String, "1")
+        XCTAssertFalse(idle.isEnabled)
+        let confirm = app.switches["askStep"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        if (confirm.value as? String) != "1" {
+            confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        }
+        enter("stepPrompt", "Verify the report")
+        tap("saveStep")
+        enter("planTitle", title + "\n")
+        tap("reviewPlan")
+        tap("startPlan")
+        wait("planStage", "等待会话空闲")
+        wait("stepState0", "等待会话空闲")
+        XCTAssertFalse(item("openStep0").exists)
+        externalTurn(false)
+        tap("openPlan-" + title)
+        wait("stepState0", "需要确认")
+        XCTAssertFalse(item("stepOutput0").exists)
+        tap("cancelPlan")
+        tap("取消整个计划")
+        wait("planStage", "已取消")
+    }
+
     func testScheduledPlanWaitsAcrossRelaunchAndCancels() throws {
         try open()
         activity()

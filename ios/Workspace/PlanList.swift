@@ -4,8 +4,11 @@ extension PlanRecord {
     var label: String {
         switch phase {
         case "draft": "未启动"
+        case "linking" where waitingForPrevious: "等待前置计划"
         case "linking": waitingForTime ? "已预约" : "等待设备连接"
-        case "running": needsAttention ? "有步骤等你处理" : "执行中"
+        case "running" where needsAttention: "有步骤等你处理"
+        case "running" where waitingForIdle: "等待会话空闲"
+        case "running": "执行中"
         case "paused": "已暂停"
         case "attention": "需要处理"
         case "cancelling": "正在取消"
@@ -41,6 +44,11 @@ struct PlanProgress: View {
             }
             ProgressView(value: Double(plan.completed), total: Double(plan.steps.count)).tint(plan.tint)
                 .accessibilityLabel("已完成 \(plan.completed) 步，共 \(plan.steps.count) 步")
+            if let previous = plan.previousTitle, let id = plan.afterPlan {
+                Label("前置计划 · \(previous) · \(id.prefix(8))",
+                      systemImage: plan.previousCompleted == true ? "checkmark.circle" : "link")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
             if let startAt = plan.startAt, !plan.finished {
                 Label("最早开始 " + Date(timeIntervalSince1970: Double(startAt))
                     .formatted(date: .abbreviated, time: .shortened), systemImage: "clock")

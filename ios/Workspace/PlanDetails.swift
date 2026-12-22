@@ -88,6 +88,8 @@ struct PlanDetails: View {
     private var statusNote: String {
         switch plan.phase {
         case "draft": "还没有启动。未能完成登记的计划会在 30 分钟后过期。"
+        case "linking" where plan.waitingForPrevious: "前置计划成功后才会执行。它取消或到期时，本计划也会取消。"
+        case "running" where plan.waitingForIdle: "正在等待指定会话空闲。手机可以离线，设备会在执行前再次检查权限。"
         case "linking": plan.waitingForTime ? "登记已完成。主机和执行设备都会检查预约时间，手机可以离线。"
             : "等待所有执行设备首次联系 \(host.name)。未完成登记的计划会在 30 分钟后过期。"
         case "paused": "暂不启动后续步骤。已经放行的任务仍可继续。"
@@ -125,10 +127,11 @@ struct PlanDetails: View {
 
     private func status(_ step: PlanRecord.Step) -> String {
         if step.state == "ready" && !step.blocked {
+            if plan.waitingForPrevious { return "等待前置计划" }
             if plan.waitingForTime { return "等待预约时间" }
             if plan.phase == "paused" { return "计划已暂停" }
             if plan.steps.allSatisfy({ !step.after.contains($0.id) || $0.state == "completed" }) {
-                return "等待调度"
+                return step.waitingForIdle == true ? "等待会话空闲" : "等待调度"
             }
         }
         if plan.phase == "expired" && !step.finished { return "到期前" + step.label }
@@ -155,6 +158,9 @@ struct PlanDetails: View {
                 Spacer(minLength: 6)
                 Text(review?.review.caption ?? status(step)).foregroundStyle(review?.review.tint ?? step.tint)
                     .font(.caption.weight(.medium)).accessibilityIdentifier("stepState\(index)")
+            }
+            if step.waitForIdle == true {
+                Text("仅在指定会话空闲时执行").font(.caption).foregroundStyle(.secondary)
             }
             if !parents.isEmpty {
                 Text("依赖步骤 " + parents.joined(separator: "、")).font(.caption).foregroundStyle(.secondary)

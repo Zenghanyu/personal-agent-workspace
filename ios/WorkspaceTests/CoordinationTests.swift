@@ -71,6 +71,8 @@ final class CoordinationTests: XCTestCase {
         let options = fleet.planTargets(on: coordinator)
         XCTAssertEqual(options.map(\.tool), ["OpenClaw","OMP"])
         XCTAssertTrue(options.allSatisfy(\.available))
+        XCTAssertTrue(options.allSatisfy(\.supportsTriggers))
+        XCTAssertEqual(options.map(\.canWait), [false, true])
     }
     #endif
 
@@ -131,6 +133,86 @@ final class CoordinationTests: XCTestCase {
         XCTAssertThrowsError(try scheduled.verify(record))
         record.startAt = now + 3500
         XCTAssertThrowsError(try record.checked())
+    }
+
+    func testIdleWaitMustBeExplicitAndSupported() throws {
+        func target(_ state: String, allowed: Bool?) -> PlanTarget {
+            let session = AgentSession(ref: targets[1].session!.ref, tool: "OMP", project: "QA",
+                                       state: state, updated: 35, resumable: false, canWaitForIdle: allowed)
+            return PlanTarget(device: targets[1].device, session: session, offersFiles: false, supportsTriggers: true)
+        }
+        let busy = target("busy", allowed: true)
+        var step = draft()[0]
+        XCTAssertFalse(busy.available)
+        XCTAssertFalse(busy.usable(waitForIdle: false))
+        XCTAssertTrue(busy.usable(waitForIdle: true))
+        XCTAssertFalse(target("unknown", allowed: true).canWait)
+        XCTAssertFalse(target("busy", allowed: nil).canWait)
+        XCTAssertThrowsError(try PlanDraftStep.validate([step], among: [busy], triggered: true))
+        XCTAssertThrowsError(try PlanDraftStep.validate([step], among: targets, triggered: true))
+        step.waitForIdle = true
+        XCTAssertNoThrow(try PlanDraftStep.validate([step], among: [busy]))
+        XCTAssertThrowsError(try PlanDraftStep.validate([step], among: targets))
+        let plain = try launch()
+        let outline = String(decoding: try JSONEncoder().encode(plain.outline), as: UTF8.self)
+        XCTAssertFalse(outline.contains("afterPlan"))
+        XCTAssertFalse(outline.contains("waitForIdle"))
+    }
+
+    func testConditionalPlanRejectsMissingOrReplacedGates() async throws {
+        let previous = PlanPrerequisite(id: UUID().uuidString.lowercased(), title: "Release prerequisite")
+        var target = targets[1]
+        target.supportsTriggers = true
+        var step = draft()[0]
+        step.waitForIdle = true
+        let now = Int(Date.now.timeIntervalSince1970)
+        let plan = try PlanLaunch(host: host, title: "Next", hours: 1, steps: [step], targets: [target],
+                                  collectFiles: false, omitMemory: false, startAt: now + 600,
+                                  previous: previous) { target, ask in
+            ApprovalPlan(mode: .autonomous, requestConfirmation: ask, action: target.action, allowed: true)
+        }
+        let item = plan.items[0]
+        let assignment = plan.assignment(item, expires: Double(now + 3600))
+        XCTAssertEqual(assignment.task.ref, target.session?.ref)
+        XCTAssertEqual(assignment.afterPlan, previous.id)
+        XCTAssertEqual(assignment.waitForIdle, true)
+        XCTAssertEqual(plan.outline.afterPlan, previous.id)
+        XCTAssertEqual(plan.outline.steps[0].waitForIdle, true)
+        let metadata = String(decoding: try JSONEncoder().encode(plan.outline), as: UTF8.self)
+        XCTAssertFalse(metadata.contains(step.text))
+        XCTAssertFalse(metadata.contains(previous.title))
+        let older = BoardFixture(.ok)
+        do {
+            _ = try await plan.publish(using: older)
+            XCTFail("An incomplete echo must block registration")
+        } catch NodeError.reply {}
+        let registered = await older.registered
+        XCTAssertTrue(registered.isEmpty)
+        var ready = PlanRecord.Step(id: item.id, target: target.device.planIdentity, tool: target.tool,
+                                    project: target.project, after: [], attempt: 1, state: "ready",
+                                    issue: nil, job: nil, seen: nil, updated: Double(now), blocked: false,
+                                    waitForIdle: true, waitingForIdle: true)
+        func record(_ phase: String) -> PlanRecord {
+            PlanRecord(id: plan.id, title: plan.title, phase: phase, created: Double(now), expires: Double(now+3600),
+                       steps: [ready], startAt: plan.startAt, afterPlan: previous.id,
+                       previousTitle: previous.title, previousCompleted: phase == "running")
+        }
+        var reply = record("linking")
+        XCTAssertNoThrow(try plan.verify(reply))
+        XCTAssertTrue(reply.waitingForPrevious)
+        XCTAssertFalse(reply.waitingForTime)
+        reply.previousCompleted = true
+        XCTAssertTrue(reply.waitingForTime)
+        XCTAssertTrue(record("running").waitingForIdle)
+        reply.afterPlan = UUID().uuidString.lowercased()
+        XCTAssertThrowsError(try plan.verify(reply))
+        reply.afterPlan = previous.id
+        reply.previousTitle = "Different"
+        XCTAssertThrowsError(try plan.verify(reply))
+        ready.waitForIdle = nil
+        XCTAssertThrowsError(try record("linking").checked())
+        ready.waitingForIdle = nil
+        XCTAssertThrowsError(try plan.verify(record("linking")))
     }
 
     func testDeviceBindingNoTaskBodyOrBearerInMetadata() throws {

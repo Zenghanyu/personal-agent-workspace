@@ -10,7 +10,7 @@ struct StepEditor: View {
     @State private var choosing = false
     @FocusState private var focused: Bool
 
-    private var target: PlanTarget? { targets.first { $0.id == step.target && $0.available } }
+    private var target: PlanTarget? { targets.first { $0.id == step.target } }
     var body: some View {
         NavigationStack {
             Form {
@@ -27,6 +27,15 @@ struct StepEditor: View {
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("choosePlanTarget")
+                    if let target, target.canWait {
+                        Toggle("等会话空闲再执行", isOn: $step.waitForIdle)
+                            .disabled(!target.available && step.waitForIdle)
+                            .accessibilityIdentifier("waitForIdle")
+                        if step.waitForIdle || !target.available {
+                            Text("只等待选中的会话。到期仍未空闲就停止等待，不会改派给其他 Agent。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Section("这一步的要求") {
                     TextField("输入具体任务", text: $step.prompt, axis: .vertical)
@@ -63,11 +72,13 @@ struct StepEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { step.issue = nil; save(step); dismiss() }
                         .accessibilityIdentifier("saveStep")
-                        .disabled(target == nil || !(1...16000).contains(step.text.unicodeScalars.count))
+                        .disabled(target?.usable(waitForIdle: step.waitForIdle) != true ||
+                                  !(1...16000).contains(step.text.unicodeScalars.count))
                 }
             }
             .navigationDestination(isPresented: $choosing) {
                 PlanTargetPicker(targets: targets, choice: step.target) { target in
+                    step.waitForIdle = target.canWait && (!target.available || (step.target == target.id && step.waitForIdle))
                     step.target = target.id
                     choosing = false
                 }
@@ -94,10 +105,13 @@ private struct PlanTargetPicker: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(target.name).foregroundStyle(.primary)
                             Text(target.subtitle).font(.caption).foregroundStyle(.secondary)
+                            if target.canWait && !target.available {
+                                Text("选中后将等待此会话空闲").font(.caption).foregroundStyle(.tint)
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         if target.id == choice { Image(systemName: "checkmark") }
                     }.padding(.vertical, 3).contentShape(Rectangle())
-                }.disabled(!target.available).accessibilityIdentifier("pickAgent-" + target.tool)
+                }.disabled(!target.available && !target.canWait).accessibilityIdentifier("pickAgent-" + target.tool)
             }
         }.overlay {
             if visible.isEmpty { ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass") }
@@ -112,6 +126,11 @@ struct PlanReview: View {
     let finish: (PlanLaunch.Outcome) -> Void
     @State private var sending = false
     @State private var issue: String?
+    private var conditional: Bool { plan.previous != nil || plan.items.contains(where: \.waitForIdle) }
+    private var action: String {
+        if plan.startAt != nil { return "预约" }
+        return conditional ? "登记" : "启动"
+    }
 
     var body: some View {
         NavigationStack {
@@ -120,6 +139,11 @@ struct PlanReview: View {
                     Text(plan.title).font(.headline)
                     LabeledContent("协作主机", value: plan.host.name)
                     LabeledContent("有效期", value: "\(plan.hours) 小时")
+                    if let previous = plan.previous {
+                        LabeledContent("等待成功", value: previous.name)
+                        Text("前置计划取消或到期时，本计划也会取消。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if let startAt = plan.startAt {
                         LabeledContent("最早开始", value: Date(timeIntervalSince1970: Double(startAt))
                             .formatted(date: .abbreviated, time: .shortened))
@@ -133,10 +157,15 @@ struct PlanReview: View {
                         Text(item.target.name).font(.headline)
                         Text(item.target.subtitle).font(.caption).foregroundStyle(.secondary)
                         Text(item.task.prompt).textSelection(.enabled)
-                        Label(positions.isEmpty ? (plan.startAt == nil ? "计划启动后即可执行" : "到预约时间后可执行") :
+                        Label(positions.isEmpty ? (conditional ? "启动条件满足后可执行" :
+                              (plan.startAt == nil ? "计划启动后即可执行" : "到预约时间后可执行")) :
                               "等待步骤 " + positions.map { String($0+1) }.joined(separator: "、"),
                               systemImage: positions.isEmpty ? "play.circle" : "link")
                             .font(.subheadline).foregroundStyle(.secondary)
+                        if item.waitForIdle {
+                            Label("等待此会话空闲，不会改派", systemImage: "hourglass")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                         Label(item.task.wouldStart ? "允许直接执行" : "执行前向我确认",
                               systemImage: item.task.wouldStart ? "checkmark.shield" : "hand.raised")
                             .font(.subheadline).foregroundStyle(item.task.wouldStart ? Color.secondary : .orange)
@@ -162,7 +191,7 @@ struct PlanReview: View {
                 Button(action: publish) {
                     HStack {
                         if sending { ProgressView().tint(.white) }
-                        Text(sending ? "正在登记步骤" : (plan.startAt == nil ? "启动 \(plan.items.count) 步协作" : "预约 \(plan.items.count) 步协作"))
+                        Text(sending ? "正在登记步骤" : "\(action) \(plan.items.count) 步协作")
                             .fontWeight(.semibold)
                     }.frame(maxWidth: .infinity).padding(.vertical, 6)
                 }.buttonStyle(.borderedProminent).disabled(sending || issue != nil)

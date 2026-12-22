@@ -90,6 +90,13 @@ def main():
 
     async def chat(settings, owner, thread, prompt, *args):
         assert settings.id == config.id
+        # Script an external OMP turn through the synthetic chat. Only the temporary
+        # transcript changes, so the worker still has to discover its real state.
+        if prompt in {"Begin fixture turn", "End fixture turn"}:
+            busy = prompt == "Begin fixture turn"
+            with source.open("a") as transcript:
+                transcript.write(json.dumps(rows[1 if busy else 2]) + "\n")
+            return ("Fixture turn active" if busy else "Fixture turn ended"), 7
         await asyncio.sleep(2)
         return "Host test complete", 7
 

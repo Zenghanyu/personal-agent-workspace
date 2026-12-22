@@ -113,6 +113,7 @@ struct DeviceStatus: Codable, Sendable {
     var assistantSettings: Bool? = nil
     var planHost: Bool? = nil
     var planScheduling: Bool? = nil
+    var planTriggers: Bool? = nil
     var planTargets: [String]? = nil
 }
 

@@ -2,11 +2,13 @@
 
 ## 当前进度
 
+第 13 版加入[单步自动化、等待前置计划成功和等待指定会话空闲](coordination.md)。iPhone 无签名 Release 构建通过。独立模拟器与两个回环 HTTPS 节点验证了单步组合条件、重启 App 后恢复等待状态、取消前置计划时一并取消后续计划。模拟 OMP 会话明确结束当前回合后，要求确认的步骤才进入待批准状态。取消后核对执行设备的数据库，任务从未启动，两端都已清除待执行指令。节点另测前置计划失败后重试、会话忙碌时重启服务、原会话被替换、撤权及重复放行。尚未部署到日常使用的 Mac、VPS 和 iPhone。
+
 第 12 版增加[助手和直连对话的语音草稿](link.md)。已通过无签名 iPhone Release 构建。独立模拟器上用合成文字验证了草稿合并、取消、重录、权限拒绝、切后台丢弃未确认内容以及两处键盘点空白收起。语音和录音权限只在点「开始说话」时按需请求。尚未更新日常 iPhone，真实麦克风、首次系统授权、普通话与英语的设备端识别和来电中断仍待真机验证。
 
 [电脑端预览包](desktop-build.md)已在 Apple 芯片 Mac 上解压自检。使用临时身份验证了单次配对、重启后原身份继续访问、中文文件名断点续传、终端输入、撤权后拒绝下载。额外复测使用只包含系统工具的命令搜索路径。电脑端构建号独立于 iPhone，目前尚未用预览包替换日常运行的节点。
 
-[Windows 预览包验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51130555591)在 Windows Server 2025 x64 上通过。66 项中 65 项通过，跳过 1 项 Mac 专用检查。源码启动器连续两次启动，源码与 ZIP 解压版都通过临时节点的配对、重启续传、撤权和真实 PowerShell 运算。未发布或保留此次自动构建的 Windows ZIP。
+[Windows 预览包验证](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51135538846)在 Windows Server 2025 x64 上通过。66 项中 65 项通过，跳过 1 项 Mac 专用检查。源码启动器连续两次启动，源码与 ZIP 解压版都通过临时节点的配对、重启续传、撤权和真实 PowerShell 运算。未发布或保留此次自动构建的 Windows ZIP。
 
 Windows 11 普通用户桌面仍待验收。打包器扫描 `OpenConsole.exe` 时报告 `ext-ms-win-uiacore-l1-1-0.dll`、`ext-ms-win-uiacore-l1-1-1.dll` 两条依赖解析警告。实机需核对解压版的终端启动、中文输入、切换窗口、断开再接入和撤权退出。还需与 iPhone 验证屏幕授权弹窗、真实画面和文件双向传输。
 
