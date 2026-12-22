@@ -2,3 +2,4 @@
 PyInstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
 Pillow==13.0.0; sys_platform != "win32"
+tzdata==2026.6; sys_platform == "win32"

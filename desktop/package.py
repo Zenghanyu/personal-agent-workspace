@@ -150,6 +150,9 @@ def freeze(work):
             "--console",
             "--hide-console",
             "hide-early",
+            # PyWin32 loads this from native code when converting NTFS timestamps.
+            "--hidden-import",
+            "win32timezone",
             "--hidden-import",
             "device.windows_screen",
             "--hidden-import",
