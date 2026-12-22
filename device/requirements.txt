@@ -6,3 +6,5 @@ cryptography==51.0.1
 qrcode==8.3.1
 psutil==7.2.2
 zstandard==0.26.0; python_version < "3.14"
+pywinpty==3.1.2; sys_platform == "win32"
+pywin32==312; sys_platform == "win32"

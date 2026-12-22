@@ -18,6 +18,7 @@
 - [私网与 Clash TUN 共存](docs/networking.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
 - [Mac 和 Windows 只读实时屏幕](docs/screen.md)
+- [Windows 节点安装、配对和 PowerShell 终端](docs/windows.md)
 - [项目网页预览与服务发现](docs/web.md)
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 - [按设备、项目和单次任务设置确认规则](docs/confirmation.md)

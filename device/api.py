@@ -70,6 +70,7 @@ def create_app(home: Path, settings: Settings):
             expiry.cancel()
             coordination.cancel()
             await asyncio.gather(cleanup, delivery, expiry, coordination, return_exceptions=True)
+            await app.state.terminals.shutdown()
             await app.state.forwarding.close()
             await app.state.engine.stop()
 

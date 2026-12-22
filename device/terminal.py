@@ -1,6 +1,7 @@
-"""A revocable, single-writer stream to one of this client's private tmux sessions."""
+"""A revocable, single-writer stream to one of this client's private tmux or ConPTY sessions."""
 
 import asyncio
+import codecs
 import contextlib
 import errno
 import json
@@ -26,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .access import capabilities, requires
 from .identity import digest
+from .windows_terminal import Consoles
 
 router = APIRouter()
 access = requires("terminal")
@@ -56,6 +58,7 @@ class Terminals:
         self.settings = settings
         self.writers = set()
         self.lock = asyncio.Lock()
+        self.windows = Consoles() if sys.platform == "win32" else None
         with self.store.db() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS terminals(
                 owner TEXT NOT NULL, id TEXT PRIMARY KEY, title TEXT NOT NULL,
@@ -106,23 +109,18 @@ class Terminals:
         rows = self.owned(owner)
         if not rows:
             return []
-        names = (
-            await self.tmux(owner, "list-sessions", "-F", "#{session_name}", optional=True)
-        ).splitlines()
+        if self.windows is not None:
+            names = self.windows.live()
+        else:
+            names = (
+                await self.tmux(owner, "list-sessions", "-F", "#{session_name}", optional=True)
+            ).splitlines()
         return [dict(row, alive=row["id"] in names, attached=row["id"] in self.writers) for row in rows]
 
-    async def create(self, owner, body):
-        cwd = self.store.home / "shell"
-        if body.project:
-            cwd = self.settings.projects.get(body.project)
-            if not cwd or not cwd.is_dir():
-                raise HTTPException(403, "project_not_granted")
+    async def start(self, owner, identifier, cwd, body):
+        if self.windows is not None:
+            await self.windows.start(identifier, cwd, body.cols, body.rows)
         else:
-            cwd.mkdir(exist_ok=True, mode=0o700)
-        async with self.lock:
-            if len(self.owned(owner)) >= 12:
-                raise HTTPException(409, "terminal_limit")
-            identifier = "p" + secrets.token_hex(16)
             await self.tmux(
                 owner,
                 "new-session",
@@ -141,6 +139,42 @@ class Terminals:
                 "set-clipboard",
                 "off",
             )
+
+    async def stop(self, owner, identifier):
+        if self.windows is not None:
+            await self.windows.close(identifier)
+        else:
+            await self.tmux(owner, "kill-session", "-t", "=" + identifier, optional=True)
+
+    async def shutdown(self):
+        if self.windows is not None:
+            await self.windows.shutdown()
+
+    async def history(self, owner, identifier):
+        self.get(owner, identifier)
+        if self.windows is not None:
+            try:
+                return self.windows.get(identifier).log.text
+            except OSError:
+                raise HTTPException(409, "terminal_unavailable") from None
+        text = await self.tmux(
+            owner, "capture-pane", "-p", "-J", "-S", "-500", "-t", "=" + identifier + ":"
+        )
+        return text[-262144:]
+
+    async def create(self, owner, body):
+        cwd = self.store.home / "shell"
+        if body.project:
+            cwd = self.settings.projects.get(body.project)
+            if not cwd or not cwd.is_dir():
+                raise HTTPException(403, "project_not_granted")
+        else:
+            cwd.mkdir(exist_ok=True, mode=0o700)
+        async with self.lock:
+            if len(self.owned(owner)) >= 12:
+                raise HTTPException(409, "terminal_limit")
+            identifier = "p" + secrets.token_hex(16)
+            await self.start(owner, identifier, cwd, body)
             try:
                 with self.store.db() as db:
                     db.execute(
@@ -148,13 +182,13 @@ class Terminals:
                         (owner, identifier, body.title, body.project, time.time()),
                     )
             except BaseException:
-                await self.tmux(owner, "kill-session", "-t", "=" + identifier, optional=True)
+                await self.stop(owner, identifier)
                 raise
         return dict(self.get(owner, identifier), alive=True, attached=False)
 
     async def remove(self, owner, identifier):
         self.get(owner, identifier)
-        await self.tmux(owner, "kill-session", "-t", "=" + identifier, optional=True)
+        await self.stop(owner, identifier)
         with self.store.db() as db:
             db.execute("DELETE FROM terminals WHERE id=? AND owner=?", (identifier, owner))
 
@@ -243,7 +277,7 @@ class Attachment:
         finally:
             (loop.remove_reader if read else loop.remove_writer)(self.master)
 
-    async def output(self, socket):
+    async def output(self, socket, valid):
         while True:
             try:
                 data = os.read(self.master, 32768)
@@ -254,7 +288,7 @@ class Attachment:
                 if exc.errno == errno.EIO:
                     return
                 raise
-            if not data:
+            if not data or not valid():
                 return
             await socket.send_bytes(data)
 
@@ -287,7 +321,7 @@ class Attachment:
 
         tasks = [
             asyncio.create_task(coro)
-            for coro in (self.input(socket, valid), self.output(socket), authorize())
+            for coro in (self.input(socket, valid), self.output(socket, valid), authorize())
         ]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -297,6 +331,36 @@ class Attachment:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+
+class WindowsAttachment(Attachment):
+    @contextlib.asynccontextmanager
+    async def open(self, cols, rows):
+        self.console = self.manager.windows.get(self.identifier)
+        self.queue = self.console.attach()
+        try:
+            await self.console.resize(self.queue, cols, rows)
+            yield self
+        finally:
+            self.console.detach(self.queue)
+
+    async def output(self, socket, valid):
+        while (data := await self.queue.get()) is not None:
+            if not valid():
+                return
+            await asyncio.wait_for(socket.send_bytes(data), 5)
+
+    async def input(self, socket, valid):
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        while True:
+            message = await socket.receive()
+            if message["type"] == "websocket.disconnect" or not valid():
+                return
+            if message.get("text") is not None:
+                size = Size.model_validate_json(message["text"])
+                await self.console.resize(self.queue, size.cols, size.rows)
+            elif text := decoder.decode(message["bytes"]):
+                await self.console.input(self.queue, text)
 
 
 @router.get("/api/terminals")
@@ -318,11 +382,7 @@ async def close(request: Request, identifier: str, client=Depends(access)):
 @router.get("/api/terminals/{identifier}/history")
 async def history(request: Request, identifier: str, client=Depends(access)):
     manager = request.app.state.terminals
-    manager.get(client["id"], identifier)
-    text = await manager.tmux(
-        client["id"], "capture-pane", "-p", "-J", "-S", "-500", "-t", "=" + identifier + ":"
-    )
-    return dict(text=text[-262144:])
+    return dict(text=await manager.history(client["id"], identifier))
 
 
 @router.websocket("/api/terminals/{identifier}/stream")
@@ -359,9 +419,10 @@ async def stream(
     manager.writers.add(identifier)
     try:
         await socket.accept()
-        async with Attachment(manager, identifier, client["id"]).open(cols, rows) as attachment:
+        transport = WindowsAttachment if manager.windows is not None else Attachment
+        async with transport(manager, identifier, client["id"]).open(cols, rows) as attachment:
             await attachment.run(socket, valid)
-    except (OSError, WebSocketDisconnect, ValidationError):
+    except (OSError, WebSocketDisconnect, ValidationError, UnicodeDecodeError):
         pass
     finally:
         manager.writers.discard(identifier)
