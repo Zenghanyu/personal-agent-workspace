@@ -202,8 +202,13 @@ struct WorkFailure: LocalizedError {
 }
 
 extension Node {
-    func jobs(thread: String? = nil) async throws -> [WorkItem] {
-        try await get("tasks", query: thread.map { [URLQueryItem(name: "thread", value: $0)] } ?? [])
+    func jobs(thread: String? = nil, before: Double? = nil) async throws -> [WorkItem] {
+        var items = thread.map { [URLQueryItem(name: "thread", value: $0)] } ?? []
+        if let before {
+            items.append(URLQueryItem(name: "before", value: String(before)))
+            items.append(URLQueryItem(name: "limit", value: "100"))
+        }
+        return try await get("tasks", query: items)
     }
     func job(_ id: String) async throws -> WorkItem { try await get("tasks/\(id)") }
     func submit(_ body: Submission) async throws -> WorkItem { try await post("tasks", body) }

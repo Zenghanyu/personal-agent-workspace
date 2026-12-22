@@ -3,6 +3,7 @@ import SwiftUI
 struct WorkspacePage: View {
     @EnvironmentObject private var fleet: Fleet
     @State private var selectedID: String?
+    @State private var project: SearchProject?
     var selected: Device? {
         fleet.devices.first { $0.id == selectedID } ??
             fleet.devices.first { $0.role == "primary" } ?? fleet.host ?? fleet.devices.first
@@ -34,7 +35,7 @@ struct WorkspacePage: View {
                             }
                             if let error = fleet.errors[device.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
                         }
-                        DeviceTools(device: device)
+                        DeviceTools(device: device, project: $project)
                     }.refreshable { await fleet.refresh() }
                 } else {
                     ContentUnavailableView {
@@ -48,6 +49,7 @@ struct WorkspacePage: View {
             }
             .navigationTitle("工作台")
             .toolbar { Button("添加设备", systemImage: "plus") { fleet.pairing = true } }
+            .sheet(item: $project) { SearchSheet(project: $0) }
             .sheet(item: $fleet.openedDelivery) { route in
                 DeliveryFromNotice(route: route)
                     .onAppear { selectedID = fleet.devices.first { $0.client == route.client }?.id }
@@ -58,6 +60,7 @@ struct WorkspacePage: View {
 
 struct DeviceTools: View {
     let device: Device
+    @Binding var project: SearchProject?
     @EnvironmentObject private var fleet: Fleet
     var status: DeviceStatus? { fleet.online[device.id] }
     var grants: [String] { status?.grants ?? device.grants }
@@ -99,14 +102,17 @@ struct DeviceTools: View {
         }
         if let projects = status?.projects, !projects.isEmpty {
             Section("项目") {
-                ForEach(projects, id: \.self) { project in
-                    if grants.contains("terminal") {
-                        NavigationLink { ShellList(device: device, project: project) } label: {
-                            Label(project, systemImage: "folder")
-                        }
-                    } else {
-                        Label(project, systemImage: "folder")
+                ForEach(projects, id: \.self) { name in
+                    Button {
+                        project = SearchProject(client: device.client, name: name)
+                    } label: {
+                        HStack {
+                            Label(name, systemImage: "folder")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.tertiary)
+                        }.contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain).accessibilityIdentifier("projectOverview." + name)
                 }
             }
         }

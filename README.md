@@ -22,6 +22,7 @@
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 - [助手通知、Bark 后台提醒与 Apple 推送配置](docs/notifications.md)
 - [关机前将成品暂存到 VPS](docs/vps-cache.md)
+- [在手机上搜索、打开项目和接续会话](docs/search.md)
 
 ## 开发预览
 

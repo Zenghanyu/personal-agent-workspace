@@ -147,6 +147,11 @@ final class Fleet: ObservableObject {
                 var updated = devices
                 updated[index].grants = status.grants
                 save(updated)
+                reviewGeneration[device.client, default: 0] += 1
+                reviewItems[device.id] = reviewItems[device.id]?.filter {
+                    status.grants.contains($0.job == nil ? "review" : "resume")
+                }
+                history[device.id] = history[device.id]?.filter { status.grants.contains($0.action) }
             }
             if status.grants.contains("files") {
                 if device.hasTaskFileGrants && !status.hasTaskFileGrants {
@@ -172,7 +177,7 @@ final class Fleet: ObservableObject {
                    jobs.contains(where: { job in
                        job.publishedFiles && !past.contains { $0.id == job.id && $0.publishedFiles }
                    }) { nextFileCheck[device.client] = nil }
-                history[device.id] = jobs
+                history[device.id] = jobs.filter { status.grants.contains($0.action) }
             }
             if let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
                 if waitForFiles { await synchronizeFiles(live) }
@@ -188,7 +193,11 @@ final class Fleet: ObservableObject {
             }
             errors[device.id] = error.localizedDescription
             nextFileCheck[device.client] = nil
-            if case NodeError.unauthorized = error { await invalidateFiles(device) }
+            if case NodeError.unauthorized = error {
+                catalogs.removeValue(forKey: device.id)
+                history.removeValue(forKey: device.id)
+                await invalidateFiles(device)
+            }
         }
     }
 
@@ -261,7 +270,8 @@ final class Fleet: ObservableObject {
     }
 
     func record(_ item: WorkItem, on device: Device) {
-        guard devices.contains(where: { $0.client == device.client }) else { return }
+        guard devices.contains(where: { $0.client == device.client && $0.grants.contains(item.action) }),
+              online[device.id]?.grants.contains(item.action) != false else { return }
         if item.publishedFiles { nextFileCheck[device.client] = nil }
         history[device.id] = [item] + (history[device.id] ?? []).filter { $0.id != item.id }
     }

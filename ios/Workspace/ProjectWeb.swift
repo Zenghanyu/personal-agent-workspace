@@ -223,6 +223,7 @@ private struct WebPanel: View {
 
 struct ProjectSites: View {
     let device: Device
+    var project: String? = nil
     @State private var sites: [ProjectSite] = []
     @State private var loading = true
     @State private var failure: String?
@@ -260,7 +261,10 @@ struct ProjectSites: View {
 
     private func refresh() async {
         defer { loading = false }
-        do { sites = try await Node(device).sites(); failure = nil }
+        do {
+            sites = try await Node(device).sites().filter { project == nil || $0.project == project }
+            failure = nil
+        }
         catch { failure = WorkFailure.describe(error); sites = [] }
     }
 }

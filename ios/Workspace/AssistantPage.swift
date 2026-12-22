@@ -17,6 +17,7 @@ struct AssistantPage: View {
     @EnvironmentObject private var fleet: Fleet
     @State private var draft = ""
     @State private var openSettings = false
+    @State private var searching = false
     @State private var showNotifications = false
     @State private var choosing = false
     @State private var busy = false
@@ -82,6 +83,14 @@ struct AssistantPage: View {
                         RequestMenu()
                     }
                 } else {
+                    if !fleet.devices.isEmpty {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("搜索全部", systemImage: "magnifyingglass") {
+                                composing = false
+                                searching = true
+                            }.accessibilityIdentifier("globalSearch")
+                        }
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("通知", systemImage: "bell") { showNotifications = true }
                             .accessibilityIdentifier("assistantNotifications")
@@ -110,6 +119,7 @@ struct AssistantPage: View {
                 if fleet.request != nil {
                     composing = false
                     editingName = false
+                    searching = false
                     showingIntro = false
                     openSettings = false
                     showNotifications = false
@@ -117,6 +127,7 @@ struct AssistantPage: View {
                 }
             }
             .sheet(isPresented: $editingName) { AssistantNameEditor() }
+            .sheet(isPresented: $searching) { SearchSheet() }
             .sheet(isPresented: $showingIntro) { LinkIntroduction() }
             .sheet(isPresented: $openSettings) { Preferences() }
             .sheet(isPresented: $showNotifications) {

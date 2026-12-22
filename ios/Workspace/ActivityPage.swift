@@ -79,6 +79,7 @@ struct ActivityPage: View {
     @EnvironmentObject private var fleet: Fleet
     @State private var search = ""
     @State private var activeOnly = false
+    @State private var searching = false
 
     private var filtered: [LocatedJob] {
         fleet.jobs.filter { job in
@@ -119,12 +120,19 @@ struct ActivityPage: View {
             .navigationTitle("动态")
             .onAppear { if fleet.displaySessions { fleet.activityTab = 1; fleet.displaySessions = false } }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("搜索全部", systemImage: "magnifyingglass") { searching = true }
+                        .accessibilityIdentifier("activitySearch")
+                }
                 if fleet.activityTab == 0 {
-                    Button(activeOnly ? "显示全部" : "仅未完成", systemImage: activeOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
-                        activeOnly.toggle()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(activeOnly ? "显示全部" : "仅未完成", systemImage: activeOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                            activeOnly.toggle()
+                        }
                     }
                 }
             }
+            .sheet(isPresented: $searching) { SearchSheet() }
         }
     }
 }
