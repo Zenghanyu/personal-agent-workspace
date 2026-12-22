@@ -29,6 +29,33 @@ final class ReviewTests: XCTestCase {
                            questions: [first, second])
     }
 
+    func testOnlyExactUnambiguousReviewCanBeOpened() throws {
+        let first = example()
+        let second = example()
+        XCTAssertEqual(try AgentReview.match([first, second], id: second.id), second)
+        XCTAssertThrowsError(try AgentReview.match([first], id: second.id))
+        XCTAssertThrowsError(try AgentReview.match([second, second], id: second.id))
+        XCTAssertFalse(first.canRead(["sessions", "resume"]))
+        XCTAssertTrue(first.canRead(["review"]))
+        XCTAssertNil(first.receipt)
+    }
+
+    func testReceiptStatesDoNotReportSuccessfulExecutionOrReuseQuestionText() throws {
+        for (state, decision, text) in [("sent", "allow", "等待电脑端读取"), ("received", "allow", "已读取单次批准"),
+                                        ("received", "answer", "已读取回答"), ("received", "deny", "已读取拒绝"),
+                                        ("expired", "allow", "已过期"), ("cancelled", "allow", "已取消")] {
+            let item = AgentReview(id: "123", tool: "OMP", project: "QA", kind: "permission",
+                                   title: "private", detail: "private", state: state, ref: nil, job: "task",
+                                   decision: decision, created: 1, updated: 2, expires: 3, questions: [])
+            XCTAssertFalse(item.canRead(["review", "resume"]))
+            XCTAssertTrue(item.canRead(["sessions", "resume"]))
+            let receipt = try XCTUnwrap(item.receipt)
+            XCTAssertTrue(receipt.contains(text))
+            XCTAssertFalse(receipt.contains("private"))
+            XCTAssertFalse(receipt.contains("执行成功"))
+        }
+    }
+
     func testMultiSelectAndTypedAnswersStaySeparate() throws {
         let item = example()
         let options = item.questions[0]

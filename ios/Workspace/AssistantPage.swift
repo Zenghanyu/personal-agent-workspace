@@ -405,7 +405,7 @@ struct AssistantPage: View {
         }
         do {
             let node = try Node(device)
-            let list = try await ConversationRead.recover(current: current, reconnecting: { reconnecting = $0 }) {
+            let list = try await ReadRecovery.recover(current: current, reconnecting: { reconnecting = $0 }) {
                 try await node.jobs(thread: thread.thread)
             }
             guard list.allSatisfy({ $0.thread == thread.thread }) else { throw NodeError.reply }
@@ -420,7 +420,7 @@ struct AssistantPage: View {
             }
             while let last = messages.last, last.active, !Task.isCancelled {
                 try await Task.sleep(for: .seconds(last.state == "waiting" ? 4 : 1.3))
-                let status = try await ConversationRead.recover(current: current, reconnecting: { reconnecting = $0 }) {
+                let status = try await ReadRecovery.recover(current: current, reconnecting: { reconnecting = $0 }) {
                     try await node.job(last.id)
                 }
                 guard messages.last == last else { return }

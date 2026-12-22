@@ -96,3 +96,9 @@ python -m checks.notification_fixture --home TEST_NODE_DIRECTORY --simulator SIM
 ```
 
 这组测试检查真实系统本地横幅、点开回答、草稿保留、单次确认、模拟器主屏幕点击注入的远程提醒、从两条待办中定位指定请求以及拒绝回传。夹具不会执行卡片上显示的命令。模拟器注入未经过 Apple 的提供方服务器，真机验收需要合法的签名和开发或分发环境。
+
+### 模拟回执丢失
+
+使用同一台专用模拟器，确保唯一测试项目为空目录 `TEST_NODE_DIRECTORY/Workspace`。停止原测试服务，保持原配对且关闭外部推送。运行 `python -m checks.review_recovery_fixture --home TEST_NODE_DIRECTORY`，紧接着运行 `WorkspaceUITests/NoticeUITests/testRecoverLostAnswerAndApprovalReceipts`。
+
+测试让第一次详情查询等待，直到用户点「重新核对」。这期间不会显示任何提交按钮。随后拦下一次未抵达节点的回答，再让手机查询时两次收到 503。核对草稿后手动重试，节点保存回答但丢弃回执。下一条批准也会丢失回执。最后检查工具各取走一次决定，两个请求的正文和答案均已清除，手机重新打开处理记录时无法重复授权。

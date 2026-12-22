@@ -153,10 +153,6 @@ struct AssistantRequestPanel: View {
     @State private var confirm = false
 
     private var device: Device? { fleet.devices.first { $0.client == route.client } }
-    private var entry: LocatedReview? {
-        guard route.kind == .review else { return nil }
-        return fleet.pendingReviews.first { $0.device.client == route.client && $0.review.id == route.id }
-    }
     private var job: LocatedJob? {
         guard let device, let fullJob, fullJob.id == route.id,
               fleet.online[device.id]?.grants.contains(fullJob.action) == true else { return nil }
@@ -171,13 +167,13 @@ struct AssistantRequestPanel: View {
 
     var body: some View {
         Group {
-            if checking {
-                ProgressView("正在核对请求")
-            } else if verified, let entry {
-                ReviewForm(entry: entry) { action in
+            if route.kind == .review, let device {
+                ReviewDetail(device: device, identifier: route.id) { action in
                     let message = action == "answer" ? "回答已提交" : action == "allow" ? "已提交单次授权" : "已提交拒绝"
-                    fleet.finish(route, message: "\(message) · \(entry.device.name)")
+                    fleet.finish(route, message: "\(message) · \(device.name)")
                 }
+            } else if checking {
+                ProgressView("正在核对请求")
             } else if verified, route.kind == .result, let job {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -214,16 +210,13 @@ struct AssistantRequestPanel: View {
             failure = nil
             verified = false
             guard let device else { failure = "这台设备已解除配对。"; return }
+            guard route.kind == .job || route.kind == .result else { return }
             do {
                 try await fleet.verifyConnection(to: device)
-                if route.kind == .job || route.kind == .result {
-                    let current = try await Node(device).job(route.id)
-                    guard current.id == route.id, route.kind != .result || !current.active else { throw NodeError.reply }
-                    fullJob = current
-                    fleet.record(current, on: device)
-                } else {
-                    try await fleet.verifyReview(route, on: device)
-                }
+                let current = try await Node(device).job(route.id)
+                guard current.id == route.id, route.kind != .result || !current.active else { throw NodeError.reply }
+                fullJob = current
+                fleet.record(current, on: device)
                 verified = true
             } catch {
                 failure = WorkFailure.describe(error)

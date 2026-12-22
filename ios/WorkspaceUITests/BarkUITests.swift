@@ -129,7 +129,9 @@ final class BarkUITests: XCTestCase {
         field.typeText("Swift")
         app.buttons["发送回答"].tap()
         openWorkspaceIfAsked(app, timeout: 5)
-        XCTAssertTrue(app.staticTexts["当前无法处理"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["电脑端已读取回答。"].waitForExistence(timeout: 12))
+        XCTAssertFalse(app.staticTexts["private"].exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "reviewAnswer").firstMatch.exists)
         XCTAssertFalse(app.buttons["发送回答"].exists)
         XCTAssertFalse(app.buttons["允许本次操作"].exists)
     }

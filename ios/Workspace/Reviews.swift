@@ -17,6 +17,33 @@ struct AgentReview: Decodable, Identifiable, Equatable, Sendable {
     let questions: [Question]
 
     var permission: Bool { kind == "permission" }
+    var receipt: String? {
+        switch state {
+        case "sent": "设备已保存决定，等待电脑端读取。"
+        case "received":
+            switch decision {
+            case "answer": "电脑端已读取回答。"
+            case "allow": "电脑端已读取单次批准。执行结果请查看原任务。"
+            case "deny": "电脑端已读取拒绝决定。"
+            default: "电脑端已读取决定。"
+            }
+        case "cancelled": "请求已取消，不能再提交。"
+        case "expired": "请求已过期，电脑端没有取走决定。"
+        default: nil
+        }
+    }
+
+    func canRead(_ grants: [String]) -> Bool {
+        job == nil ? grants.contains("review") : grants.contains("resume") && grants.contains("sessions")
+    }
+
+    static func match(_ items: [Self], id: String) throws -> Self {
+        // Earlier nodes can return the entire history even with the identifier filter.
+        let matches = items.filter { $0.id == id }
+        guard let entry = matches.first else { throw WorkFailure(code: "review_missing") }
+        guard matches.count == 1, entry.state == "pending" || entry.receipt != nil else { throw NodeError.reply }
+        return entry
+    }
     var caption: String {
         switch state {
         case "pending": permission ? "请求授权" : "需要回答"
@@ -88,8 +115,13 @@ struct ReviewDraft {
 }
 
 extension Node {
-    func reviews() async throws -> [AgentReview] {
-        try await get("reviews", query: [URLQueryItem(name: "history", value: "true")])
+    func reviews(identifier: String? = nil) async throws -> [AgentReview] {
+        var query = [URLQueryItem(name: "history", value: "true")]
+        if let identifier {
+            guard UUID(uuidString: identifier) != nil else { throw NodeError.reply }
+            query.append(URLQueryItem(name: "identifier", value: identifier))
+        }
+        return try await get("reviews", query: query)
     }
 
     func respond(to review: AgentReview, with reply: ReviewReply) async throws {
@@ -163,7 +195,16 @@ struct ReviewInbox: View {
                 }
             }
             if !past.isEmpty {
-                Section("处理记录") { ForEach(past) { reviewRow($0) } }
+                Section("处理记录") {
+                    ForEach(past) { entry in
+                        Button { selected = entry } label: {
+                            HStack {
+                                reviewRow(entry)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("reviewHistory")
+                    }
+                }
             }
         }
         .overlay {
@@ -178,14 +219,8 @@ struct ReviewInbox: View {
         .refreshable { await fleet.refresh(); await fleet.refreshReviews() }
         .sheet(item: $selected) { entry in
             NavigationStack {
-                Group {
-                    if let live = fleet.pendingReviews.first(where: { $0.id == entry.id }) {
-                        ReviewForm(entry: live) { _ in selected = nil }
-                    } else {
-                        ContentUnavailableView("请求已结束或设备离线", systemImage: "clock")
-                    }
-                }
-                .navigationTitle(entry.review.caption).navigationBarTitleDisplayMode(.inline)
+                ReviewDetail(device: entry.device, identifier: entry.review.id) { _ in selected = nil }
+                .navigationTitle("请求详情").navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("关闭") { selected = nil } }
             }
         }
@@ -215,21 +250,188 @@ struct ReviewInbox: View {
     }
 }
 
-struct ReviewForm: View {
-    let entry: LocatedReview
+struct ReviewDetail: View {
+    let device: Device
+    let identifier: String
+    let submitted: (String) -> Void
     @EnvironmentObject private var fleet: Fleet
-    var submitted: (String) -> Void
     @Environment(\.scenePhase) private var phase
-    @FocusState private var writing: Bool
+    @State private var record: AgentReview?
     @State private var draft = ReviewDraft()
     @State private var sending = false
+    @State private var reconnecting = false
+    @State private var checking = true
+    @State private var uncertain = false
+    @State private var revision = 0
     @State private var failure: String?
+    @State private var rejection: String?
+
+    private var paired: Bool { fleet.devices.contains { $0.client == device.client && $0.id == device.id } }
+    private var canRead: Bool {
+        guard let record, let status = fleet.online[device.id] else { return false }
+        return record.canRead(status.grants)
+    }
+    private var unavailable: String? {
+        if !paired { return "这台设备已解除配对。" }
+        if let failure { return failure }
+        if let record, let status = fleet.online[device.id], !record.canRead(status.grants) {
+            return NodeError.forbidden.localizedDescription
+        }
+        return nil
+    }
+
+    var body: some View {
+        ZStack {
+            if let unavailable {
+                ContentUnavailableView {
+                    Label("当前无法处理", systemImage: "exclamationmark.circle")
+                } description: {
+                    Text(unavailable)
+                } actions: {
+                    if paired { Button("重新核对") { revision += 1 } }
+                }
+            } else if checking || uncertain || reconnecting || record == nil || !canRead {
+                ReviewCheckProgress(uncertain: uncertain, reconnecting: reconnecting) {
+                    guard phase == .active, !sending, paired else { return }
+                    revision += 1
+                }.id(revision).disabled(sending || phase != .active)
+            } else if let record, let receipt = record.receipt {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label(device.name, systemImage: device.icon).font(.headline)
+                    Text("\(record.project) · \(record.tool)").foregroundStyle(.secondary)
+                    Label(record.caption, systemImage: record.state == "sent" ? "clock" : "doc.text")
+                        .font(.title2.bold()).accessibilityIdentifier("reviewReceipt")
+                    Text(receipt)
+                    Text(Date(timeIntervalSince1970: record.updated), style: .time)
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(20)
+            } else if let record {
+                ReviewForm(entry: LocatedReview(device: device, review: record), draft: $draft,
+                           sending: sending, failure: rejection) { reply in submit(reply, for: record) }
+            }
+        }
+        .interactiveDismissDisabled(sending)
+        .overlay { if phase != .active { Color(.systemBackground).ignoresSafeArea() } }
+        .onChange(of: phase) { if phase != .active { checking = true } }
+        .task(id: phase == .active ? revision : nil) {
+            guard phase == .active, !sending, paired, !Task.isCancelled else { return }
+            await check(revision)
+        }
+    }
+
+    // The list may temporarily disappear offline, or drop this item off the last page.
+    // Keep the draft only in this detail view and verify the exact request before showing controls.
+    @MainActor private func check(_ expected: Int) async {
+        func current() -> Bool { paired && !sending && expected == revision }
+        failure = nil
+        checking = true
+        reconnecting = false
+        do {
+            let node = try Node(device)
+            var verify = true
+            while current() {
+                let item = try await ReadRecovery.recover(current: current, reconnecting: {
+                    reconnecting = $0
+                    if $0 { verify = true }
+                }) {
+                    if verify || fleet.online[device.id] == nil {
+                        try await fleet.verifyConnection(to: device)
+                        verify = false
+                    }
+                    let rows = try await node.reviews(identifier: identifier)
+                    return try AgentReview.match(rows, id: identifier)
+                }
+                guard let status = fleet.online[device.id], item.canRead(status.grants) else {
+                    throw NodeError.forbidden
+                }
+                if let record, item.state == "pending", item != record { throw NodeError.reply }
+                if item.state == "pending" {
+                    if uncertain { rejection = "设备尚未记录决定，请重新核对后提交。" }
+                } else {
+                    draft = ReviewDraft()
+                    rejection = nil
+                    if record?.state == "pending" {
+                        fleet.clearReview(LocatedReview(device: device, review: item))
+                    }
+                }
+                uncertain = false
+                if record != item { record = item }
+                checking = false
+                if item.state != "pending" && item.state != "sent" { return }
+                try await Task.sleep(for: .seconds(3))
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled && current() else { return }
+            failure = WorkFailure.describe(error)
+            record = nil
+            draft = ReviewDraft()
+        }
+    }
+
+    private func submit(_ reply: ReviewReply, for item: AgentReview) {
+        guard !checking, !sending, !uncertain, paired, canRead, !reconnecting, phase == .active, item == record,
+              item.state == "pending", item.expires > Date().timeIntervalSince1970 else { return }
+        sending = true
+        rejection = nil
+        revision += 1
+        Task {
+            do {
+                try await Node(device).respond(to: item, with: reply)
+                draft = ReviewDraft()
+                fleet.clearReview(LocatedReview(device: device, review: item))
+                submitted(reply.action)
+                await fleet.refreshReviews(for: device)
+            } catch {
+                // Never repeat the POST, including after a timeout or a lost success response.
+                if case NodeError.response(422, _) = error {
+                    rejection = WorkFailure.describe(error)
+                } else {
+                    uncertain = true
+                    reconnecting = true
+                }
+                sending = false
+                revision += 1
+            }
+        }
+    }
+}
+
+private struct ReviewCheckProgress: View {
+    let uncertain: Bool
+    let reconnecting: Bool
+    let recheck: () -> Void
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView(uncertain ? "未收到回执，正在核对，不会自动重发" :
+                         reconnecting ? "连接暂时中断，正在重新核对请求" : "正在核对请求")
+                .accessibilityIdentifier("checkingReview")
+            if slow {
+                Button("重新核对", action: recheck).buttonStyle(.bordered)
+                    .accessibilityIdentifier("recheckReview")
+            }
+        }
+        .task {
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            slow = true
+        }
+    }
+}
+
+private struct ReviewForm: View {
+    let entry: LocatedReview
+    @Binding var draft: ReviewDraft
+    let sending: Bool
+    let failure: String?
+    let send: (ReviewReply) -> Void
+    @Environment(\.scenePhase) private var phase
+    @FocusState private var writing: Bool
     @State private var confirm = false
 
     private var item: AgentReview { entry.review }
-    private var connected: Bool {
-        fleet.online[entry.device.id] != nil && fleet.pendingReviews.contains { $0.id == entry.id }
-    }
 
     var body: some View {
         ScrollView {
@@ -268,8 +470,7 @@ struct ReviewForm: View {
         } message: {
             Text("\(entry.device.name) · \(item.project) · \(item.tool)\n\(item.title)")
         }
-        .interactiveDismissDisabled(sending)
-        .overlay { if phase != .active { Color(.systemBackground).ignoresSafeArea() } }
+        .disabled(sending)
     }
 
     @ViewBuilder private func questionBody(_ q: AgentReview.Question) -> some View {
@@ -312,8 +513,8 @@ struct ReviewForm: View {
             let expiry = Date(timeIntervalSince1970: item.expires)
             let expired = expiry <= timeline.date
             VStack(spacing: 12) {
-                if !connected || expired {
-                    Text("请求已结束或设备离线，请回到列表刷新。").font(.callout).foregroundStyle(.secondary)
+                if expired {
+                    Text("已超过请求时限，不能再提交。").font(.callout).foregroundStyle(.secondary)
                 } else {
                     HStack {
                         Image(systemName: "clock")
@@ -340,21 +541,7 @@ struct ReviewForm: View {
     }
 
     private func submit(_ reply: ReviewReply) {
-        guard connected, !sending, phase == .active, item.expires > Date().timeIntervalSince1970 else { return }
-        sending = true
         writing = false
-        failure = nil
-        Task {
-            defer { sending = false }
-            do {
-                try await Node(entry.device).respond(to: item, with: reply)
-                fleet.clearReview(entry)
-                submitted(reply.action)
-                await fleet.refreshReviews(for: entry.device)
-            } catch {
-                failure = WorkFailure.describe(error)
-                await fleet.refreshReviews(for: entry.device)
-            }
-        }
+        send(reply)
     }
 }

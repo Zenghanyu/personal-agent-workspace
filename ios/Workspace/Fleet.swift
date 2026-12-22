@@ -257,20 +257,6 @@ final class Fleet: ObservableObject {
         errors.removeValue(forKey: device.id)
     }
 
-    func verifyReview(_ route: RequestRoute, on device: Device) async throws {
-        guard device.client == route.client, route.kind == .review else { throw NodeError.identity }
-        let current = try await Node(device).reviews()
-        try Task.checkCancellation()
-        guard devices.contains(where: { $0.client == device.client }),
-              online[device.id] != nil else { throw NodeError.unauthorized }
-        guard current.contains(where: { $0.id == route.id && $0.state == "pending" }) else {
-            reviewItems[device.id]?.removeAll { $0.id == route.id }
-            throw WorkFailure(code: "review_closed")
-        }
-        reviewGeneration[device.client, default: 0] += 1
-        reviewItems[device.id] = current
-    }
-
     func refreshReviews() async {
         await withTaskGroup(of: Void.self) { group in
             for device in devices {

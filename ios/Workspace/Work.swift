@@ -115,9 +115,9 @@ struct Conversation: Codable, Hashable {
     }
 }
 
-// Used only for the two read-only conversation GETs. Retrying a write requires the user's intent.
+// Only retry read-only requests. Sending a decision or task requires an explicit user action.
 @MainActor
-enum ConversationRead {
+enum ReadRecovery {
     static func retryable(_ error: Error) -> Bool {
         switch error {
         case NodeError.offline: true

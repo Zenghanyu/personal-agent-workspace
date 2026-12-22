@@ -6,7 +6,7 @@ final class ReplyTests: XCTestCase {
         var delays = [Int]()
         var notice = [Bool]()
         var reads = 0
-        let value = try await ConversationRead.recover(
+        let value = try await ReadRecovery.recover(
             current: { true }, reconnecting: { notice.append($0) }, pause: { delays.append($0) }
         ) {
             reads += 1
@@ -22,7 +22,7 @@ final class ReplyTests: XCTestCase {
 
     @MainActor func testConversationReadStopsOnAccessAndProtocolErrors() async {
         for code in [408, 502, 503, 504] {
-            XCTAssertTrue(ConversationRead.retryable(NodeError.response(code, "")))
+            XCTAssertTrue(ReadRecovery.retryable(NodeError.response(code, "")))
         }
         let errors: [Error] = [NodeError.identity, NodeError.forbidden, NodeError.unauthorized,
                                NodeError.grantsChanged, NodeError.reply, CancellationError(),
@@ -30,7 +30,7 @@ final class ReplyTests: XCTestCase {
         for error in errors {
             var reads = 0
             do {
-                let _: Int = try await ConversationRead.recover(
+                let _: Int = try await ReadRecovery.recover(
                     current: { true }, reconnecting: { _ in XCTFail("Not a reconnectable error") },
                     pause: { _ in throw CancellationError() }
                 ) {
@@ -48,7 +48,7 @@ final class ReplyTests: XCTestCase {
             var current = true
             var reads = 0
             do {
-                _ = try await ConversationRead.recover(
+                _ = try await ReadRecovery.recover(
                     current: { current }, reconnecting: { _ in }, pause: { _ in current = false }
                 ) {
                     reads += 1
@@ -64,7 +64,7 @@ final class ReplyTests: XCTestCase {
 
     @MainActor func testCancelledConversationIgnoresInFlightResult() async throws {
         let task = Task {
-            try await ConversationRead.recover(current: { true }, reconnecting: { _ in XCTFail() }) {
+            try await ReadRecovery.recover(current: { true }, reconnecting: { _ in XCTFail() }) {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return "late reply"
             }
