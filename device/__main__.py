@@ -32,6 +32,9 @@ def main():
         help="Listen on loopback, advertise the address of a private TCP relay on your VPS",
     )
     init.add_argument("--terminal", action="store_true")
+    init.add_argument(
+        "--capture", type=Path, help="Path to the local WorkspaceCapture executable (macOS only)"
+    )
     init.add_argument("--resume", action="store_true")
     init.add_argument("--project", type=Path, action="append", default=[])
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
@@ -45,6 +48,12 @@ def main():
     args = parser.parse_args()
     home = args.home.expanduser().absolute()
     if args.action == "init":
+        if args.capture and (
+            sys.platform != "darwin"
+            or not args.capture.is_file()
+            or not os.access(args.capture, os.X_OK)
+        ):
+            parser.error("Use an executable macOS capture helper")
         projects = {path.resolve().name: path.resolve(strict=True) for path in args.project}
         if len(projects) != len(args.project) or not all(path.is_dir() for path in projects.values()):
             parser.error("Use distinct project directory names")
@@ -57,6 +66,7 @@ def main():
             via_host=args.via_host,
             gateway=args.gateway.resolve(strict=True) if args.gateway else None,
             terminal=args.terminal,
+            capture=args.capture.resolve(strict=True) if args.capture else None,
             resume=args.resume,
             directory=home / "deliveries",
         )

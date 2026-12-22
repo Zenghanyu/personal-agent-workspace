@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 
 from fastapi import Depends, HTTPException, Request
 
@@ -14,6 +15,14 @@ def capabilities(settings):
         grants.add("resume")
     if settings.terminal and os.name == "posix" and shutil.which("tmux"):
         grants.add("terminal")
+    if (
+        sys.platform == "darwin"
+        and settings.capture
+        and settings.capture.is_absolute()
+        and settings.capture.is_file()
+        and os.access(settings.capture, os.X_OK)
+    ):
+        grants.add("screen")
     if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
         grants.update({"files", "upload"})
     return grants
