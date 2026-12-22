@@ -10,13 +10,17 @@ struct WorkspaceApp: App {
                 AssistantPage().tabItem { Label("助手", systemImage: "bubble.left.and.bubble.right.fill") }.tag(0)
                 DevicesPage().tabItem { Label("设备", systemImage: "desktopcomputer") }.tag(1)
                 WorkspacePage().tabItem { Label("工作台", systemImage: "rectangle.split.3x1") }.tag(2)
-                ActivityPage().tabItem { Label("动态", systemImage: "clock.arrow.circlepath") }.tag(3)
+                ActivityPage().tabItem { Label("动态", systemImage: "clock.arrow.circlepath") }
+                    .badge(fleet.attentionCount).tag(3)
             }
             .tint(.indigo)
             .sheet(isPresented: $fleet.pairing) { PairDevice() }
             .environmentObject(fleet)
             .task(id: phase) {
                 if phase == .active { await fleet.observe() }
+            }
+            .task(id: phase) {
+                if phase == .active { await fleet.observeReviews() }
             }
         }
     }

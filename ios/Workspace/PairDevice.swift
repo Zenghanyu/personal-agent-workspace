@@ -46,6 +46,10 @@ struct PairDevice: View {
                                 Label("终端或会话接续可以使用该电脑的系统账号执行命令。仅为可信手机授权。", systemImage: "exclamationmark.shield")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
+                            if grants.contains("review") {
+                                Label("此手机可以批准电脑端 Agent 发来的操作。每次批准都可能立即执行。", systemImage: "hand.raised")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
                         } else {
                             Label("旧版配对码未列出权限，可能包含完整终端操作。请先在电脑上核实。", systemImage: "exclamationmark.shield")
                                 .font(.footnote).foregroundStyle(.orange)

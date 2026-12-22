@@ -69,6 +69,7 @@ struct AssistantPage: View {
                 .onChange(of: busy) { scroll.scrollTo("end", anchor: .bottom) }
                 .refreshable { await fleet.refresh(); revision += 1 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { ReviewBanner() }
             .safeAreaInset(edge: .bottom) {
                 if !fleet.devices.isEmpty { composer }
             }

@@ -8,6 +8,9 @@ final class Fleet: ObservableObject {
     @Published var pairing = false
     @Published var selection = 0
     @Published var displaySessions = false
+    @Published var activityTab = 0
+    @Published private(set) var reviewItems: [String: [AgentReview]] = [:]
+    private var reviewGeneration: [String: Int] = [:]
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
     @Published private(set) var history: [String: [WorkItem]] = [:]
     @Published var conversation = Conversation() {
@@ -76,6 +79,8 @@ final class Fleet: ObservableObject {
         errors.removeValue(forKey: device.id)
         catalogs.removeValue(forKey: device.id)
         history.removeValue(forKey: device.id)
+        reviewItems.removeValue(forKey: device.id)
+        reviewGeneration.removeValue(forKey: device.client)
         if conversation.deviceID == device.id { conversation = Conversation() }
     }
 
@@ -105,6 +110,9 @@ final class Fleet: ObservableObject {
             if !status.grants.contains("files") && device.grants.contains("files") {
                 await Downloads.shared.clear(device)
             }
+            if Set(status.grants).isDisjoint(with: ["resume", "review"]) {
+                reviewItems.removeValue(forKey: device.id)
+            }
             if status.grants.contains("sessions") {
                 let list: SessionCatalog? = try? await node.get("sessions")
                 guard devices.contains(where: { $0.client == device.client }) else { return }
@@ -118,8 +126,36 @@ final class Fleet: ObservableObject {
         } catch {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
             online.removeValue(forKey: device.id)
+            reviewItems.removeValue(forKey: device.id)
             errors[device.id] = error.localizedDescription
             if case NodeError.unauthorized = error { await Downloads.shared.clear(device) }
+        }
+    }
+
+    func refreshReviews(for device: Device) async {
+        guard let status = online[device.id],
+              !Set(status.grants).isDisjoint(with: ["resume", "review"]) else { return }
+        let generation = (reviewGeneration[device.client] ?? 0) + 1
+        reviewGeneration[device.client] = generation
+        let latest = try? await Node(device).reviews()
+        guard !Task.isCancelled, generation == reviewGeneration[device.client],
+              devices.contains(where: { $0.client == device.client }),
+              online[device.id] != nil else { return }
+        if latest != reviewItems[device.id] { reviewItems[device.id] = latest }
+    }
+
+    func refreshReviews() async {
+        await withTaskGroup(of: Void.self) { group in
+            for device in devices {
+                group.addTask { await self.refreshReviews(for: device) }
+            }
+        }
+    }
+
+    func observeReviews() async {
+        while !Task.isCancelled {
+            await refreshReviews()
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
     }
 

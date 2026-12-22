@@ -146,6 +146,8 @@ struct WorkFailure: LocalizedError {
         case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
         case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
         case "not_granted": "当前设备没有授予此操作权限。"
+        case "review_missing", "review_closed": "这条请求已处理、已过期或已撤销。"
+        case "invalid_answer": "请核对每个问题的选项和回答，请勿提交密码或密钥。"
         case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
         case "host_missing": "请先添加已开启助手对话权限的智能体主机。"
         case "device_missing": "原设备当前不可用，请先检查设备连接。"

@@ -77,7 +77,6 @@ struct SessionList: View {
 
 struct ActivityPage: View {
     @EnvironmentObject private var fleet: Fleet
-    @State private var segment = 0
     @State private var search = ""
     @State private var activeOnly = false
 
@@ -92,11 +91,12 @@ struct ActivityPage: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("动态分类", selection: $segment) {
+                Picker("动态分类", selection: $fleet.activityTab) {
                     Text("任务").tag(0)
                     Text("会话").tag(1)
+                    Text(fleet.attentionCount > 0 ? "待处理 \(fleet.attentionCount)" : "待处理").tag(2)
                 }.pickerStyle(.segmented).padding()
-                if segment == 0 {
+                if fleet.activityTab == 0 {
                     List {
                         ForEach(filtered) { job in
                             Button { fleet.open(job) } label: { JobRow(job: job) }.buttonStyle(.plain)
@@ -110,14 +110,16 @@ struct ActivityPage: View {
                     }
                     .searchable(text: $search, prompt: "搜索任务和结果")
                     .refreshable { await fleet.refresh() }
-                } else {
+                } else if fleet.activityTab == 1 {
                     SessionList { fleet.open($0) }
+                } else {
+                    ReviewInbox()
                 }
             }
             .navigationTitle("动态")
-            .onAppear { if fleet.displaySessions { segment = 1; fleet.displaySessions = false } }
+            .onAppear { if fleet.displaySessions { fleet.activityTab = 1; fleet.displaySessions = false } }
             .toolbar {
-                if segment == 0 {
+                if fleet.activityTab == 0 {
                     Button(activeOnly ? "显示全部" : "仅未完成", systemImage: activeOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
                         activeOnly.toggle()
                     }

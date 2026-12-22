@@ -65,7 +65,8 @@ struct Invitation: Decodable, Sendable {
 struct Device: Codable, Identifiable, Hashable, Sendable {
     static let capabilities = [
         "chat": "智能体对话", "sessions": "发现会话", "resume": "接续工作", "terminal": "交互终端",
-        "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览"
+        "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览",
+        "review": "处理电脑端 Agent 的授权和提问"
     ]
     let id, name, role, platform, client: String
     let address: NodeAddress
