@@ -14,6 +14,8 @@ def capabilities(settings):
         grants.add("resume")
     if settings.terminal and os.name == "posix" and shutil.which("tmux"):
         grants.add("terminal")
+    if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
+        grants.add("files")
     return grants
 
 

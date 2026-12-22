@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from .access import authenticated
 from .config import Settings
+from .deliveries import Deliveries
+from .deliveries import router as delivery_router
 from .identity import Store
 from .sessions import Catalog
 from .sessions import router as sessions_router
@@ -43,6 +45,8 @@ def create_app(home: Path, settings: Settings):
     app.state.catalog = Catalog(settings)
     app.state.engine = Engine(store, settings, app.state.catalog)
     app.state.terminals = Terminals(store, settings)
+    app.state.deliveries = Deliveries(settings.directory)
+    app.include_router(delivery_router)
     app.include_router(terminal_router)
     app.include_router(sessions_router)
     app.include_router(task_router)

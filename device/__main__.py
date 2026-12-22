@@ -73,7 +73,12 @@ def main():
             parser.error("No active client with that ID")
     elif args.action == "invite":
         available = capabilities(settings)
-        grants = set(args.grants.split(",")) if args.grants else available
+        # New transfer and viewing features must be selected explicitly.
+        grants = (
+            set(args.grants.split(","))
+            if args.grants
+            else available & {"chat", "sessions", "resume", "terminal"}
+        )
         if not grants <= available:
             parser.error(f"Available grants: {sorted(available)}")
         if "resume" in grants and "sessions" not in grants:
