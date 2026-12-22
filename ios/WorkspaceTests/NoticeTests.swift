@@ -5,6 +5,60 @@ import UserNotifications
 final class NoticeTests: XCTestCase {
     private let client = String(repeating: "d", count: 24)
 
+    private func job(_ state: String, prompt: String = "continue", thread: String = "original",
+                     error: String? = nil, updated: Double = 2) -> WorkItem {
+        WorkItem(id: "job", thread: thread, prompt: prompt, action: "resume", mode: "assisted", state: state,
+                 ref: "session", project: "work", result: nil, error: error, created: 1, updated: updated,
+                 started: nil, tokens: nil)
+    }
+
+    func testApprovalAndStopAreSeparateDecisions() {
+        let pending = job("waiting")
+        XCTAssertTrue(JobControl.approve.permits(pending))
+        XCTAssertTrue(JobControl.decline.permits(pending))
+        XCTAssertFalse(JobControl.cancel.permits(pending))
+        XCTAssertTrue(JobControl.cancel.permits(pending, legacyStop: true))
+        for state in ["queued", "running", "failed", "cancelled", "completed", "interrupted", "unknown"] {
+            XCTAssertFalse(JobControl.approve.permits(job(state)))
+            XCTAssertFalse(JobControl.decline.permits(job(state)))
+            XCTAssertEqual(JobControl.cancel.permits(job(state)), ["queued", "running"].contains(state))
+        }
+    }
+
+    func testOnlyReportTheActualDecisionResult() {
+        XCTAssertEqual(JobControl.approve.receipt(for: job("queued")), "任务已排队")
+        XCTAssertEqual(JobControl.approve.receipt(for: job("running")), "任务执行中")
+        XCTAssertEqual(JobControl.approve.receipt(for: job("completed")), "任务已完成")
+        XCTAssertEqual(JobControl.decline.receipt(for: job("cancelled")), "任务已取消")
+        for state in ["waiting", "failed", "cancelled", "interrupted", "unknown"] {
+            XCTAssertNil(JobControl.approve.receipt(for: job(state)))
+        }
+        XCTAssertNil(JobControl.decline.receipt(for: job("cancelled", error: "withdrawn_before_start")))
+        XCTAssertNil(JobControl.decline.receipt(for: job("running")))
+        XCTAssertNil(JobControl.cancel.receipt(for: job("completed")))
+    }
+
+    func testLateReceiptsCannotReplaceAnotherThreadOrRestoreControls() {
+        let original = job("waiting")
+        XCTAssertTrue(job("queued").matches(original))
+        XCTAssertFalse(job("queued", thread: "another").matches(original))
+        XCTAssertFalse(job("completed", prompt: "other work").matches(original))
+        var collecting = original
+        collecting.output = "requested"
+        XCTAssertFalse(original.matches(collecting))
+        XCTAssertTrue(original.readable(with: ["sessions", "resume"]))
+        XCTAssertFalse(original.readable(with: ["resume"]))
+        XCTAssertFalse(original.readable(with: ["sessions", "chat"]))
+        XCTAssertFalse(original.canFollow(job("queued")))
+        XCTAssertFalse(job("queued").canFollow(job("running")))
+        XCTAssertFalse(job("running").canFollow(job("running", updated: 5)))
+        for state in ["completed", "cancelled", "failed", "interrupted"] {
+            XCTAssertFalse(job("queued").canFollow(job(state)))
+            XCTAssertFalse(original.canFollow(job(state)))
+            XCTAssertTrue(job(state).canFollow(original))
+        }
+    }
+
     private func sample(_ kind: RequestRoute.Kind = .review) -> RequestRoute {
         RequestRoute(client: client, kind: kind, id: UUID().uuidString)
     }

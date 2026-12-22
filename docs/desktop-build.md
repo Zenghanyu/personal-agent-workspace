@@ -14,7 +14,7 @@ python3.13 -m venv .build/packaging
 
 Apple 芯片 Mac 生成 `.build/desktop/Workspace-macOS-arm64.zip`。ZIP 内保留应用的资源、插件、辅助程序和符号链接。打包使用本机临时签名，不选择开发者团队，不申请证书或公证。
 
-本次 Apple 芯片预览版为 0.1.0，电脑端构建号 5，与 iPhone 的构建号分别管理。构建器检查主程序、Python、Qt、tmux、录屏组件及其动态库，以最高的部署目标填写 `LSMinimumSystemVersion`。本次构建需要 macOS 27.0 或更高版本，在 macOS 27.2.1 测试。要支持更早系统，需要换用兼容的依赖并在目标系统上测试。
+本次 Apple 芯片预览版为 0.1.0，电脑端构建号 6，与 iPhone 的构建号分别管理。构建器检查主程序、Python、Qt、tmux、录屏组件及其动态库，以最高的部署目标填写 `LSMinimumSystemVersion`。本次构建需要 macOS 27.0 或更高版本，在 macOS 27.2.1 测试。要支持更早系统，需要换用兼容的依赖并在目标系统上测试。
 
 单独运行原生组件测试时需要完整 Xcode。若默认命令行工具找不到 `XCTest`，可以只为本次命令选择 Xcode。下面的测试使用合成画面和模拟的桌面操作，不会开启录屏和 Skydive。
 

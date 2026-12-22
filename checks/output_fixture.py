@@ -51,6 +51,55 @@ def interrupt_test_reads(app):
         return response
 
 
+def interrupt_test_decisions(app):
+    """Exercise actual task controls, with failures scoped to synthetic approval prompts."""
+    posts = {}
+    reads = {}
+    cases = {
+        "Continue OMP QA slow receipt approval": ("approve",),
+        "Continue OMP QA receipt decline": ("decline", "decline"),
+        "Continue OMP QA receipt legacy": ("decline", "cancel"),
+        "Continue OMP QA receipt expired": ("approve",),
+    }
+
+    @app.middleware("http")
+    async def decide(request, call_next):
+        path = request.url.path
+        if not path.startswith("/api/tasks/"):
+            return await call_next(request)
+        key, _, action = path[len("/api/tasks/") :].partition("/")
+        if request.method == "GET" and not action and reads.get(key, 0) > 0:
+            reads[key] -= 1
+            print("Dropped receipt lookup", flush=True)
+            return JSONResponse({}, status_code=503)
+        if request.method != "POST" or action not in {"approve", "decline", "cancel"}:
+            return await call_next(request)
+        with app.state.store.db() as db:
+            row = db.execute("SELECT owner,prompt FROM jobs WHERE id=?", (key,)).fetchone()
+        if not row or row["prompt"] not in cases:
+            return await call_next(request)
+        prompt = row["prompt"]
+        expected = cases[prompt]
+        index = posts.get(key, 0)
+        posts[key] = index + 1
+        if index >= len(expected) or expected[index] != action:
+            print("Unexpected control or replay", flush=True)
+            return JSONResponse({}, status_code=409)
+        case = prompt.split()[-1]
+        print(f"Decision fixture {case} {index + 1} {action}", flush=True)
+        if case == "legacy" and not index:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if case == "decline" and not index:
+            return JSONResponse({}, status_code=503)
+        if case == "expired":
+            app.state.engine.jobs.move(row["owner"], key, ("waiting",), "cancelled")
+        response = await call_next(request)
+        if case in ("approval", "decline") and response.status_code == 200:
+            reads[key] = 2
+            return JSONResponse({}, status_code=503)
+        return response
+
+
 def configure_result_test(app, client, simulator):
     """Activate only a simulated subscription and route its URL back onto this QA simulator."""
     devices = json.loads(
@@ -145,6 +194,7 @@ def main():
                 parser.error("Pair the dedicated simulator first")
             app = create_app(home, settings)
             interrupt_test_reads(app)
+            interrupt_test_decisions(app)
             try:
                 if args.result_simulator:
                     configure_result_test(app, clients[0], args.result_simulator)

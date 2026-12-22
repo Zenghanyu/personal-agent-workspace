@@ -173,7 +173,7 @@ final class PairTests: XCTestCase {
                                  ref: current.session.ref, mode: .assisted, automatic: [], project: "Example")
         let waiting = try await node.submit(request)
         XCTAssertEqual(waiting.state, "waiting")
-        var result = try await node.update(waiting.id, approve: true)
+        var result = try await node.control(.approve, for: waiting)
         for _ in 0..<100 {
             if ["completed", "failed", "cancelled"].contains(result.state) { break }
             try await Task.sleep(for: .milliseconds(100))

@@ -398,7 +398,7 @@ struct ReviewDetail: View {
     }
 }
 
-private struct ReviewCheckProgress: View {
+struct ReviewCheckProgress: View {
     let uncertain: Bool
     let reconnecting: Bool
     let recheck: () -> Void

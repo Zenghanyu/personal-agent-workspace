@@ -99,6 +99,10 @@ python -m checks.notification_fixture --home TEST_NODE_DIRECTORY --simulator SIM
 
 ### 模拟回执丢失
 
-使用同一台专用模拟器，确保唯一测试项目为空目录 `TEST_NODE_DIRECTORY/Workspace`。停止原测试服务，保持原配对且关闭外部推送。运行 `python -m checks.review_recovery_fixture --home TEST_NODE_DIRECTORY`，紧接着运行 `WorkspaceUITests/NoticeUITests/testRecoverLostAnswerAndApprovalReceipts`。
+任务开始前确认使用[接续成品测试](deliveries.md)的独立模拟器和回环服务。运行 `TaskDeliveryUITests` 中的 `testRecoverApprovedTaskWithoutReplay`、`testRecoverMissingDeclineFromConversation`、`testLegacyDeclineNeedsExplicitStopConsent` 和 `testLateApprovalShowsActualCancellation`。这些测试分别覆盖批准后丢失回执、拒绝未送达和丢失回执、旧节点不支持单独拒绝、批准前任务已取消。服务只对预设合成消息模拟故障。检查日志中对应的写入序列，确认没有 `Unexpected control or replay`。
+
+工具调用授权和提问另用 `Workspace Alerts QA` 测试。
+
+确保唯一测试项目为空目录 `TEST_NODE_DIRECTORY/Workspace`。停止原测试服务，保持原配对且关闭外部推送。运行 `python -m checks.review_recovery_fixture --home TEST_NODE_DIRECTORY`，紧接着运行 `WorkspaceUITests/NoticeUITests/testRecoverLostAnswerAndApprovalReceipts`。
 
 测试让第一次详情查询等待，直到用户点「重新核对」。这期间不会显示任何提交按钮。随后拦下一次未抵达节点的回答，再让手机查询时两次收到 503。核对草稿后手动重试，节点保存回答但丢弃回执。下一条批准也会丢失回执。最后检查工具各取走一次决定，两个请求的正文和答案均已清除，手机重新打开处理记录时无法重复授权。

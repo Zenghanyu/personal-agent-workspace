@@ -42,7 +42,7 @@ final class HostTests: XCTestCase {
             let input = Submission(thread: thread.thread, prompt: text, ref: nil, mode: .assisted, automatic: [])
             let receipt = try await Node(device).submit(input)
             XCTAssertEqual(receipt.state, "waiting")
-            _ = try await Node(device).update(receipt.id, approve: true)
+            _ = try await Node(device).control(.approve, for: receipt)
             // Discard the HTTP connection and reload from preferences and the Keychain.
             Node.forgetConnections(to: device.address)
             let restored = Fleet(defaults: defaults)
@@ -61,7 +61,7 @@ final class HostTests: XCTestCase {
             let retry = Submission(thread: thread.thread, prompt: "Never executed", ref: nil, mode: .custom, automatic: [])
             let hold = try await again.submit(retry)
             XCTAssertEqual(hold.state, "waiting")
-            let stopped = try await again.update(hold.id, approve: false)
+            let stopped = try await again.control(.cancel, for: hold)
             XCTAssertEqual(stopped.state, "cancelled")
         } catch {
             try? await fleet.unpair(device)

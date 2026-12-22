@@ -55,7 +55,8 @@ struct AssistantPage: View {
         let active: Bool
     }
     private var observation: Observation {
-        Observation(thread: conversation, revision: revision, active: fleet.selection == 0 && phase == .active)
+        Observation(thread: conversation, revision: revision,
+                    active: fleet.selection == 0 && phase == .active && fleet.request == nil)
     }
     private var running: Bool { messages.last?.active == true }
     private var stoppable: WorkItem? {
@@ -572,20 +573,21 @@ struct AssistantPage: View {
     @MainActor private func update(_ item: WorkItem, approve: Bool) async {
         let context = conversation
         guard let target, target.id == context.deviceID, item.thread == context.thread,
-              messages.last?.id == item.id, running, !busy else { return }
+              let latest = messages.last, latest.matches(item), latest.active,
+              !busy, observation.active else { return }
         busy = true
         defer { busy = false }
-        do {
-            let updated = try await Node(target).update(item.id, approve: approve)
-            guard updated.id == item.id, updated.thread == context.thread else { throw NodeError.reply }
-            fleet.record(updated, on: target)
-            guard context == conversation, messages.last?.id == item.id else { return }
+        let job = LocatedJob(device: target, item: latest)
+        let control: JobControl = approve ? .approve : item.state == "waiting" ? .decline : .cancel
+        let updated = await fleet.send(control, for: job)
+        guard context == conversation, messages.last?.id == item.id else { return }
+        failure = nil
+        if let updated, let last = messages.last, updated.canFollow(last) {
             messages[messages.count - 1] = updated
-            failure = nil
-            revision += 1
-        } catch {
-            if context == conversation { failure = WorkFailure.describe(error) }
+        } else if fleet.request == nil, fleet.selection == 0 {
+            fleet.request = job.requestRoute
         }
+        revision += 1
     }
 }
 

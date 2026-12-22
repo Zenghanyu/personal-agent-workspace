@@ -53,7 +53,7 @@ final class TaskDeliveryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["文件已校验"].waitForExistence(timeout: 8))
     }
 
-    @MainActor private func launchReport(_ request: String) throws -> XCUIApplication {
+    @MainActor private func launchReport(_ request: String, ask: Bool = false) throws -> XCUIApplication {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Output QA" else {
             throw XCTSkip("Only run with the disposable output fixture")
         }
@@ -67,12 +67,84 @@ final class TaskDeliveryUITests: XCTestCase {
         guard source.waitForExistence(timeout: 5) else { throw XCTSkip("Requires a paired test node") }
         bar.buttons["助手"].tap()
         app.buttons["新对话"].tap()
+        if ask {
+            app.buttons["executionMode"].tap()
+            app.buttons["仅下一条先确认"].firstMatch.tap()
+        }
         let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText(request)
         app.buttons["发送"].tap()
         return app
+    }
+
+    @MainActor private func waitForState(_ title: String, in app: XCUIApplication) {
+        let status = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "requestJobState", title)
+        ).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["确认执行"].exists)
+        XCTAssertFalse(app.buttons["拒绝"].exists)
+        XCTAssertTrue(app.buttons["查看完整对话"].exists)
+    }
+
+    @MainActor func testRecoverApprovedTaskWithoutReplay() throws {
+        let app = try launchReport("Continue OMP QA slow receipt approval", ask: true)
+        let banner = app.buttons["reviewBanner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 8))
+        let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        field.tap()
+        field.typeText("next draft")
+        banner.tap()
+        XCTAssertTrue(app.buttons["拒绝"].waitForExistence(timeout: 8))
+        app.buttons["确认执行"].tap()
+        app.buttons["返回核对"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["拒绝"].exists)
+        app.buttons["确认执行"].tap()
+        app.buttons["确认执行一次"].firstMatch.tap()
+        waitForState("已完成", in: app)
+        XCTAssertTrue(app.staticTexts["result"].firstMatch.exists)
+        app.buttons["backToChat"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertEqual(field.value as? String, "next draft")
+        XCTAssertTrue(app.buttons["taskDelivery"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(banner.exists)
+    }
+
+    @MainActor func testRecoverMissingDeclineFromConversation() throws {
+        let app = try launchReport("Continue OMP QA receipt decline", ask: true)
+        XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 8))
+        app.buttons["取消任务"].doubleTap()
+        XCTAssertTrue(app.staticTexts["设备仍在等待确认，请核对后再操作。"].waitForExistence(timeout: 10))
+        app.buttons["拒绝"].tap()
+        waitForState("已取消", in: app)
+        XCTAssertFalse(app.buttons["taskDelivery"].firstMatch.exists)
+    }
+
+    @MainActor func testLegacyDeclineNeedsExplicitStopConsent() throws {
+        let app = try launchReport("Continue OMP QA receipt legacy", ask: true)
+        XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 8))
+        app.buttons["取消任务"].tap()
+        let cancel = app.buttons["取消任务…"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        app.buttons["返回核对"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["确认执行"].exists)
+        cancel.tap()
+        app.buttons["确认取消并停止"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["新对话"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["确认执行"].waitForNonExistence(timeout: 6))
+    }
+
+    @MainActor func testLateApprovalShowsActualCancellation() throws {
+        let app = try launchReport("Continue OMP QA receipt expired", ask: true)
+        XCTAssertTrue(app.buttons["reviewBanner"].waitForExistence(timeout: 8))
+        app.buttons["reviewBanner"].tap()
+        XCTAssertTrue(app.buttons["拒绝"].waitForExistence(timeout: 8))
+        app.buttons["确认执行"].tap()
+        app.buttons["确认执行一次"].firstMatch.tap()
+        waitForState("已取消", in: app)
     }
 
     @MainActor func testInterruptedStatusAndHistoryReads() throws {

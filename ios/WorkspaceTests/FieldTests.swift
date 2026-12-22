@@ -37,22 +37,44 @@ final class FieldTests: XCTestCase {
         return device
     }
 
+    func testStoredPairingKeys() throws {
+        _ = try ticket("Keys")
+        let devices = Fleet().devices
+        guard devices.map(\.role).sorted() == ["host", "primary"] else { throw NodeError.identity }
+        for device in devices {
+            let key = try device.credential.read()
+            XCTAssertFalse(key.isEmpty)
+        }
+    }
+
+    private func verifiedHost() async throws -> (Device, Node) {
+        let host = try await existing("host", ["chat"])
+        let board = try Node(host)
+        let status = try await board.status()
+        XCTAssertTrue(status.planHost == true && status.assistantSettings == true)
+        XCTAssertTrue(status.planTargets?.contains(host.cacheMarker) == true)
+        let profile = try await board.assistantProfile()
+        try profile.validate()
+        let usage = try await board.usage(days: 7)
+        try usage.validate(days: 7)
+        print("Host Bark active: \(status.bark?.active == true), paused: \(status.bark?.paused == true)")
+        return (host, board)
+    }
+
+    /// Only reads from the paired host. The user's main computer can be offline.
+    func testPairedHostReadiness() async throws {
+        _ = try ticket("HostStatus")
+        _ = try await verifiedHost()
+    }
+
     /// Validate the original pairings and a synthetic routing preview only.
     /// Never start a plan, inspect real session contents, invoke a model or change user settings.
     func testPairedPlanReadiness() async throws {
         _ = try ticket("Plan")
         let primary = try await existing("primary", ["sessions", "resume"])
-        let host = try await existing("host", ["chat"])
-        let board = try Node(host)
-        let status = try await board.status()
+        let (host, board) = try await verifiedHost()
         let executor = try await Node(primary).status()
-        XCTAssertTrue(status.planHost == true && status.assistantSettings == true)
-        XCTAssertTrue(status.planTargets?.contains(host.cacheMarker) == true)
         XCTAssertTrue(executor.planTargets?.contains(host.cacheMarker) == true)
-        let profile = try await board.assistantProfile()
-        try profile.validate()
-        let usage = try await board.usage(days: 7)
-        try usage.validate(days: 7)
         let testDevice = Device(id: "test", name: "Preview", role: "primary", platform: "Darwin",
                                 client: "preview", address: primary.address, grants: ["sessions","resume"])
         let example = AgentSession(ref: String(repeating: "d", count: 32), tool: "OMP", project: "Sample",

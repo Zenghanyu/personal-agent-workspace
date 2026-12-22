@@ -86,6 +86,59 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
+enum JobControl: String, Sendable {
+    case approve, decline, cancel
+
+    func permits(_ item: WorkItem, legacyStop: Bool = false) -> Bool {
+        switch self {
+        case .approve, .decline: item.state == "waiting"
+        case .cancel: item.state == "queued" || item.state == "running" || (legacyStop && item.state == "waiting")
+        }
+    }
+
+    func receipt(for item: WorkItem) -> String? {
+        switch (self, item.state) {
+        case (.approve, "queued"): "任务已排队"
+        case (.approve, "running"): "任务执行中"
+        case (.approve, "completed"): "任务已完成"
+        case (.decline, "cancelled"), (.cancel, "cancelled"):
+            item.error == nil ? "任务已取消" : nil
+        default: nil
+        }
+    }
+}
+
+enum JobUpdate { case sending, uncertain, legacy }
+
+extension WorkItem {
+    func readable(with grants: [String]) -> Bool {
+        switch action {
+        case "chat": grants.contains("chat")
+        case "resume": grants.contains("resume") && grants.contains("sessions")
+        default: false
+        }
+    }
+
+    // Full responses only. The activity feed truncates the prompt at 128 characters.
+    func matches(_ original: WorkItem) -> Bool {
+        id == original.id && thread == original.thread && action == original.action &&
+            mode == original.mode && ref == original.ref && project == original.project &&
+            created == original.created && prompt == original.prompt && omitMemory == original.omitMemory &&
+            (state != "waiting" || output == original.output)
+    }
+
+    func canFollow(_ previous: WorkItem) -> Bool {
+        guard id == previous.id, thread == previous.thread, action == previous.action else { return false }
+        if !previous.active { return state == previous.state }
+        switch state {
+        case "waiting": return previous.state == "waiting"
+        case "queued": return previous.state != "running"
+        case "running": return previous.state != "running" || updated >= previous.updated
+        default: return true
+        }
+    }
+}
+
 enum Autonomy: String, CaseIterable, Identifiable, Codable, Sendable {
     case autonomous, assisted, custom
     var id: String { rawValue }
@@ -224,6 +277,7 @@ struct LocatedSession: Identifiable {
 }
 
 struct LocatedJob: Identifiable {
+    var requestRoute: RequestRoute { RequestRoute(client: device.client, kind: .job, id: item.id) }
     let device: Device
     let item: WorkItem
     var id: String { device.id + item.id }
@@ -242,6 +296,7 @@ struct WorkFailure: LocalizedError {
         case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
         case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
         case "not_granted": "当前设备没有授予此操作权限。"
+        case "withdrawn_before_start": "执行权限已撤回，任务在开始前已取消。"
         case "review_missing", "review_closed": "这条请求已处理、已过期或已撤销。"
         case "invalid_answer": "请核对每个问题的选项和回答，请勿提交密码或密钥。"
         case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
@@ -296,10 +351,18 @@ extension Node {
         }
         return try await get("tasks", query: items)
     }
-    func job(_ id: String) async throws -> WorkItem { try await get("tasks/\(id)") }
+    func job(_ id: String) async throws -> WorkItem {
+        guard UUID(uuidString: id) != nil else { throw NodeError.reply }
+        let item: WorkItem = try await get("tasks/\(id)")
+        guard item.id == id else { throw NodeError.reply }
+        return item
+    }
     func submit(_ body: Submission) async throws -> WorkItem { try await post("tasks", body) }
-    func update(_ id: String, approve: Bool) async throws -> WorkItem {
-        try await post("tasks/\(id)/" + (approve ? "approve" : "cancel"), [String: String]())
+    func control(_ action: JobControl, for item: WorkItem) async throws -> WorkItem {
+        guard UUID(uuidString: item.id) != nil else { throw NodeError.reply }
+        let result: WorkItem = try await post("tasks/\(item.id)/\(action.rawValue)", [String: String]())
+        guard result.matches(item), result.canFollow(item) else { throw NodeError.reply }
+        return result
     }
 }
 

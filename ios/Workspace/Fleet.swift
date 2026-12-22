@@ -34,6 +34,7 @@ final class Fleet: ObservableObject {
     private var reviewGeneration: [String: Int] = [:]
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
     @Published private(set) var history: [String: [WorkItem]] = [:]
+    @Published private(set) var jobUpdates: [RequestRoute: JobUpdate] = [:]
     @Published var conversation = Conversation() {
         didSet { defaults.set(try? JSONEncoder().encode(conversation), forKey: "workspace.currentThread") }
     }
@@ -136,6 +137,7 @@ final class Fleet: ObservableObject {
         errors.removeValue(forKey: device.id)
         catalogs.removeValue(forKey: device.id)
         history.removeValue(forKey: device.id)
+        jobUpdates = jobUpdates.filter { $0.key.client != device.client }
         reviewItems.removeValue(forKey: device.id)
         reviewGeneration.removeValue(forKey: device.client)
         if request?.client == device.client { request = nil }
@@ -205,7 +207,11 @@ final class Fleet: ObservableObject {
                    jobs.contains(where: { job in
                        job.publishedFiles && !past.contains { $0.id == job.id && $0.publishedFiles }
                    }) { nextFileCheck[device.client] = nil }
-                history[device.id] = jobs.filter { status.grants.contains($0.action) }
+                let previous = history[device.id] ?? []
+                history[device.id] = jobs.filter { $0.readable(with: status.grants) }.map { item in
+                    if let known = previous.first(where: { $0.id == item.id }), !item.canFollow(known) { return known }
+                    return item
+                }
             }
             if let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
                 if waitForFiles { await synchronizeFiles(live) }
@@ -286,10 +292,53 @@ final class Fleet: ObservableObject {
     }
 
     func record(_ item: WorkItem, on device: Device) {
-        guard devices.contains(where: { $0.client == device.client && $0.grants.contains(item.action) }),
-              online[device.id]?.grants.contains(item.action) != false else { return }
+        guard devices.contains(where: { $0.client == device.client && item.readable(with: $0.grants) }),
+              online[device.id].map({ item.readable(with: $0.grants) }) != false else { return }
+        if let current = history[device.id]?.first(where: { $0.id == item.id }), !item.canFollow(current) { return }
         if item.publishedFiles { nextFileCheck[device.client] = nil }
         history[device.id] = [item] + (history[device.id] ?? []).filter { $0.id != item.id }
+    }
+
+    func settled(_ route: RequestRoute, state: String) {
+        if jobUpdates[route] == .uncertain || (jobUpdates[route] == .legacy && state != "waiting") {
+            jobUpdates.removeValue(forKey: route)
+        }
+    }
+
+    // The same task can be visible in the conversation, notification and plan at once.
+    // Hold a single in-flight write across navigation. A missing receipt requires a GET.
+    func send(_ control: JobControl, for job: LocatedJob) async -> WorkItem? {
+        let route = job.requestRoute
+        let device = job.device
+        let item = job.item
+        guard jobUpdates[route] == nil || jobUpdates[route] == .legacy,
+              control.permits(item, legacyStop: jobUpdates[route] == .legacy),
+              devices.contains(where: { $0.client == device.client && $0.id == device.id }),
+              let status = online[device.id], item.readable(with: status.grants) else { return nil }
+        if let known = history[device.id]?.first(where: { $0.id == item.id }),
+           (!known.active || (item.state == "waiting" && known.state != "waiting")) {
+            return nil
+        }
+        jobUpdates[route] = .sending
+        do {
+            let result = try await Node(device).control(control, for: item)
+            guard jobUpdates[route] == .sending else { return nil }
+            jobUpdates.removeValue(forKey: route)
+            guard let status = online[device.id], result.readable(with: status.grants) else { return nil }
+            if let known = history[device.id]?.first(where: { $0.id == item.id }), !result.canFollow(known) {
+                return nil
+            }
+            record(result, on: device)
+            return result
+        } catch {
+            guard jobUpdates[route] == .sending else { return nil }
+            if case NodeError.response(let code, _) = error, control == .decline, [404, 405].contains(code) {
+                jobUpdates[route] = .legacy
+            } else {
+                jobUpdates[route] = .uncertain
+            }
+            return nil
+        }
     }
 }
 
