@@ -262,7 +262,7 @@ struct ReviewForm: View {
         .background { Color(.systemBackground).onTapGesture { writing = false } }
         .safeAreaInset(edge: .bottom) { controls }
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("仅允许这一次？", isPresented: $confirm, titleVisibility: .visible) {
+        .alert("仅允许这一次？", isPresented: $confirm) {
             Button("仅允许这一次") { submit(ReviewReply(action: "allow")) }
             Button("返回核对", role: .cancel) {}
         } message: {

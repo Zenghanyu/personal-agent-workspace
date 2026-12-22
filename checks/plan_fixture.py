@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -12,6 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import uvicorn
+from fastapi import Response
 
 from device import interactive
 from device.api import create_app
@@ -87,6 +89,21 @@ def main():
     host, cloud, config = fixture(folder, "host")
     worker, node, local = fixture(folder, "worker", replies=args.replies)
     node.state.plan_worker.trusted.trust(CachePeer.describe(folder / "host", config))
+    outages = queue.SimpleQueue()
+
+    @node.middleware("http")
+    async def simulate_missed_status(request, call_next):
+        # Fault injection is confined to one status read on the loopback worker.
+        if request.url.path == "/api/status":
+            try:
+                deadline = outages.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                if time.monotonic() >= deadline:
+                    return Response(status_code=503)
+                outages.put(deadline)
+        return await call_next(request)
 
     async def chat(settings, owner, thread, prompt, *args):
         assert settings.id == config.id
@@ -98,6 +115,8 @@ def main():
                 transcript.write(json.dumps(rows[1 if busy else 2]) + "\n")
             return ("Fixture turn active" if busy else "Fixture turn ended"), 7
         await asyncio.sleep(2)
+        if "fixture outage" in prompt:
+            outages.put(time.monotonic() + 12)
         return "Host test complete", 7
 
     with TemporaryDirectory(dir=folder) as directory:

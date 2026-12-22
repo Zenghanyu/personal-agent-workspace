@@ -68,10 +68,20 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
         default: .indigo
         }
     }
+    var executionSeconds: Double? {
+        guard !active, let started, started >= created, updated >= started,
+              (updated - started).isFinite else { return nil }
+        return updated - started
+    }
+
+    static func timeLabel(_ seconds: Double) -> String {
+        seconds < 1 ? "不到 1 秒" : seconds.formatted(.number.precision(.fractionLength(0...1))) + " 秒"
+    }
+
     var summary: String {
         var values: [String] = []
-        if let started, !active { values.append("\(Int(max(0, updated - started).rounded())) 秒") }
-        if let tokens { values.append("\(tokens.formatted()) tokens") }
+        if let executionSeconds { values.append(Self.timeLabel(executionSeconds)) }
+        if let tokens, tokens >= 0 { values.append("\(tokens.formatted()) tokens") }
         return values.joined(separator: " · ")
     }
 }

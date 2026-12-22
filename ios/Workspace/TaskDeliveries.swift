@@ -18,9 +18,9 @@ extension Fleet {
 }
 
 extension DeliveryCatalog {
-    func outputs(of item: WorkItem) -> [Delivery] {
+    func outputs(of item: WorkItem, tool: String? = nil) -> [Delivery] {
         guard item.publishedFiles, let project = item.project else { return [] }
-        return files.filter { $0.job == item.id && $0.project == project }
+        return files.filter { $0.job == item.id && $0.project == project && (tool == nil || $0.tool == tool) }
     }
 }
 
@@ -35,6 +35,7 @@ struct TaskDeliveries: View {
     @EnvironmentObject private var fleet: Fleet
     let item: WorkItem
     let device: Device
+    var tool: String? = nil
     @State private var opened: Delivery?
     @State private var working = false
     @State private var checked = false
@@ -44,7 +45,7 @@ struct TaskDeliveries: View {
     }
     private var files: [Delivery] {
         guard allowed, let index = fleet.deliveries[device.client] else { return [] }
-        return index.outputs(of: item)
+        return index.outputs(of: item, tool: tool)
     }
 
     var body: some View {

@@ -31,6 +31,8 @@
 		368BD2D73270F0B37E31B4F6 /* VoiceInputUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F36266A5F96DFED0DAC7098 /* VoiceInputUITests.swift */; };
 		3C1F7E196C316BDD9EABDC4B /* PlanEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F79D7C7A2614F0CEF705AFE /* PlanEditor.swift */; };
 		3D26693F9D109989815576D9 /* CoordinationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E997BB227798792088C95FA /* CoordinationTests.swift */; };
+		4605FAF01B536A4BB5F2E6A2 /* PlanReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3585E9C4EB01393DD37067AB /* PlanReport.swift */; };
+		4FB5D28DC9B3BE5748D48C25 /* PlanReportPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 606CA486BA4B8AD5AE4B8CE2 /* PlanReportPage.swift */; };
 		519FBAC5D40CAEE695A664B0 /* DesktopUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A3FF0809DEDD6BA80BA8B01 /* DesktopUITests.swift */; };
 		529493DD3491EA81714DD1F9 /* DeliveryCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 555E650A145DE268BB763022 /* DeliveryCatalog.swift */; };
 		5444F188306AEAD22D4D00C8 /* DeviceCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3C888F4BB50D2DCE0475E60 /* DeviceCopyTests.swift */; };
@@ -146,6 +148,7 @@
 		290FDE7ADFD366173587D474 /* AssistantProfileUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantProfileUITests.swift; sourceTree = "<group>"; };
 		2C1FE55392337C7C198EC64F /* NotificationSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSettings.swift; sourceTree = "<group>"; };
 		2D82D39A8C734504158A96DF /* WorkspaceNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceNotifications.swift; sourceTree = "<group>"; };
+		3585E9C4EB01393DD37067AB /* PlanReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanReport.swift; sourceTree = "<group>"; };
 		376063CF606BF92C21786CEE /* DeliveryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryPage.swift; sourceTree = "<group>"; };
 		37DD9668886AC35E66DEA543 /* CacheViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheViews.swift; sourceTree = "<group>"; };
 		385931E8A661F7DBFB75198B /* WorkspaceSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSearchTests.swift; sourceTree = "<group>"; };
@@ -160,6 +163,7 @@
 		57769EA75070E55EC81C1632 /* WorkspaceTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5C1EEDB93FC994148562DAB2 /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
 		5C436F84145F6C41F22FC5EC /* ExecutionRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionRules.swift; sourceTree = "<group>"; };
+		606CA486BA4B8AD5AE4B8CE2 /* PlanReportPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanReportPage.swift; sourceTree = "<group>"; };
 		63DD24F0A872D02CD7EFC92C /* DesktopControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopControls.swift; sourceTree = "<group>"; };
 		64F2D97EEA0AC3AEA25B6C32 /* PlanReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanReview.swift; sourceTree = "<group>"; };
 		6694331BB23E31B3A8ACE860 /* AssistantProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantProfile.swift; sourceTree = "<group>"; };
@@ -332,6 +336,8 @@
 				3F79D7C7A2614F0CEF705AFE /* PlanEditor.swift */,
 				0B99276B8D7244C04AB30D93 /* PlanLaunch.swift */,
 				DB924356AE11E833CF5613C7 /* PlanList.swift */,
+				3585E9C4EB01393DD37067AB /* PlanReport.swift */,
+				606CA486BA4B8AD5AE4B8CE2 /* PlanReportPage.swift */,
 				64F2D97EEA0AC3AEA25B6C32 /* PlanReview.swift */,
 				97294BC22A6D34469D04AA73 /* ProjectWeb.swift */,
 				129EFCC59062F5C47EFB8402 /* ReplyViews.swift */,
@@ -568,6 +574,8 @@
 				3C1F7E196C316BDD9EABDC4B /* PlanEditor.swift in Sources */,
 				7A6608DF7472A5BC40140E1D /* PlanLaunch.swift in Sources */,
 				F6D51D3CDEA27DED7B097B45 /* PlanList.swift in Sources */,
+				4605FAF01B536A4BB5F2E6A2 /* PlanReport.swift in Sources */,
+				4FB5D28DC9B3BE5748D48C25 /* PlanReportPage.swift in Sources */,
 				7584DE4A5C7201E6BC7E5C65 /* PlanReview.swift in Sources */,
 				928AC3D04C5453C15CF3574F /* ProjectWeb.swift in Sources */,
 				E6FE49DF2090F069B58270B3 /* ReplyViews.swift in Sources */,
@@ -691,7 +699,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
@@ -746,7 +754,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 14;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;

@@ -1,22 +1,6 @@
 import SwiftUI
 
-private extension PlanRecord.Step {
-    var label: String {
-        if blocked { return "前置步骤未完成" }
-        return switch state {
-        case "pending": "等待连接"
-        case "ready": after.isEmpty ? "等待调度" : "等待前置步骤"
-        case "starting": "正在启动"
-        case "waiting": "需要确认"
-        case "queued": "排队中"
-        case "running": "执行中"
-        case "completed": "已完成"
-        case "failed": "失败"
-        case "interrupted": "已中断"
-        case "cancelled": "已取消"
-        default: "待更新"
-        }
-    }
+extension PlanRecord.Step {
     var tint: Color {
         if blocked || state == "waiting" { return .orange }
         if state == "completed" { return .green }
@@ -30,7 +14,8 @@ struct PlanDetails: View {
     @Environment(\.scenePhase) private var phase
     let host: Device
     @State var plan: PlanRecord
-    @State private var results = [String: WorkItem]()
+    @State private var results = PlanResults()
+    @State private var showingReport = false
     @State private var error: String?
     @State private var commandError: String?
     @State private var confirmCancel = false
@@ -40,6 +25,13 @@ struct PlanDetails: View {
 
     private var online: Bool { fleet.coordinator?.client == host.client }
     private var visible: Bool { phase == .active && fleet.selection == 3 && online }
+    private var liveTargets: Set<String> {
+        guard visible else { return [] }
+        return Set(plan.steps.compactMap { step in
+            guard let target = device(for: step), fleet.online[target.id] != nil else { return nil }
+            return target.client
+        }).union([host.client])
+    }
     private var canManage: Bool { online && !plan.finished && !working && plan.phase != "cancelling" }
 
     var body: some View {
@@ -59,12 +51,35 @@ struct PlanDetails: View {
                 }
             }
         }.navigationTitle("协作详情").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("汇总") { showingReport = true }
+                        .accessibilityIdentifier("planReport")
+                }
+            }
+            .sheet(isPresented: $showingReport) {
+                PlanReportPage(host: host, plan: $plan, results: $results, reload: update) { job in
+                    showingReport = false
+                    open(job)
+                }
+            }
             .refreshable { await update() }
-            .task(id: visible) {
+            .task(id: liveTargets) {
+                results.retain(plan, devices: fleet.planParticipants.filter { liveTargets.contains($0.client) })
                 guard visible else { return }
+                var remaining = 3
                 while !Task.isCancelled {
                     await update()
-                    guard !plan.finished else { return }
+                    if plan.finished {
+                        // A final board update and the last task body travel over different connections.
+                        let missing = plan.steps.contains { step in
+                            guard step.job != nil, let source = device(for: step),
+                                  liveTargets.contains(source.client) else { return false }
+                            return results.item(for: step, on: source)?.active != false
+                        }
+                        guard remaining > 0, missing else { return }
+                        remaining -= 1
+                    }
                     do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 }
             }
@@ -122,26 +137,13 @@ struct PlanDetails: View {
     }
 
     private func device(for step: PlanRecord.Step) -> Device? {
-        fleet.devices.first { $0.planIdentity == step.target && $0.grants.contains(step.tool == "OpenClaw" ? "chat" : "resume") }
-    }
-
-    private func status(_ step: PlanRecord.Step) -> String {
-        if step.state == "ready" && !step.blocked {
-            if plan.waitingForPrevious { return "等待前置计划" }
-            if plan.waitingForTime { return "等待预约时间" }
-            if plan.phase == "paused" { return "计划已暂停" }
-            if plan.steps.allSatisfy({ !step.after.contains($0.id) || $0.state == "completed" }) {
-                return step.waitingForIdle == true ? "等待会话空闲" : "等待调度"
-            }
-        }
-        if plan.phase == "expired" && !step.finished { return "到期前" + step.label }
-        return step.label
+        fleet.planParticipants.first(where: step.permits)
     }
 
     @ViewBuilder private func stepRow(_ index: Int, _ step: PlanRecord.Step) -> some View {
         let device = device(for: step)
         let connected = device.map { fleet.online[$0.id] != nil } ?? false
-        let shown = device == nil ? nil : step.job.flatMap { results[$0] }
+        let shown = connected && online ? device.flatMap { results.item(for: step, on: $0) } : nil
         let review = fleet.pendingReviews.first {
             step.job != nil && $0.device.client == device?.client && $0.review.job == step.job
         }
@@ -156,7 +158,7 @@ struct PlanDetails: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
-                Text(review?.review.caption ?? status(step)).foregroundStyle(review?.review.tint ?? step.tint)
+                Text(review?.review.caption ?? plan.status(for: step)).foregroundStyle(review?.review.tint ?? step.tint)
                     .font(.caption.weight(.medium)).accessibilityIdentifier("stepState\(index)")
             }
             if step.waitForIdle == true {
@@ -188,14 +190,7 @@ struct PlanDetails: View {
             HStack {
                 if let device, let item = shown {
                     Button(review != nil || item.state == "waiting" ? "到助手处理" : "查看任务") {
-                        let job = LocatedJob(device: device, item: item)
-                        fleet.record(item, on: device)
-                        fleet.open(job)
-                        if let review {
-                            fleet.request = RequestRoute(client: device.client, kind: .review, id: review.review.id)
-                        } else if item.state == "waiting" {
-                            fleet.request = RequestRoute(client: device.client, kind: .job, id: item.id)
-                        }
+                        open(LocatedJob(device: device, item: item))
                     }.disabled(!connected).accessibilityIdentifier("openStep\(index)")
                 }
                 Spacer()
@@ -205,6 +200,19 @@ struct PlanDetails: View {
                 }
             }.font(.subheadline).buttonStyle(.borderless)
         }.padding(.vertical, 5)
+    }
+
+    private func open(_ job: LocatedJob) {
+        let client = job.device.client
+        guard online, fleet.online[job.device.id]?.grants.contains(job.item.action) == true,
+              fleet.devices.contains(where: { $0.client == client && $0.grants.contains(job.item.action) }) else { return }
+        fleet.record(job.item, on: job.device)
+        fleet.open(job)
+        if let review = fleet.pendingReviews.first(where: { $0.device.client == client && $0.review.job == job.item.id }) {
+            fleet.request = RequestRoute(client: client, kind: .review, id: review.review.id)
+        } else if job.item.state == "waiting" {
+            fleet.request = RequestRoute(client: client, kind: .job, id: job.item.id)
+        }
     }
 
     private func send(_ command: PlanControl) {
@@ -233,22 +241,26 @@ struct PlanDetails: View {
             guard ticket == generation, !Task.isCancelled, online else { return }
             plan = record
             error = nil
+            results.retain(record, devices: fleet.planParticipants.filter { liveTargets.contains($0.client) })
             var reads: [(Device, PlanRecord.Step, String)] = []
             for step in record.steps {
                 guard let participant = device(for: step), let id = step.job,
                       fleet.online[participant.id] != nil,
-                      results[id]?.active != false else { continue }
+                      results.item(for: step, on: participant)?.active != false else { continue }
                 reads.append((participant, step, id))
             }
-            await withTaskGroup(of: WorkItem?.self) { group in
+            await withTaskGroup(of: (Device, PlanRecord.Step, WorkItem)?.self) { group in
                 for (device, step, id) in reads {
                     group.addTask {
                         guard let job = try? await Node(device).job(id), step.accepts(job) else { return nil }
-                        return job
+                        return (device, step, job)
                     }
                 }
                 for await item in group {
-                    if let item, ticket == generation, !Task.isCancelled { results[item.id] = item }
+                    guard let (source, step, job) = item, ticket == generation, !Task.isCancelled,
+                          visible, liveTargets.contains(source.client),
+                          device(for: step)?.client == source.client else { continue }
+                    results.record(job, for: step, on: source)
                 }
             }
         } catch {

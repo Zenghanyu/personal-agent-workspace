@@ -104,6 +104,120 @@ final class CoordinationTests: XCTestCase {
         }
     }
 
+    private struct Sample {
+        let step: PlanRecord.Step
+        let item: WorkItem
+    }
+
+    private func sample(_ target: PlanTarget, id: String = UUID().uuidString.lowercased(),
+                        attempt: Int = 1, tokens: Int? = nil, state: String = "completed",
+                        issue: String? = nil, after: [String] = []) -> Sample {
+        let job = attempt == 1 ? id : UUID().uuidString.lowercased()
+        let step = PlanRecord.Step(id: id, target: target.device.planIdentity, tool: target.tool,
+                                   project: target.project, after: after, attempt: attempt, state: state,
+                                   issue: issue, job: job, seen: nil, updated: 910, blocked: false)
+        let item = WorkItem(id: job, thread: id, prompt: "private prompt", action: target.action,
+                            mode: "autonomous", state: state, ref: target.session?.ref, project: target.project,
+                            result: "private answer", error: "private error", created: 900, updated: 910,
+                            started: 905, tokens: tokens, output: target.offersFiles ? "ready" : nil)
+        return Sample(step: step, item: item)
+    }
+
+    private func board(_ steps: [PlanRecord.Step], id: String = UUID().uuidString.lowercased()) -> PlanRecord {
+        PlanRecord(id: id, title: "private plan", phase: "running", created: 900, expires: 20_000, steps: steps)
+    }
+
+    func testReportRechecksPairingAndDiscardsEarlierAttempts() {
+        let mac = targets[1].device
+        let first = sample(targets[1], tokens: 51, state: "failed")
+        let next = sample(targets[1], id: first.step.id, attempt: 2, tokens: 7)
+        var results = PlanResults()
+        results.record(first.item, for: first.step, on: host)
+        XCTAssertNil(results.item(for: first.step, on: mac))
+        results.record(first.item, for: first.step, on: mac)
+        XCTAssertEqual(results.item(for: first.step, on: mac), first.item)
+        XCTAssertNil(results.item(for: next.step, on: mac))
+        results.record(next.item, for: next.step, on: mac)
+        results.record(first.item, for: next.step, on: mac)
+        XCTAssertEqual(results.item(for: next.step, on: mac), next.item)
+        let newPair = Device(id: mac.id, name: mac.name, role: mac.role, platform: mac.platform,
+                             client: "replacement", address: mac.address, grants: mac.grants)
+        XCTAssertNil(results.item(for: next.step, on: newPair))
+        var revoked = mac
+        revoked.grants = ["sessions"]
+        XCTAssertNil(results.item(for: next.step, on: revoked))
+        results.retain(board([next.step]), devices: [revoked])
+        XCTAssertNil(results.item(for: next.step, on: mac))
+    }
+
+    func testReportTotalsIdentifyMissingOfflineAndInvalidUsage() {
+        let mac = targets[1].device
+        let a = sample(targets[1])
+        let b = sample(targets[0], tokens: 9)
+        let c = sample(targets[0], tokens: -2)
+        var results = PlanResults()
+        results.record(a.item, for: a.step, on: mac)
+        results.record(b.item, for: b.step, on: host)
+        results.record(c.item, for: c.step, on: host)
+        func report(_ clients: Set<String>, extra: [PlanRecord.Step] = []) -> PlanReport {
+            PlanReport(plan: board([a.step,b.step,c.step] + extra), devices: [mac, host],
+                       connected: clients, results: results)
+        }
+        let offline = report([mac.client])
+        XCTAssertEqual(offline.expected, 3)
+        XCTAssertEqual(offline.received, 1)
+        XCTAssertEqual(offline.reported, 0)
+        XCTAssertNil(offline.tokens)
+        XCTAssertEqual(offline.durations, [5])
+        XCTAssertNil(offline.rows[1].item)
+        let both = report([mac.client,host.client])
+        XCTAssertEqual(both.received, 3)
+        XCTAssertEqual(both.reported, 1)
+        XCTAssertEqual(both.tokens, 9)
+        XCTAssertEqual(both.durations.reduce(0,+), 15)
+        XCTAssertFalse(c.item.summary.contains("tokens"))
+        XCTAssertEqual(WorkItem.timeLabel(0.14), "不到 1 秒")
+        XCTAssertEqual(WorkItem.timeLabel(1), "1 秒")
+        let huge = sample(targets[0], tokens: .max)
+        results.record(huge.item, for: huge.step, on: host)
+        XCTAssertNil(report([host.client], extra: [huge.step]).tokens)
+    }
+
+    func testReportOnlyShowsTheCurrentJobProjectAndToolFiles() {
+        let a = sample(targets[1])
+        let b = sample(targets[1], id: a.step.id, attempt: 2)
+        func file(_ job: String, _ project: String, _ tool: String) -> Delivery {
+            Delivery(id: UUID().uuidString, name: "Confidential", sha256: "hash", size: 42, modified: 2,
+                     job: job, project: project, tool: tool, published: 2)
+        }
+        let good = file(b.item.id, "QA", "OMP")
+        let index = DeliveryCatalog(files: [good, file(a.item.id, "QA", "OMP"), file(b.item.id, "QA", "Codex CLI"),
+                                            file(b.item.id, "different", "OMP")], checked: Date())
+        XCTAssertEqual(index.outputs(of: b.item, tool: "OMP"), [good])
+    }
+
+    func testDiagnosisUsesOnlyBoardStatusAndExpiresOnChanges() throws {
+        let a = sample(targets[1], state: "failed", issue: "private raw exception")
+        let b = sample(targets[0], state: "ready", after: [a.step.id])
+        let original = try board([a.step, b.step]).checked()
+        let policy = ApprovalPlan(mode: .custom, requestConfirmation: false, action: "chat", allowed: true)
+        let diagnosis = PlanDiagnosis(plan: original, approval: policy)
+        let body = String(decoding: try JSONEncoder().encode(diagnosis.request), as: UTF8.self)
+        for value in ["private", "QA", "Mac", "Host", "OMP", "OpenClaw", a.step.target, a.step.id,
+                      original.id, a.item.ref!, b.item.id] {
+            XCTAssertFalse(body.contains(value), value)
+        }
+        XCTAssertTrue(diagnosis.request.omitMemory)
+        XCTAssertNil(diagnosis.request.ref)
+        XCTAssertEqual(diagnosis.request.intent, "chat")
+        XCTAssertTrue(diagnosis.request.prompt.contains("依赖步骤 1"))
+        XCTAssertTrue(diagnosis.matches(original, approval: policy))
+        let changed = sample(targets[1], id: a.step.id, attempt: 2, state: "failed")
+        XCTAssertFalse(diagnosis.matches(board([changed.step,b.step], id: original.id), approval: policy))
+        let restricted = ApprovalPlan(mode: .custom, requestConfirmation: false, action: "chat", allowed: false)
+        XCTAssertFalse(diagnosis.matches(original, approval: restricted))
+    }
+
     func testScheduleBindsEveryWorkerAndRejectsAnOlderHost() async throws {
         let now = Int(Date.now.timeIntervalSince1970)
         let scheduled = try launch(startAt: now + 900)

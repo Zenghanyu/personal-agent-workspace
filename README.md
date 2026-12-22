@@ -25,7 +25,7 @@
 - [给助手改名、用语音起草消息、停止和重新生成回复](docs/link.md)
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 - [按设备、项目和单次任务设置确认规则](docs/confirmation.md)
-- [安排多设备协作、预约启动、等待前置计划成功或指定会话空闲](docs/coordination.md)
+- [安排多设备协作、设置启动条件、查看结果汇总和处理提问](docs/coordination.md)
 - [助手对话模型、偏好笔记、用量和费用估算](docs/assistant-settings.md)
 - [助手通知、Bark 后台提醒与 Apple 推送配置](docs/notifications.md)
 - [关机前将成品暂存到 VPS](docs/vps-cache.md)

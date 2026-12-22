@@ -190,7 +190,8 @@ struct PlanRecord: Decodable, Identifiable, Sendable {
         var finished: Bool { ["completed","failed","interrupted","cancelled"].contains(state) }
         func accepts(_ item: WorkItem) -> Bool {
             item.id == job && item.thread == id && item.project == project &&
-                (item.action == "chat" ? tool == "OpenClaw" : (item.action == "resume" && tool != "OpenClaw"))
+                (item.action == "chat" ? tool == "OpenClaw" && item.ref == nil :
+                    item.action == "resume" && tool != "OpenClaw" && item.ref != nil)
         }
     }
 

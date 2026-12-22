@@ -24,6 +24,24 @@ from pathlib import Path
 assert json.loads(input())["type"] == "set_ask_dialog"
 command = json.loads(input())
 message = command["message"]
+if "fixture double consent" in message:
+    for key, expected in (("first",True),("second",False)):
+        print(json.dumps(dict(type="extension_ui_request",id=key,method="confirm",
+                              title="Synthetic " + key + " request",message="No external action")),flush=True)
+        answer = json.loads(input())
+        assert answer == dict(type="extension_ui_response", id=key, confirmed=expected)
+if "fixture permission" in message:
+    print(json.dumps(dict(type="extension_ui_request",id="publish",method="confirm",
+                          title="Review publication",message="Synthetic report only")),flush=True)
+    answer = json.loads(input())
+    assert answer == dict(type="extension_ui_response", id="publish", confirmed=False)
+    print(json.dumps(dict(type="prompt_result",id=command["id"],status="failed")),flush=True)
+    raise SystemExit
+if "fixture question" in message:
+    print(json.dumps(dict(type="extension_ui_request",id="format",method="select",
+                          title="Choose a report format",options=["Plain text","Markdown"])),flush=True)
+    answer = json.loads(input())
+    assert answer == dict(type="extension_ui_response", id="format", value="Markdown")
 slot = os.environ.get("PAW_DELIVERY_DIR")
 assert bool(slot) == ("PAW_DELIVERY_DIR" in message)
 if slot and "empty" not in message:
