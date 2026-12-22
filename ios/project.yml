@@ -17,7 +17,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "11"
+        CURRENT_PROJECT_VERSION: "12"
         WORKSPACE_PUSH: "off"
         PAW_ENTITLEMENTS_development: WorkspacePush.entitlements
         PAW_ENTITLEMENTS_production: WorkspacePush.entitlements
@@ -33,6 +33,8 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: 连接已配对的个人设备和智能体网关
         INFOPLIST_KEY_NSCameraUsageDescription: 扫描电脑或服务器上生成的单次设备配对码
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: 仅在你点按开始说话后采集语音，转写为可编辑的助手草稿
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: 使用设备端语音识别将普通话或英语转为助手草稿，由你确认后发送
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: 仅在你点按保存图片时，将校验通过的这张成果图片添加到相册
         INFOPLIST_KEY_CFBundleDisplayName: Workspace
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

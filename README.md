@@ -22,6 +22,7 @@
 - [Mac 和 Windows 只读实时屏幕](docs/screen.md)
 - [Windows 节点安装、配对和 PowerShell 终端](docs/windows.md)
 - [项目网页预览与服务发现](docs/web.md)
+- [给助手改名、用语音起草消息、停止和重新生成回复](docs/link.md)
 - [在 iPhone 上处理 Agent 授权与提问](docs/agent-reviews.md)
 - [按设备、项目和单次任务设置确认规则](docs/confirmation.md)
 - [安排多设备协作、依赖与重试](docs/coordination.md)

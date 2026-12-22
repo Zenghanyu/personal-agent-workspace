@@ -103,6 +103,9 @@ struct DirectChat: View {
                     TextField("给助手发消息", text: $draft, axis: .vertical)
                         .focused($composing).accessibilityIdentifier("directPrompt")
                         .lineLimit(1...6).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                    VoiceButton(draft: $draft, enabled: !busy, identifier: "directVoiceInput") {
+                        composing = false
+                    }.id(thread)
                     let current = generation
                     ComposerAction(stopping: current != nil,
                                    enabled: current != nil || (!address.isEmpty && !prompt.isEmpty)) {

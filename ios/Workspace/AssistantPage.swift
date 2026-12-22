@@ -302,12 +302,15 @@ struct AssistantPage: View {
                 }.accessibilityIdentifier("executionMode")
                     .onChange(of: mode) { askNext = false }
             }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
-            HStack(alignment: .bottom, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 4) {
                 TextField(session == nil ? "给 \(assistantName) 发消息" : "继续这个会话", text: $draft, axis: .vertical)
                     .focused($composing).lineLimit(1...6).padding(.vertical, 9)
                     .accessibilityIdentifier("prompt")
+                VoiceButton(draft: $draft, enabled: !busy && !running && pending == nil) {
+                    composing = false
+                }.id(conversation)
                 let active = stoppable
-                let canSend = !prompt.isEmpty && !running && pending == nil && prompt.count <= 16000
+                let canSend = !prompt.isEmpty && !running && pending == nil && prompt.unicodeScalars.count <= VoiceDraft.limit
                 ComposerAction(stopping: active != nil, enabled: !busy && (active != nil || canSend)) {
                     if let active {
                         Task { await update(active, approve: false) }

@@ -57,6 +57,8 @@ final class ReplyUITests: XCTestCase {
         let stop = app.buttons["取消任务"]
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "取消任务")).count, 1)
         XCTAssertFalse(app.buttons["发送"].exists)
+        XCTAssertTrue(app.buttons["voiceInput"].exists)
+        XCTAssertFalse(app.buttons["voiceInput"].isEnabled)
         XCTAssertEqual(stop.frame.midY, field.frame.midY, accuracy: 4)
         let stopPosition = stop.frame
         screenshot("公开进度")
@@ -98,9 +100,11 @@ final class ReplyUITests: XCTestCase {
         XCTAssertEqual(stop.frame.midX, stopPosition.midX, accuracy: 1)
         XCTAssertEqual(stop.frame.midY, stopPosition.midY, accuracy: 1)
         XCTAssertFalse(send.exists)
+        XCTAssertFalse(app.buttons["voiceInput"].isEnabled)
         stop.tap()
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         XCTAssertTrue(send.isEnabled)
+        XCTAssertTrue(app.buttons["voiceInput"].isEnabled)
         XCTAssertEqual(field.value as? String, "draft")
         XCTAssertFalse(stop.exists)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "已取消")).firstMatch.waitForExistence(timeout: 4))

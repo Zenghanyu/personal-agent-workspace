@@ -19,13 +19,16 @@
 		0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D38FF7BADECCBE0936BE32D /* PairDevice.swift */; };
 		0F1A905D847B0ED1F6679392 /* DeliveryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376063CF606BF92C21786CEE /* DeliveryPage.swift */; };
 		15A26C7874978104039B95FE /* ExecutionRulesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DC4E19DD8EC537C512E9FB5 /* ExecutionRulesPage.swift */; };
+		15C8913B758DA8BE704D621B /* VoiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71A23B9A767D2B98E7F5610A /* VoiceTests.swift */; };
 		18A6D8E5E41CFCCE0C087D26 /* SearchSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A49FFCBDC13C3106E12183E /* SearchSources.swift */; };
 		1BD9726462B674B204C6A40A /* Bark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F0F24337C59411F5024345 /* Bark.swift */; };
 		28585A6C27B535560F6CB67B /* SearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0246A56402670D513F0031A3 /* SearchPage.swift */; };
+		289D42442DEF8C22CAC140EE /* VoiceDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD6A1EB9CB001C41F28ADD1 /* VoiceDraft.swift */; };
 		29820FEC9D9A41EC0CF2C4A6 /* DeviceCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5817570BB4AD2443A22F827 /* DeviceCopy.swift */; };
 		330F9A7658A66B314044AEE5 /* DiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12893B317B1BBF7A59460F4B /* DiagnosticsTests.swift */; };
 		33B7AF747D6AD9919BCB5228 /* NoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D515049B07007DE1CE726773 /* NoticeTests.swift */; };
 		3531D9DBD083498059264B9C /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8212F384AE55E01F3878B657 /* Diagnostics.swift */; };
+		368BD2D73270F0B37E31B4F6 /* VoiceInputUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F36266A5F96DFED0DAC7098 /* VoiceInputUITests.swift */; };
 		3C1F7E196C316BDD9EABDC4B /* PlanEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F79D7C7A2614F0CEF705AFE /* PlanEditor.swift */; };
 		3D26693F9D109989815576D9 /* CoordinationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E997BB227798792088C95FA /* CoordinationTests.swift */; };
 		519FBAC5D40CAEE695A664B0 /* DesktopUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A3FF0809DEDD6BA80BA8B01 /* DesktopUITests.swift */; };
@@ -44,6 +47,7 @@
 		6DD15860E3661DFBD42B1089 /* ExecutionRulesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC6E89A52BAD2907598DFA67 /* ExecutionRulesUITests.swift */; };
 		7423D4A1A86B1B82ED34F417 /* ReplyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14BBDCCBBA749FEA3FDC121F /* ReplyUITests.swift */; };
 		7584DE4A5C7201E6BC7E5C65 /* PlanReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64F2D97EEA0AC3AEA25B6C32 /* PlanReview.swift */; };
+		7599CF4BC109A0785A4EDBBA /* PhoneSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8DD7AF29DFF9D82F0013CCF /* PhoneSpeech.swift */; };
 		75D5F39C60546989F7AA144F /* Screen.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4BED7715F06940190A407E /* Screen.swift */; };
 		7A6608DF7472A5BC40140E1D /* PlanLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B99276B8D7244C04AB30D93 /* PlanLaunch.swift */; };
 		7A78A544B8D88311160B2C7A /* DeviceCopyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C577BCEF84CB30E8B84D6340 /* DeviceCopyUITests.swift */; };
@@ -97,6 +101,7 @@
 		F6D51D3CDEA27DED7B097B45 /* PlanList.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB924356AE11E833CF5613C7 /* PlanList.swift */; };
 		FA5603A11DE995A87DCD8FBF /* ExecutionRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB6B61505F0011D414C9F606 /* ExecutionRulesTests.swift */; };
 		FA8C5501243C352D4E7C5120 /* TaskTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F02ECBB40F69CB0ED7CB48E /* TaskTimeline.swift */; };
+		FB1667491A311FD45900370D /* VoiceInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16A40F451C3A28EECA53745F /* VoiceInput.swift */; };
 		FDBBDFB6E2C48E96C3931B32 /* SessionSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D63E244E659C3978FCA064A /* SessionSelection.swift */; };
 /* End PBXBuildFile section */
 
@@ -123,11 +128,13 @@
 		0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantPage.swift; sourceTree = "<group>"; };
 		0B99276B8D7244C04AB30D93 /* PlanLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanLaunch.swift; sourceTree = "<group>"; };
 		0C445106A67D5462D5F021F4 /* PairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairTests.swift; sourceTree = "<group>"; };
+		0F36266A5F96DFED0DAC7098 /* VoiceInputUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInputUITests.swift; sourceTree = "<group>"; };
 		12893B317B1BBF7A59460F4B /* DiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsTests.swift; sourceTree = "<group>"; };
 		129EFCC59062F5C47EFB8402 /* ReplyViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyViews.swift; sourceTree = "<group>"; };
 		1406599DFA69E32D2ED27B8E /* SessionReplies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionReplies.swift; sourceTree = "<group>"; };
 		14BBDCCBBA749FEA3FDC121F /* ReplyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyUITests.swift; sourceTree = "<group>"; };
 		165AB79E6993D390E51B8D61 /* NotificationPlan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPlan.swift; sourceTree = "<group>"; };
+		16A40F451C3A28EECA53745F /* VoiceInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceInput.swift; sourceTree = "<group>"; };
 		1C4195BCDDB065CEA959D5A7 /* ReplyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyTests.swift; sourceTree = "<group>"; };
 		1CA61207D6A9531D857F64FF /* Workspace.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Workspace.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1DC4E19DD8EC537C512E9FB5 /* ExecutionRulesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionRulesPage.swift; sourceTree = "<group>"; };
@@ -160,6 +167,7 @@
 		6BADC20C7ADAE8A5C7A55516 /* DeliveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryTests.swift; sourceTree = "<group>"; };
 		6C47A07945D756E852EE17C0 /* Work.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Work.swift; sourceTree = "<group>"; };
 		6FBF950D5B2A3555EE7A30CD /* HostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTests.swift; sourceTree = "<group>"; };
+		71A23B9A767D2B98E7F5610A /* VoiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceTests.swift; sourceTree = "<group>"; };
 		77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gateway.swift; sourceTree = "<group>"; };
 		7D38FF7BADECCBE0936BE32D /* PairDevice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairDevice.swift; sourceTree = "<group>"; };
 		7D63E244E659C3978FCA064A /* SessionSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSelection.swift; sourceTree = "<group>"; };
@@ -207,10 +215,12 @@
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EC6E89A52BAD2907598DFA67 /* ExecutionRulesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionRulesUITests.swift; sourceTree = "<group>"; };
 		F2653725A819BB705EEC77A2 /* ReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTests.swift; sourceTree = "<group>"; };
+		F8DD7AF29DFF9D82F0013CCF /* PhoneSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneSpeech.swift; sourceTree = "<group>"; };
 		F8EB6067213368AEB876C809 /* DiagnosticsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsUITests.swift; sourceTree = "<group>"; };
 		FB6E4240D9A427CA664F05E1 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
 		FBFD0DC2E6A606D90C109DB6 /* CoordinationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoordinationUITests.swift; sourceTree = "<group>"; };
 		FC6F6D31D7F6D6AD58B42685 /* Coordination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Coordination.swift; sourceTree = "<group>"; };
+		FDD6A1EB9CB001C41F28ADD1 /* VoiceDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDraft.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -241,6 +251,7 @@
 				14BBDCCBBA749FEA3FDC121F /* ReplyUITests.swift */,
 				9883E02C03F2A86B9FBA63C5 /* SearchUITests.swift */,
 				2230854E68A169FB46B6A6A6 /* TaskDeliveryUITests.swift */,
+				0F36266A5F96DFED0DAC7098 /* VoiceInputUITests.swift */,
 			);
 			path = WorkspaceUITests;
 			sourceTree = "<group>";
@@ -277,6 +288,7 @@
 				C20E49761A7E6181F17BB8C4 /* SessionSelectionTests.swift */,
 				3FC2D878AD668538B898CD8B /* TaskDeliveryTests.swift */,
 				98551F1FD4B60B9E1A43DD81 /* TerminalTests.swift */,
+				71A23B9A767D2B98E7F5610A /* VoiceTests.swift */,
 				C26A67E4334C1506A9BDFA44 /* WebTests.swift */,
 				385931E8A661F7DBFB75198B /* WorkspaceSearchTests.swift */,
 			);
@@ -314,6 +326,7 @@
 				165AB79E6993D390E51B8D61 /* NotificationPlan.swift */,
 				2C1FE55392337C7C198EC64F /* NotificationSettings.swift */,
 				7D38FF7BADECCBE0936BE32D /* PairDevice.swift */,
+				F8DD7AF29DFF9D82F0013CCF /* PhoneSpeech.swift */,
 				A752F0435E1DFD2E1A17023C /* PhotoExport.swift */,
 				1ED981C2D638DB287BC9E606 /* PlanDetails.swift */,
 				3F79D7C7A2614F0CEF705AFE /* PlanEditor.swift */,
@@ -337,6 +350,8 @@
 				5C1EEDB93FC994148562DAB2 /* TerminalSurface.swift */,
 				C4F1A00619D212A3053C0D5A /* Upload.swift */,
 				045241D17B969972C7B8E85D /* UploadPage.swift */,
+				FDD6A1EB9CB001C41F28ADD1 /* VoiceDraft.swift */,
+				16A40F451C3A28EECA53745F /* VoiceInput.swift */,
 				6C47A07945D756E852EE17C0 /* Work.swift */,
 				696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */,
 				2D82D39A8C734504158A96DF /* WorkspaceNotifications.swift */,
@@ -489,6 +504,7 @@
 				F4C9FBB1C4770EEBED63216D /* SessionSelectionTests.swift in Sources */,
 				D7AB7DDBE2F5544623AE2D14 /* TaskDeliveryTests.swift in Sources */,
 				DD3EC321457A584E1DC5E195 /* TerminalTests.swift in Sources */,
+				15C8913B758DA8BE704D621B /* VoiceTests.swift in Sources */,
 				D4D4D2157B761B964D644729 /* WebTests.swift in Sources */,
 				E1F40A16D20C72A46F68F46F /* WorkspaceSearchTests.swift in Sources */,
 			);
@@ -511,6 +527,7 @@
 				7423D4A1A86B1B82ED34F417 /* ReplyUITests.swift in Sources */,
 				0E1D3DC4D054AF7B44598399 /* SearchUITests.swift in Sources */,
 				890EB26574582A4BECDB78E1 /* TaskDeliveryUITests.swift in Sources */,
+				368BD2D73270F0B37E31B4F6 /* VoiceInputUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -545,6 +562,7 @@
 				E0C775D08A64E5D1FC8B03BB /* NotificationPlan.swift in Sources */,
 				C779E2BB8C8A84C94BE1E2CF /* NotificationSettings.swift in Sources */,
 				0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */,
+				7599CF4BC109A0785A4EDBBA /* PhoneSpeech.swift in Sources */,
 				9A03FAFB0C3295D733D243DA /* PhotoExport.swift in Sources */,
 				632B21F014EC725FEC9C2D17 /* PlanDetails.swift in Sources */,
 				3C1F7E196C316BDD9EABDC4B /* PlanEditor.swift in Sources */,
@@ -567,6 +585,8 @@
 				5F8BC4F90C3D5AB3A69B58BE /* TerminalSurface.swift in Sources */,
 				8C35ECB9AF8A9AF9755F22CA /* Upload.swift in Sources */,
 				DD039E510EC2EE27F57467B6 /* UploadPage.swift in Sources */,
+				289D42442DEF8C22CAC140EE /* VoiceDraft.swift in Sources */,
+				FB1667491A311FD45900370D /* VoiceInput.swift in Sources */,
 				0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */,
 				B821247B877B3DE6F1185345 /* WorkspaceApp.swift in Sources */,
 				E3181B62C49C2363DFD81E12 /* WorkspaceNotifications.swift in Sources */,
@@ -671,13 +691,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑或服务器上生成的单次设备配对码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接已配对的个人设备和智能体网关";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "仅在你点按开始说话后采集语音，转写为可编辑的助手草稿";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "仅在你点按保存图片时，将校验通过的这张成果图片添加到相册";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别将普通话或英语转为助手草稿，由你确认后发送";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -724,13 +746,15 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 11;
+				CURRENT_PROJECT_VERSION = 12;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描电脑或服务器上生成的单次设备配对码";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接已配对的个人设备和智能体网关";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "仅在你点按开始说话后采集语音，转写为可编辑的助手草稿";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "仅在你点按保存图片时，将校验通过的这张成果图片添加到相册";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "使用设备端语音识别将普通话或英语转为助手草稿，由你确认后发送";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

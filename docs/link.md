@@ -4,6 +4,18 @@
 
 点「给我起名」可以改名，点「就叫 Link」可以沿用默认名。之后轻点顶部名称可改名或恢复默认。自定义名称保存在本机，最多 16 个字符。其他手机的显示名、远端模型配置和设备配对保持原样。
 
+## 用语音写消息
+
+已配对手机在「助手」输入框旁点麦克风，或在「直连 OpenClaw」使用同一入口。选择普通话或英语，点「开始说话」。首次使用时按系统提示允许语音识别和麦克风。只打开面板不会录音。
+
+1. 说话时可以看转写，点「停止录音」或等到 60 秒自动停止。
+2. 检查设备名、项目名和指令，点「重录」可重新说一遍。点「取消」保留原草稿。
+3. 点「加入草稿」将文字追加到输入框，原来的内容仍在。可继续修改或删除。只有点发送箭头后才会走原有的路由和确认流程。授权卡片仍需单独操作。
+
+语音输入使用 Apple 的[设备端识别](https://developer.apple.com/documentation/speech/sfspeechrecognitionrequest/requiresondevicerecognition)，并在录音前核对[本机语言支持](https://developer.apple.com/documentation/speech/sfspeechrecognizer/supportsondevicerecognition)。Workspace 不保存录音文件，也不会把音频发给模型。设备或语言不支持时可换语言或继续打字。正在生成回复时请先结束该次任务。
+
+录音时来电、音频设备断开或离开前台会停止录音。若最终转写未返回，可以核对已识别的部分。App 进入后台会关闭面板，尚未加入草稿的文字会丢弃。原草稿保持不变。
+
 ## 回复和过程
 
 - 任务运行时可以展开或收起进度。时间线使用服务端记录的时间、公开计划和工具类别。步骤最多保留 24 条，授权内容和回答不会写入步骤。旧节点仍能显示收到请求和开始处理的时间。
@@ -13,6 +25,17 @@
 - 重新生成电脑上的接续任务会先进入待确认状态。直连网关可能调用工具，发送前也会单独确认。
 
 ## 在模拟器复测
+
+语音输入的界面测试使用单独的 `Workspace Voice QA` 模拟器，配对数据只在测试进程内生效。设置 `SIM` 为该模拟器的 UDID，`DD` 指向独立构建目录。录音和权限结果由调试版模拟，不要求麦克风，不连接外部服务。真机版不包含该模拟来源。
+
+```sh
+xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test -only-testing:WorkspaceTests/VoiceTests
+xcodebuild -project ios/Workspace.xcodeproj -scheme WorkspaceUI -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test -only-testing:WorkspaceUITests/VoiceInputUITests
+```
+
+实机需单独验证首次授权、拒绝、支持的语言与断网转写。录音期间接听电话或切换音频设备，离开面板后应停止采音，手动输入仍能使用。使用无敏感内容的测试短句，在点发送前检查原草稿和转写文字即可。
+
+### 重新生成与停止
 
 使用名称为 `Workspace Reply QA` 的新模拟器。设置好 Xcode 开发目录，在安装了节点依赖的环境里，从仓库根目录执行以下命令。将 `SIM` 设为这台专用模拟器的 UDID，`DD` 设为独立的构建目录。
 
