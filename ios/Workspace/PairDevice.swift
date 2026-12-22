@@ -39,6 +39,18 @@ struct PairDevice: View {
                         Text("指纹  \(invite.pin.prefix(12))…\(invite.pin.suffix(12))")
                             .font(.footnote.monospaced()).foregroundStyle(.secondary)
                     }
+                    Section("这台 iPhone 将获得的权限") {
+                        if let grants = invite.grants {
+                            Text((["查看设备状态"] + grants.compactMap { Device.capabilities[$0] }).joined(separator: "、"))
+                            if grants.contains("terminal") || grants.contains("resume") {
+                                Label("终端或会话接续可以使用该电脑的系统账号执行命令。仅为可信手机授权。", systemImage: "exclamationmark.shield")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
+                        } else {
+                            Label("旧版配对码未列出权限，可能包含完整终端操作。请先在电脑上核实。", systemImage: "exclamationmark.shield")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
                 Button {

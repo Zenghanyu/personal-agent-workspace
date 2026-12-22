@@ -17,7 +17,7 @@
 1. 在 Xcode 打开 [Workspace.xcodeproj](../ios/Workspace.xcodeproj)，选择 Workspace 和已连接的 iPhone，在 Signing & Capabilities 中选择自己的开发团队。部署目标为 iOS 17 或更新版本。
 2. 让 iPhone 和 VPS 连接同一个 tailnet。先保持工作电脑的 VPN 和 DNS 现状，手机到 VPS 的测试不依赖工作电脑加入 tailnet。
 3. 在 VPS 的项目根目录，使用部署时的 Python 环境，在私密终端运行 `python -m device invite --grants chat,sessions,terminal`。配对码单次有效，5 分钟后失效。不要将配对码、令牌或密钥贴进 Issue、聊天记录或截屏。
-4. 在 iPhone 点「添加第一台设备」，核对设备名、地址和证书指纹后配对。确认「设备」展示主机状态、内存、磁盘和授权能力。
+4. 在 iPhone 点「添加第一台设备」，核对设备名、地址、证书指纹及权限后配对。终端和会话接续可使用系统账号执行命令，旧版配对码会提示先在电脑上核实。确认「设备」展示主机状态、内存、磁盘和授权能力。
 5. 在「助手」要求回复一句指定文字。使用辅助模式再试一次，确认批准前任务不会执行。切换网络后回到「动态」，确认能看到同一任务和结果，且没有重复执行。
 6. 在「工作台」新建终端，运行下面两行。退回列表再连接同一终端，重新打印变量。新建第二个会话确认环境独立。用 `sleep 15` 和 Ctrl+C 验证中断，最后只结束测试会话。
 7. 用测试配对检查撤销。确认已撤销的身份无法获取设备状态，再生成新的配对码供后续使用。
@@ -78,9 +78,12 @@ Xcode 工程已提交，改动工程定义后可用 `xcodegen generate --spec io
 | 测试文件名 | 临时节点及授权 |
 | --- | --- |
 | WorkspacePairTest.json | 回环测试节点，sessions |
+| WorkspaceGrantsTest.json | 另一份回环邀请，sessions。模拟器验证权限不符时拒绝并撤销 |
 | WorkspaceHostTest.json | 测试主机，chat 和 sessions，会发生一次模型请求 |
 | WorkspaceMacPTY.json、WorkspaceRenderPTY.json | 两份独立的 Mac 终端邀请，terminal |
 | WorkspaceLinuxPTY.json | Linux 测试节点，terminal |
+
+单独选择 WorkspaceUI 方案运行界面检查。它会切换四个标签页、打开并关闭个人设置、输入无效配对信息并确认错误提示。测试不打开相机、不更改权限，也不需要配对密钥。
 
 ## 后续开发
 

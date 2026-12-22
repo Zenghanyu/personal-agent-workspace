@@ -95,6 +95,7 @@ class Store:
             conn.close()
 
     def invite(self, config, grants, ttl=300):
+        grants = sorted(set(grants))
         if not set(grants) <= CAPABILITIES:
             raise ValueError("Unknown capability")
         pin = certificate(self.home, config)
@@ -104,9 +105,9 @@ class Store:
             db.execute("DELETE FROM invites WHERE expires <= ?", (now,))
             db.execute(
                 "INSERT INTO invites VALUES(?,?,?)",
-                (digest(code), now + ttl, json.dumps(sorted(set(grants)))),
+                (digest(code), now + ttl, json.dumps(grants)),
             )
-        return dict(version=1, endpoint=config.endpoint, pin=pin, code=code, name=config.name)
+        return dict(version=1, endpoint=config.endpoint, pin=pin, code=code, name=config.name, grants=grants)
 
     def enroll(self, code, name):
         token = secrets.token_urlsafe(32)

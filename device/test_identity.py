@@ -37,6 +37,13 @@ class IdentityTests(unittest.TestCase):
             clients = list(pool.map(lambda n: self.store.enroll(code, str(n)), range(8)))
         self.assertEqual(sum(c is not None for c in clients), 1)
 
+    def test_invite_preview_does_not_grant_authority(self):
+        invite = self.store.invite(self.settings, ["sessions", "sessions"])
+        self.assertEqual(invite["grants"], ["sessions"])
+        invite["grants"].append("terminal")
+        registered = self.client.post("/api/pair", json=invite).json()
+        self.assertEqual(registered["grants"], ["sessions"])
+
     def test_private_forwarding_has_no_local_vpn_dependency(self):
         from device.__main__ import main
 

@@ -4,6 +4,7 @@ import Security
 
 enum NodeError: LocalizedError {
     case invite, duplicate, identity, expired, unauthorized, forbidden, offline, reply, integrity
+    case grantsChanged
     case response(Int, String)
 
     var errorDescription: String? {
@@ -14,6 +15,7 @@ enum NodeError: LocalizedError {
         case .expired: "配对码已过期或已使用。请在设备上生成新码。"
         case .unauthorized: "授权已撤销，请重新配对。"
         case .forbidden: "此次配对没有授予该权限。"
+        case .grantsChanged: "设备返回的权限和配对码不一致。请核对权限后生成新码。"
         case .offline: "连接失败。请确认两端的 Tailscale 和设备端服务已开启。"
         case .reply: "设备返回的内容不完整。"
         case .integrity: "文件校验失败，请重新下载。"
@@ -42,6 +44,7 @@ struct NodeAddress: Codable, Hashable, Sendable {
 struct Invitation: Decodable, Sendable {
     let version: Int
     let endpoint, pin, code, name: String
+    let grants: [String]?
     var address: NodeAddress { .init(endpoint: endpoint, pin: pin) }
 
     static func parse(_ text: String) throws -> Invitation {
@@ -50,11 +53,20 @@ struct Invitation: Decodable, Sendable {
               invite.code.utf8.count == 43, invite.code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
         else { throw NodeError.invite }
         _ = try invite.address.checkedURL()
+        if let grants = invite.grants {
+            guard Set(grants).count == grants.count,
+                  grants.allSatisfy({ Device.capabilities[$0] != nil })
+            else { throw NodeError.invite }
+        }
         return invite
     }
 }
 
 struct Device: Codable, Identifiable, Hashable, Sendable {
+    static let capabilities = [
+        "chat": "智能体对话", "sessions": "发现会话", "resume": "接续工作", "terminal": "交互终端",
+        "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览"
+    ]
     let id, name, role, platform, client: String
     let address: NodeAddress
     var grants: [String]
@@ -209,7 +221,11 @@ final class Node: Sendable {
         let registration: Enrollment = try await Node(invite.address).post("pair", ["code": invite.code, "name": name])
         let node = try Node(invite.address, token: registration.token)
         do {
+            if let grants = invite.grants, Set(registration.grants) != Set(grants) {
+                throw NodeError.grantsChanged
+            }
             let status = try await node.status()
+            guard Set(status.grants).isSubset(of: registration.grants) else { throw NodeError.grantsChanged }
             guard registration.device == status.id, status.version == 1, UUID(uuidString: status.id) != nil
             else { throw NodeError.identity }
             let device = Device(id: status.id, name: status.name, role: status.role, platform: status.platform,

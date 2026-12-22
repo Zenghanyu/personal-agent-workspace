@@ -32,7 +32,37 @@ final class PairTests: XCTestCase {
         try credential.remove()
     }
 
+    func testGrantPreview() throws {
+        var input: [String: Any] = [
+            "version": 1, "endpoint": "https://100.64.0.1:17443", "name": "Test",
+            "code": String(repeating: "x", count: 43), "pin": pin
+        ]
+        func parse() throws -> Invitation {
+            try Invitation.parse(String(decoding: JSONSerialization.data(withJSONObject: input), as: UTF8.self))
+        }
+        XCTAssertNil(try parse().grants)
+        input["grants"] = ["terminal", "sessions"]
+        XCTAssertEqual(try parse().grants, ["terminal", "sessions"])
+        input["grants"] = ["unknown"]
+        XCTAssertThrowsError(try parse())
+        input["grants"] = ["terminal", "terminal"]
+        XCTAssertThrowsError(try parse())
+    }
+
     #if targetEnvironment(simulator)
+    @MainActor
+    func testDeclinesChangedPermissions() async throws {
+        let invite = try disposableInvite("WorkspaceGrantsTest.json")
+        guard invite.grants == ["sessions"] else { throw NodeError.invite }
+        let changed = Invitation(version: invite.version, endpoint: invite.endpoint, pin: invite.pin,
+                                 code: invite.code, name: invite.name, grants: [])
+        do {
+            let (device, token, _) = try await Node.enroll(changed, name: "mismatch-test")
+            try await Node(device.address, token: token).delete("pair")
+            XCTFail("An unconfirmed grant was accepted")
+        } catch NodeError.grantsChanged {}
+    }
+
     @MainActor
     func testLoopbackPairing() async throws {
         let input = URL.cachesDirectory.appending(path: "WorkspacePairTest.json")
