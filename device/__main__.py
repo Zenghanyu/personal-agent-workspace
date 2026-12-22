@@ -282,6 +282,8 @@ def main():
             parser.error("Desktop assistance requires screen viewing")
         if "resume" in grants and "sessions" not in grants:
             parser.error("The resume grant also needs sessions")
+        if "replies" in grants and "sessions" not in grants:
+            parser.error("The replies grant also needs sessions")
         if "upload" in grants and "files" not in grants:
             parser.error("The upload grant also needs files")
         if args.action == "set-grants":

@@ -22,7 +22,7 @@ from device.deliveries import root_fd
 from device.identity import Store, certificate, digest
 
 ROOT = Path(__file__).resolve().parent.parent
-GRANTS = frozenset({"sessions", "files", "upload", "terminal", "screen"})
+GRANTS = frozenset({"sessions", "replies", "files", "upload", "terminal", "screen"})
 
 
 class SetupError(Exception):
@@ -216,6 +216,8 @@ class DesktopNode:
     def invite(self, grants):
         self.cancel()
         grants = set(grants)
+        if "replies" in grants and "sessions" not in grants:
+            raise SetupError("查看回复需要同时允许发现项目会话。")
         if not grants <= self.available() or ("upload" in grants and "files" not in grants):
             raise SetupError("请选择可用权限，上传需要同时允许下载。")
         if Settings.load(self.home) != self.settings or local_address() != self.settings.address:

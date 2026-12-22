@@ -34,6 +34,7 @@ from .push import PushRelay
 from .push import router as push_router
 from .reviews import router as review_router
 from .screen import router as screen_router
+from .session_replies import router as replies_router
 from .sessions import Catalog
 from .sessions import router as sessions_router
 from .skydive import Desktop
@@ -110,6 +111,7 @@ def create_app(home: Path, settings: Settings):
     app.include_router(delivery_router)
     app.include_router(terminal_router)
     app.include_router(sessions_router)
+    app.include_router(replies_router)
     app.include_router(task_router)
 
     @app.middleware("http")

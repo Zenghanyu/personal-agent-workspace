@@ -14,6 +14,7 @@ def capabilities(settings):
         grants.add("monitor")
     if settings.projects:
         grants.add("review")
+        grants.add("replies")
     if settings.previews or settings.web_projects:
         grants.add("preview")
     if settings.gateway:

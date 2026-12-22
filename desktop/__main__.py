@@ -31,6 +31,7 @@ LABELS = {
     "files": "浏览与下载",
     "upload": "上传文件",
     "sessions": "发现项目会话",
+    "replies": "查看最近回复",
     "screen": "只读观看屏幕",
     "terminal": "交互终端",
     "chat": "助手对话",
@@ -171,6 +172,7 @@ class Window(QWidget):
             "files": "可读取交付目录中的普通文件",
             "upload": "可向交付目录添加文件，需要同时允许下载",
             "sessions": "可查看已登记项目里的 Agent 会话和状态",
+            "replies": "可查看已登记项目的最近公开答复，可能含有项目信息",
             "screen": "可看到所选显示器上的全部内容",
             "terminal": "可用当前系统账号执行任意命令，包括删除文件",
         }.items():
@@ -183,6 +185,7 @@ class Window(QWidget):
             row.addWidget(self.notes[key], 1)
             layout.addLayout(row)
         self.options["files"].toggled.connect(self.toggle_upload)
+        self.options["sessions"].toggled.connect(self.toggle_replies)
         self.details = text("", wrap=True)
         layout.addWidget(self.details)
         layout.addStretch()
@@ -312,6 +315,7 @@ class Window(QWidget):
             option.setVisible(key in allowed)
             self.notes[key].setVisible(key in allowed)
         self.toggle_upload(self.options["files"].isChecked())
+        self.toggle_replies(self.options["sessions"].isChecked())
         self.open_folder.setVisible("files" in allowed)
         self.request.setVisible(
             sys.platform == "darwin"
@@ -330,6 +334,11 @@ class Window(QWidget):
         if not enabled:
             self.options["upload"].setChecked(False)
         self.options["upload"].setEnabled(enabled)
+
+    def toggle_replies(self, enabled):
+        if not enabled:
+            self.options["replies"].setChecked(False)
+        self.options["replies"].setEnabled(enabled)
 
     def request_capture(self):
         self.run(
@@ -364,6 +373,8 @@ class Window(QWidget):
             warnings.append("终端允许手机以当前系统账号执行任意命令，包括修改和删除文件。")
         if "screen" in grants - previous:
             warnings.append("手机能看到所选显示器上的全部内容。")
+        if "replies" in grants - previous:
+            warnings.append("手机能读取已登记项目中的最近公开回复，可能包含代码和私人信息。")
         if record:
             fields = self.fields
             effective = (previous - fields) | grants

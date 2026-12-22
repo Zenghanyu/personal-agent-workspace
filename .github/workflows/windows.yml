@@ -12,6 +12,9 @@ on:
       - 'device/screen.py'
       - 'device/access.py'
       - 'device/identity.py'
+      - 'device/catalog.py'
+      - 'device/session_replies.py'
+      - 'device/test_session_replies.py'
       - 'device/config.py'
       - 'device/__main__.py'
       - 'device/requirements.txt'
@@ -44,6 +47,7 @@ jobs:
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
           desktop.test_node desktop.test_window
+          device.test_session_replies
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation

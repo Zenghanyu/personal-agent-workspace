@@ -139,7 +139,7 @@ class WindowTests(unittest.TestCase):
     def test_declining_sensitive_permissions_does_not_issue_code(self):
         self.win.connect_button.click()
         self.settle(1)
-        for key in ("screen", "terminal"):
+        for key in ("screen", "terminal", "replies"):
             option = self.win.options[key]
             option.setChecked(True)
             with patch.object(self.win, "confirm", return_value=False) as dialog:
@@ -149,6 +149,27 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(self.node.remaining(), 0)
             self.assertIsNone(self.win.job)
             self.assertEqual(self.win.pages.currentIndex(), 1)
+
+    def test_project_reply_permission_requires_discovery_and_confirmation(self):
+        self.win.project = self.node.home.parent
+        self.win.connect_button.click()
+        self.settle(1)
+        sessions = self.win.options["sessions"]
+        replies = self.win.options["replies"]
+        self.assertTrue(replies.isVisible())
+        self.assertFalse(replies.isEnabled())
+        sessions.click()
+        replies.click()
+        with patch.object(self.win, "confirm", return_value=False) as dialog:
+            self.win.make.click()
+            dialog.assert_called_once()
+        self.assertEqual(self.node.remaining(), 0)
+        sessions.click()
+        self.assertFalse(replies.isChecked() or replies.isEnabled())
+        sessions.click()
+        replies.click()
+        with patch.object(self.win, "confirm", return_value=True):
+            self.assertEqual(self.scan()["grants"], ["replies", "sessions"])
 
     def test_startup_failure_allows_retry(self):
         with patch("desktop.node.local_address", side_effect=SetupError("offline")):

@@ -22,6 +22,10 @@ def compressed(path, *, tail=False):
         if tail:
             source.seek(max(0, os.fstat(source.fileno()).st_size - window))
         data = source.read(window)
+    return compressed_events(data, tail=tail)
+
+
+def compressed_events(data, *, tail):
     if tail:
         offset = len(data)
         for _ in range(12):
@@ -33,6 +37,13 @@ def compressed(path, *, tail=False):
             return b""
         data = data[offset:]
     limit = 4 * 1024 * 1024 if tail else 128 * 1024
+    output = decode_zstd(data, limit)
+    if tail and (len(output) > limit or not output.endswith(b"\n")):
+        return b""
+    return output
+
+
+def decode_zstd(data, limit):
     try:
         try:
             from compression import zstd
@@ -52,8 +63,6 @@ def compressed(path, *, tail=False):
         return b""
     except zstd.ZstdError:
         return b""
-    if tail and (len(output) > limit or not output.endswith(b"\n")):
-        return b""
     return output
 
 
@@ -69,10 +78,14 @@ def header(path):
 
 
 def describe(provider, path):
+    return describe_rows(provider, path, header(path))
+
+
+def describe_rows(provider, path, rows):
     if provider == "DeepSeek Harness":
         if not re.fullmatch(r"session(?:\.v[1-9]\d*)?\.jsonl(?:\.zstd)?", path.name):
             return None
-        row = next(header(path), {})
+        row = next(rows, {})
         if (
             row.get("type") == "session"
             and not row.get("parentSession")
@@ -80,7 +93,7 @@ def describe(provider, path):
         ):
             return provider, row.get("id"), row.get("cwd")
         return None
-    for row in header(path):
+    for row in rows:
         if provider == "Codex" and row.get("type") == "session_meta":
             meta = row.get("payload", {})
             if not isinstance(meta, dict) or isinstance(meta.get("source"), dict):

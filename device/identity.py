@@ -20,6 +20,7 @@ from .config import Settings, ensure_private
 CAPABILITIES = {
     "chat",
     "sessions",
+    "replies",
     "resume",
     "review",
     "files",
@@ -112,6 +113,8 @@ class Store:
             raise ValueError("Unknown capability")
         if "skydive" in grants and "screen" not in grants:
             raise ValueError("Desktop work requires screen viewing")
+        if "replies" in grants and "sessions" not in grants:
+            raise ValueError("Reading session replies requires discovery")
         pin = certificate(self.home, config)
         code = secrets.token_urlsafe(32)
         now = int(time.time())
@@ -180,6 +183,7 @@ class Store:
             action in grants and prerequisite not in grants
             for action, prerequisite in [
                 ("resume", "sessions"),
+                ("replies", "sessions"),
                 ("upload", "files"),
                 ("skydive", "screen"),
             ]
