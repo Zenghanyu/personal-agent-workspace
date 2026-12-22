@@ -181,6 +181,7 @@ def create_app(home: Path, settings: Settings):
             planScheduling=True,
             planTriggers=True,
             planTargets=app.state.plan_worker.hosts(client),
+            sessionVersionCheck={"sessions", "resume"}.issubset(grants),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
             cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],

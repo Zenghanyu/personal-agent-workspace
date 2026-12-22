@@ -42,6 +42,12 @@ class Submission(BaseModel):
         return value.strip()
 
 
+class DirectSubmission(Submission):
+    # Scheduled steps can intentionally wait for a session to change. Keep their
+    # wire format and stored digests independent from an immediate handoff.
+    sessionUpdated: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False)
+
+
 class Candidate(BaseModel):
     ref: str = Field(pattern=r"^[a-f0-9]{32}$")
     tool: Literal["Codex App", "Codex CLI", "Claude Code", "OMP", "DeepSeek Harness"]
@@ -127,6 +133,9 @@ class Engine:
 
     async def submit(self, client, request, *, reservation=None):
         body = request.model_dump(mode="json")
+        revision = body.get("sessionUpdated")
+        if revision is None:
+            body.pop("sessionUpdated", None)
         if not request.omitMemory:
             del body["omitMemory"]
         if not request.collect:
@@ -140,9 +149,21 @@ class Engine:
             raise HTTPException(403, "project_not_granted")
         if request.intent == "chat" and request.ref:
             raise HTTPException(422, "invalid_intent")
+        if revision is not None:
+            if not request.ref or not request.project:
+                raise HTTPException(422, "invalid_intent")
+            if not {"sessions", "resume"}.issubset(client["grants"]):
+                raise HTTPException(403, "not_granted")
         if request.collect and not OUTPUT_GRANTS.issubset(client["grants"]):
             raise HTTPException(403, "file_permission_required")
-        snapshot = await self.catalog.snapshot(client["grants"]) if request.intent == "auto" else []
+        snapshot = []
+        if request.intent == "auto":
+            snapshot = await self.catalog.snapshot(client["grants"], force=revision is not None)
+        if revision is not None and not any(
+            s["ref"] == request.ref and s["project"] == request.project and s["updated"] == revision
+            for s in snapshot
+        ):
+            raise HTTPException(409, "session_changed")
         try:
             plan = await execution.ruby(
                 "planner.rb", {**body, "grants": client["grants"], "sessions": snapshot}
@@ -152,6 +173,8 @@ class Engine:
         if plan["action"] == "blocked":
             raise HTTPException(403 if plan["reason"] == "not_granted" else 409, plan["reason"])
         action = plan["action"]
+        if revision is not None and (action != "resume" or plan.get("ref") != request.ref):
+            raise HTTPException(409, "session_changed")
         if request.collect and action != "resume":
             raise HTTPException(422, "requires_session")
         if action not in ("chat", "resume") or action not in client["grants"]:
@@ -310,7 +333,7 @@ def engine(request: Request) -> Engine:
 
 
 @router.post("/api/tasks")
-async def submit(body: Submission, runner=Depends(engine), client=Depends(authenticated)):
+async def submit(body: DirectSubmission, runner=Depends(engine), client=Depends(authenticated)):
     return public(runner.jobs.check_access(client, await runner.submit(client, body)))
 
 

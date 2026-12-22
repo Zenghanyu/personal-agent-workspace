@@ -209,10 +209,10 @@ class Catalog:
                 self.scanned = time.monotonic()
             return self.entries
 
-    async def snapshot(self, grants):
+    async def snapshot(self, grants, *, force=False):
         if "sessions" not in grants:
             return []
-        entries = await self.refresh()
+        entries = await self.refresh(force=force)
         return [s.public("resume" in grants, ref in self.active) for ref, s in entries.items()]
 
 

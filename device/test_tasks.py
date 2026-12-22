@@ -415,6 +415,46 @@ class TaskTests(unittest.TestCase):
         )
         self.assertEqual(self.client.post("/api/tasks", json=request(project="other")).status_code, 403)
 
+    def test_direct_handoff_rechecks_even_a_warm_catalog_and_preserves_retries(self):
+        path = self.source / "handoff.jsonl"
+        path.write_text(
+            json.dumps(dict(type="session", id="omp-handoff", cwd=str(self.root)))
+            + '\n{"type":"message","message":{"role":"assistant","stopReason":"stop"}}\n'
+        )
+        initial = time.time() - 120
+        os.utime(path, (initial,) * 2)
+        with patch("device.sessions.shutil.which", return_value=sys.executable):
+            self.assertTrue(self.client.get("/api/status").json()["sessionVersionCheck"])
+            (entry,) = self.client.get("/api/sessions").json()["sessions"]
+            task = request(
+                ref=entry["ref"], project="test", sessionUpdated=entry["updated"], mode="assisted"
+            )
+            os.utime(path, (initial + 10,) * 2)
+            rejected = self.client.post("/api/tasks", json=task)
+            self.assertEqual((rejected.status_code, rejected.json()["detail"]), (409, "session_changed"))
+            self.assertEqual(self.client.get("/api/tasks").json(), [])
+            task["sessionUpdated"] = path.stat().st_mtime
+            waiting = self.submit(**task)
+            self.assertEqual((waiting["state"], waiting["ref"]), ("waiting", entry["ref"]))
+            os.utime(path, (initial + 30,) * 2)
+            self.assertEqual(self.submit(**task), waiting)
+            task["sessionUpdated"] = path.stat().st_mtime
+            self.assertEqual(self.client.post("/api/tasks", json=task).status_code, 409)
+            self.assertEqual(len(self.client.get("/api/tasks").json()), 1)
+            self.chat.assert_not_called()
+
+    def test_direct_handoff_requires_exact_writable_target_and_numeric_revision(self):
+        task = request(project="test", ref="1" * 32, sessionUpdated=1)
+        for change in (
+            dict(project=None), dict(ref=None), dict(intent="chat"),
+            dict(sessionUpdated=True), dict(sessionUpdated=-1), dict(sessionUpdated="1"),
+        ):
+            self.assertEqual(self.client.post("/api/tasks", json={**task, **change}).status_code, 422)
+        _, self.client.headers["Authorization"] = self.login("sessions")
+        self.assertFalse(self.client.get("/api/status").json()["sessionVersionCheck"])
+        self.assertEqual(self.client.post("/api/tasks", json=task).status_code, 403)
+        self.chat.assert_not_called()
+
     def test_resume_and_no_overwrite(self):
         path = self.source / "a.jsonl"
         path.write_text(
