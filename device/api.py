@@ -150,7 +150,8 @@ def create_app(home: Path, settings: Settings):
 
     @app.get("/api/status")
     def status(client=Depends(authenticated)):
-        disk = psutil.disk_usage(home)
+        # The Windows implementation passes this directly to the native string API.
+        disk = psutil.disk_usage(str(home))
         return dict(
             id=settings.id,
             name=settings.name,

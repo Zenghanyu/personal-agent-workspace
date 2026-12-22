@@ -51,6 +51,8 @@ class WindowsNodeTests(unittest.TestCase):
                 status = client.get("/api/status", headers=auth).json()
                 self.assertEqual(status["grants"], ["screen"])
                 self.assertEqual(status["platform"], "Windows")
+                self.assertGreaterEqual(status["freeBytes"], 0)
+                self.assertTrue(0 <= status["disk"] <= 100)
                 self.assertEqual(client.get("/api/terminals", headers=auth).status_code, 403)
                 self.assertEqual(client.get("/api/skydive", headers=auth).status_code, 403)
                 reply = client.get("/api/displays", headers=auth)
