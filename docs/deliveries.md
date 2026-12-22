@@ -31,6 +31,7 @@ python -m device invite --grants files
 
 从 iPhone 第 28 版起，已配对设备的任务完成后，可以点回答下方的「导出答复」。从任务结果或协作汇总也可以打开。适用于 Agent 只返回文字的情况。选择纯文本 TXT 或 Markdown，两种格式都按 UTF-8 保留原文、换行和缩进。文件只含所选答复，不添加提问、思考过程、设备名、任务记录或附件。请先检查答复本身是否含有不宜分享的内容。
 
+- **核对全文**　点来源设备旁的「核对全文」，查看包含表格和代码在内的完整原文。返回后再选择保存或发送。
 - **存到手机**　点「存储到『文件』」，在系统文件选择器中选择位置。系统保存的副本由你管理，解除配对不会删除它。
 - **发到电脑或 VPS**　在「发送到设备」选择有文件读写权限的在线设备。核对名称、配对标识末六位和文件名后点「确认发送」。目标设备上所有有权读取常规交付目录的配对都能看到该文件。重试时选择相同的格式、文件名和设备即可尝试续传。
 
@@ -72,6 +73,6 @@ python -m device invite --grants files
 
 模拟器联调在一次性测试节点内放置内容相同、大小超过 1 MiB 的 `Workspace-sample.txt` 和 `Workspace-copy.txt`，将只含 `files` 权限的单次邀请写入 App 缓存下的 `WorkspaceFilesTest.json`，运行 `DeliveryTests`。测试会在第一段后中断，再次下载并校验续传位置、去重和损坏文件处理。
 
-转发测试需要另两份邀请码。源节点使用 `WorkspaceForwardSource.json`，只授予 `files`。另一台一次性目标节点使用 `WorkspaceForwardTarget.json`，授予 `files,upload`。测试读取样本、断开来源、暂停上传、重新连接后完成上传、重新下载比对内容，再核对同名重试只返回一次。测试在目标目录留下随机命名的样本，使用专门的测试目录。
+转发测试需要另两份邀请码。源节点使用 `WorkspaceForwardSource.json`，只授予 `files`。另一台一次性目标节点使用 `WorkspaceForwardTarget.json`，授予 `files,upload`。测试读取样本、断开来源、暂停上传、重新连接后完成上传、重新下载比对内容，再核对同名重试只返回一次。模拟器还会从内存发送含多字节字符的合成 Markdown，验证中断、续传和原文一致。测试在目标目录留下随机命名的样本，使用专门的测试目录。
 
 清单恢复和撤权测试使用额外的 `WorkspaceCatalogTest.json`，仅指向同一回环测试源并只授予 `files`。运行 `DeliveryCatalogTests`。完整界面测试使用独立模拟器与空目录节点，名称均为 `Workspace Files QA`。用仅含 `files` 权限的 `WorkspaceFilesUI.json` 和 `testPrepareFileSimulator` 完成首次配对。停止这台临时节点的常规服务，启动 `python -m checks.delivery_fixture --home TEST_NODE_DIRECTORY`，接着运行 `DeliveryUITests`。夹具在第一份样本下载后发布测试图片，图片成功下载后断开，便于验证手机离线重启。

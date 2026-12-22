@@ -90,7 +90,12 @@ struct ReplyExportButton: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("导出答复")
             .accessibilityIdentifier("exportReply")
-            .sheet(isPresented: $showing) { ReplyExportPage(job: job) }
+            .sheet(isPresented: $showing) {
+                ReplyExportPage(job: job)
+                    .foregroundStyle(.primary)
+                    .buttonStyle(.automatic)
+                    .tint(.indigo)
+            }
         }
     }
 }
@@ -103,6 +108,7 @@ private struct ReplyExportPage: View {
     @State private var document: ReplyDocument?
     @State private var saving = false
     @State private var forwarding: UploadDraft?
+    @State private var previewing = false
     @State private var message: String?
     @State private var retry = 0
 
@@ -124,10 +130,26 @@ private struct ReplyExportPage: View {
             }
             .navigationTitle("导出答复").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+            .navigationDestination(isPresented: $previewing) {
+                if fleet.canExport(job), let document {
+                    ScrollView {
+                        Text(verbatim: String(decoding: document.bytes, as: UTF8.self))
+                            .textSelection(.enabled).lineSpacing(4).privacySensitive()
+                            .frame(maxWidth: .infinity, alignment: .leading).padding()
+                            .accessibilityIdentifier("fullExportText")
+                    }.navigationTitle("答复原文").navigationBarTitleDisplayMode(.inline)
+                }
+            }
         }
         .task(id: retry) { await load() }
         .onChange(of: fleet.canExport(job)) { _, allowed in
-            if !allowed { document = nil; saving = false; forwarding = nil; message = "请重新读取答复。" }
+            if !allowed {
+                document = nil
+                previewing = false
+                saving = false
+                forwarding = nil
+                message = "请重新读取答复。"
+            }
         }
         .onChange(of: format) { _, _ in message = nil }
         .fileExporter(isPresented: $saving, document: document, contentType: format.type,
@@ -150,7 +172,13 @@ private struct ReplyExportPage: View {
 
     @ViewBuilder private func actions(_ document: ReplyDocument) -> some View {
         Section {
-            Label(job.device.name, systemImage: job.device.icon).font(.subheadline)
+            HStack {
+                Label(job.device.name, systemImage: job.device.icon).font(.subheadline)
+                Spacer()
+                Button("核对全文") { previewing = true }
+                    .font(.subheadline).buttonStyle(.borderless).foregroundStyle(.tint)
+                    .accessibilityIdentifier("inspectExport")
+            }
             Text(verbatim: String(decoding: document.bytes, as: UTF8.self))
                 .lineLimit(5).font(.callout).privacySensitive()
                 .accessibilityIdentifier("exportAnswerPreview")
@@ -168,6 +196,7 @@ private struct ReplyExportPage: View {
         }
         Section {
             Button { saving = true } label: { Label("存储到「文件」", systemImage: "folder") }
+                .foregroundStyle(.tint)
                 .accessibilityIdentifier("saveReply")
             if let message { Text(message).font(.footnote).foregroundStyle(.secondary) }
         }
@@ -178,7 +207,7 @@ private struct ReplyExportPage: View {
                         forwarding = UploadDraft(answer: document.bytes, name: name, device: device)
                     } label: {
                         HStack {
-                            Label(device.name, systemImage: device.icon)
+                            Label(device.name, systemImage: device.icon).foregroundStyle(.tint)
                             Spacer()
                             Text(device.label + " · " + device.pairedPhoneSuffix)
                                 .font(.caption).foregroundStyle(.secondary)

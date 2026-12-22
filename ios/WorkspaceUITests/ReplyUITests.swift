@@ -79,6 +79,12 @@ final class ReplyUITests: XCTestCase {
     @MainActor
     func testExportOneReplyToFileOnlyDevice() throws {
         let app = try openReplyExport()
+        app.buttons["inspectExport"].firstMatch.tap()
+        let full = app.staticTexts["fullExportText"].firstMatch
+        XCTAssertTrue(full.waitForExistence(timeout: 5))
+        XCTAssertTrue(full.label.hasSuffix("最后一行保留。"))
+        XCTAssertFalse(full.label.contains("private-stub"))
+        app.navigationBars["答复原文"].buttons.firstMatch.tap()
         app.buttons["Markdown"].firstMatch.tap()
         let targets = app.buttons.matching(identifier: "forwardReply")
         XCTAssertEqual(targets.count, 1)
