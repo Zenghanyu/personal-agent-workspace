@@ -3,10 +3,13 @@
 import io
 import json
 import os
+import shutil
 import ssl
+import sys
 import tempfile
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,8 +20,11 @@ from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtWidgets import QApplication
 
 from desktop.__main__ import Window
+from desktop.bundle_check import sample_session
 from desktop.node import DesktopNode, SetupError
 from desktop.test_node import ephemeral_settings
+from device import interactive
+from device.test_task_files import SCRIPT
 
 
 class WindowTests(unittest.TestCase):
@@ -149,6 +155,83 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(self.node.remaining(), 0)
             self.assertIsNone(self.win.job)
             self.assertEqual(self.win.pages.currentIndex(), 1)
+
+    def test_resume_needs_discovery_and_clear_project_confirmation(self):
+        self.win.project, roots = sample_session(self.node.home.parent)
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
+        self.enterContext(patch.object(self.node, "resume_status", return_value=(True, "OMP")))
+        self.win.connect_button.click()
+        self.settle(1)
+        sessions = self.win.options["sessions"]
+        resume = self.win.options["resume"]
+        self.assertFalse(resume.isEnabled() or resume.isChecked())
+        sessions.click()
+        resume.click()
+        with patch.object(self.win, "confirm", return_value=False) as dialog:
+            self.win.make.click()
+        warning = dialog.call_args.args[1]
+        for text in (str(self.win.project), "模型额度", "执行命令", "其他手机"):
+            self.assertIn(text, warning)
+        self.assertFalse(self.node.settings.resume or self.node.remaining())
+        sessions.click()
+        self.assertFalse(resume.isEnabled() or resume.isChecked())
+
+    @unittest.skipUnless(shutil.which("ruby"), "Ruby required to exercise the real planner")
+    def test_scan_and_resume_approved_session_then_withdraw_access(self):
+        self.win.project, roots = sample_session(self.node.home.parent)
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
+        self.enterContext(patch.dict("device.sessions.COMMANDS", {"OMP": sys.executable}))
+        adapter = self.enterContext(
+            patch("device.interactive.adapter", return_value=(interactive.omp, ["-u", "-c", SCRIPT]))
+        )
+        self.win.connect_button.click()
+        self.settle(1)
+        self.win.options["sessions"].click()
+        self.win.options["resume"].click()
+        with patch.object(self.win, "confirm", return_value=True):
+            invite = self.scan()
+        self.assertEqual(invite["grants"], ["resume", "sessions"])
+        tls = ssl.create_default_context(cafile=str(self.node.home / "identity.pem"))
+        with httpx.Client(base_url=invite["endpoint"], verify=tls, trust_env=False) as client:
+            body = dict(code=invite["code"], name="Test Phone")
+            phone = client.post("/api/pair", json=body).raise_for_status().json()
+            client.headers["Authorization"] = "Bearer " + phone["token"]
+            self.win.tick()
+            self.settle(3)
+            (session,) = client.get("/api/sessions").json()["sessions"]
+            self.assertTrue(session["resumable"])
+            body = dict(
+                id=str(uuid.uuid4()),
+                thread=str(uuid.uuid4()),
+                prompt="继续 OMP",
+                mode="assisted",
+                ref=session["ref"],
+                project=session["project"],
+            )
+            task = client.post("/api/tasks", json=body).raise_for_status().json()
+            self.assertEqual(task["state"], "waiting")
+            adapter.assert_not_called()
+            path = "/api/tasks/" + body["id"]
+            client.post(path + "/approve", json={}).raise_for_status()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                task = client.get(path).raise_for_status().json()
+                if task["state"] in ("completed", "failed", "cancelled"):
+                    break
+                time.sleep(0.03)
+            self.assertEqual(task["state"], "completed", task.get("error"))
+            self.assertEqual(task["result"], "plain")
+            self.win.edit.click()
+            self.settle(1)
+            self.win.options["resume"].click()
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.make.click()
+            self.settle(3)
+            (session,) = client.get("/api/sessions").json()["sessions"]
+            self.assertFalse(session["resumable"])
+            body["id"] = str(uuid.uuid4())
+            self.assertIn(client.post("/api/tasks", json=body).status_code, (403, 409))
+            adapter.assert_called_once()
 
     def test_project_reply_permission_requires_discovery_and_confirmation(self):
         self.win.project = self.node.home.parent

@@ -73,6 +73,105 @@ class SetupTests(unittest.TestCase):
         self.assertFalse((self.home / "identity.pem").exists())
 
 
+class ProjectGrantTests(unittest.TestCase):
+    def setUp(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.project = base / "项目"
+        self.project.mkdir()
+        self.home = base / "node"
+        self.enterContext(patch("desktop.node.local_address", return_value="127.0.0.1"))
+        self.enterContext(patch("desktop.node.new_settings", ephemeral_settings))
+        self.enterContext(patch("device.catalog.roots", return_value={}))
+        self.enterContext(patch("desktop.node.agent_command", return_value="fixture"))
+        self.enterContext(patch("desktop.node.shutil.which", return_value="ruby"))
+        self.planner = self.enterContext(patch("desktop.node.check_planner"))
+        self.node = DesktopNode(self.home)
+        self.addCleanup(self.node.close)
+        self.node.start(name="Project", role="secondary", project=self.project)
+        self.grants = {"sessions", "resume"}
+        self.store = self.node.store
+        self.config = self.node.settings
+
+    def test_existing_client_upgrade_persists_only_for_selected_phone(self):
+        for name in ("one", "two"):
+            self.store.enroll(self.node.invite({"sessions"})["code"], name)
+        one = next(item for item in self.store.clients() if item["name"] == "one")
+        self.node.change_permissions(one, self.node.available(), self.grants)
+        self.planner.assert_called_once()
+        self.assertTrue(self.config.resume)
+        self.node.close()
+        self.node.start()
+        self.assertTrue(self.node.settings.resume)
+        clients = {item["name"]: item for item in self.node.store.clients()}
+        self.assertEqual(set(clients["one"]["grants"]), self.grants)
+        self.assertEqual(clients["two"]["grants"], ["sessions"])
+        with patch("desktop.node.shutil.which", return_value=None):
+            self.node.change_permissions(clients["one"], self.node.available(), set())
+        self.assertFalse(any("resume" in item["grants"] for item in self.store.clients()))
+
+    def test_no_implicit_activation_of_dormant_invite_or_phone(self):
+        dormant = self.store.invite(self.config, self.grants)
+        with self.assertRaisesRegex(SetupError, "已有接续"):
+            self.node.invite(self.grants)
+        phone = self.store.enroll(dormant["code"], "other")
+        with self.assertRaisesRegex(SetupError, "已有接续"):
+            self.node.invite(self.grants)
+        self.assertFalse(self.config.resume or Settings.load(self.home).resume)
+        self.store.revoke(phone["id"])
+        self.store.invite(self.config, self.grants, ttl=-1)
+        self.assertEqual(set(self.node.invite(self.grants)["grants"]), self.grants)
+
+    def test_stale_or_invalid_edits_leave_service_read_only(self):
+        self.store.enroll(self.node.invite({"sessions"})["code"], "one")
+        record = self.store.clients()[0]
+        for invalid in [{"resume"}, self.grants | {"upload"}]:
+            with self.assertRaises(SetupError):
+                self.node.change_permissions(record, self.node.available(), invalid)
+        self.planner.assert_not_called()
+        self.store.set_grants(record["id"], {"files"})
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(record, self.node.available(), self.grants)
+        self.config.replace(self.home, projects={})
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(self.store.clients()[0], self.node.available(), self.grants)
+        self.assertFalse(self.config.resume or Settings.load(self.home).resume)
+
+    def test_missing_tools_changed_directory_and_failed_planner_allow_read_only(self):
+        with self.assertRaises(ValueError):
+            self.store.invite(self.config, {"resume"})
+        with self.assertRaises(SetupError):
+            self.node.invite({"resume"})
+        with (
+            patch("desktop.node.shutil.which", return_value=None),
+            self.assertRaisesRegex(SetupError, "Ruby"),
+        ):
+            self.node.invite(self.grants)
+        with (
+            patch("desktop.node.agent_command", return_value=None),
+            self.assertRaisesRegex(SetupError, "codex"),
+        ):
+            self.node.invite(self.grants)
+        self.planner.side_effect = SetupError("planner")
+        with self.assertRaisesRegex(SetupError, "planner"):
+            self.node.invite(self.grants)
+        self.project.rmdir()
+        with self.assertRaisesRegex(SetupError, "目录"):
+            self.node.invite(self.grants)
+        self.assertFalse(self.config.resume or Settings.load(self.home).resume)
+        self.assertEqual(self.node.invite({"sessions"})["grants"], ["sessions"])
+
+    def test_external_service_and_multiple_projects_never_offer_activation(self):
+        other = DesktopNode(self.home)
+        self.addCleanup(other.close)
+        other.start()
+        self.assertNotIn("resume", other.available())
+        with self.assertRaises(SetupError):
+            other.invite(self.grants)
+        self.config.projects["second"] = self.home.parent
+        self.assertNotIn("resume", self.node.available())
+        self.assertFalse(self.config.resume or Settings.load(self.home).resume)
+
+
 class PairingTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "node"

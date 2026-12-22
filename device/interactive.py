@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .agent_questions import acp_request, claude_request, codex_request, omp_request
 from .execution import MAX_REPLY, ExecutionError
+from .sessions import agent_path
 
 
 class Channel:
@@ -399,7 +400,7 @@ def adapter(session):
 
 async def resume(session, prompt, ask, progress=None, activity=None, *, delivery=None):
     handler, args = adapter(session)
-    environment = {**os.environ, "PAW_MANAGED_SESSION": "1"}
+    environment = {**os.environ, "PATH": agent_path(), "PAW_MANAGED_SESSION": "1"}
     environment.pop("PAW_DELIVERY_DIR", None)
     if delivery is not None:
         environment["PAW_DELIVERY_DIR"] = str(delivery)

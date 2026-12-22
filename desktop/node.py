@@ -1,10 +1,13 @@
 """Local pairing controller. No web admin interface or VPN configuration."""
 
+import asyncio
 import errno
 import hashlib
 import http.client
 import ipaddress
+import json
 import os
+import shutil
 import socket
 import ssl
 import subprocess
@@ -15,11 +18,13 @@ from pathlib import Path
 
 import uvicorn
 
+from device import execution
 from device.access import capabilities
 from device.api import create_app
 from device.config import Settings, ensure_private, tailnet_ip
 from device.deliveries import root_fd
 from device.identity import Store, certificate, digest
+from device.sessions import COMMANDS, agent_command
 
 ROOT = Path(__file__).resolve().parent.parent
 GRANTS = frozenset({"sessions", "replies", "files", "upload", "terminal", "screen"})
@@ -116,6 +121,24 @@ def verify_service(settings, home, pin):
         connection.close()
 
 
+def check_planner():
+    """Exercise the same Ruby planner used by submissions, without running any agent."""
+    ref = "0" * 32
+    probe = {
+        "prompt": "Continue",
+        "ref": ref,
+        "mode": "assisted",
+        "grants": ["sessions", "resume"],
+        "sessions": [dict(ref=ref, updated=1, state="idle", resumable=True)],
+    }
+    try:
+        result = asyncio.run(execution.ruby("planner.rb", probe))
+    except (OSError, execution.ExecutionError, ValueError, TimeoutError):
+        result = None
+    if result != {"action": "resume", "ref": ref, "approval": True}:
+        raise SetupError("Ruby 规划器自检未通过。请检查 Ruby 和电脑端安装，仍可使用只读功能。")
+
+
 class DesktopNode:
     """Own at most one listener and one invitation. Never stop an external node."""
 
@@ -210,6 +233,10 @@ class DesktopNode:
         allowed = capabilities(self.settings) & GRANTS
         if not self.settings.projects:
             allowed.discard("sessions")
+        # This window can enable local support for its single project. It does
+        # not activate dormant grants on an external service or advanced host.
+        if self.owned and len(self.settings.projects) == 1 and self.settings.role != "host":
+            allowed.add("resume")
         try:
             with root_fd(self.settings.directory):
                 pass
@@ -217,16 +244,82 @@ class DesktopNode:
             allowed.difference_update({"files", "upload"})
         return allowed
 
+    def resume_status(self):
+        if "resume" not in self.available():
+            return False, "请通过原服务管理方式配置接续。"
+        folder = next(iter(self.settings.projects.values()))
+        home = self.home.resolve()
+        try:
+            if (
+                not folder.is_absolute()
+                or not folder.is_dir()
+                or folder.is_symlink()
+                or folder.resolve(strict=True) != folder
+                or Path.home().resolve().is_relative_to(folder)
+                or home.is_relative_to(folder)
+                or folder.is_relative_to(home)
+            ):
+                return False, "请核对已登记的项目目录，不能使用链接、用户目录或节点目录。"
+        except (OSError, RuntimeError):
+            return False, "无法检查项目目录。请核对文件夹和访问权限。"
+        if not shutil.which("ruby"):
+            return False, "未找到 Ruby。安装后重新打开电脑端，仍可只读查看。"
+        tools = [name for name in COMMANDS if agent_command(name)]
+        if not tools:
+            return False, "未找到 codex、claude、omp 或 dsh 命令。安装后重新打开电脑端。"
+        return True, "已找到命令 · " + "、".join(tools)
+
+    def prepare_resume(self, record=None):
+        ready, reason = self.resume_status()
+        if not ready:
+            raise SetupError(reason)
+        check_planner()
+        settings = self.settings
+        if (
+            not self.thread.is_alive()
+            or self.server.config.app.state.settings is not settings
+            or local_address() != settings.address
+            or Settings.load(self.home) != settings
+        ):
+            raise SetupError("本机服务或项目配置已改变，请重新连接。")
+        verify_service(settings, self.home, self.pin)
+        if settings.resume:
+            return
+        # The service capability and each phone grant are independent. Before
+        # switching on the former, lock out enrollment and check for dormant
+        # resume grants, including unused invitations issued by other tools.
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if record:
+                current = db.execute(
+                    "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (record["id"],)
+                ).fetchone()
+                if not current or set(json.loads(current[0])) != set(record["grants"]):
+                    raise SetupError("这台手机的权限已有变化，请刷新列表。")
+            existing = db.execute(
+                """SELECT grants FROM clients WHERE revoked IS NULL
+                   UNION ALL SELECT grants FROM invites WHERE expires>?""",
+                (int(time.time()),),
+            )
+            if any("resume" in json.loads(row[0]) for row in existing):
+                raise SetupError("已有接续权限或未使用的接续配对码，请先通过原服务核对。")
+            settings.replace(self.home, resume=True)
+            settings.resume = True
+
     def invite(self, grants):
         self.cancel()
         grants = set(grants)
         if "replies" in grants and "sessions" not in grants:
             raise SetupError("查看回复需要同时允许发现项目会话。")
+        if "resume" in grants and "sessions" not in grants:
+            raise SetupError("接续工作需要同时允许发现项目会话。")
         if not grants <= self.available() or ("upload" in grants and "files" not in grants):
             raise SetupError("请选择可用权限，上传需要同时允许下载。")
         if Settings.load(self.home) != self.settings or local_address() != self.settings.address:
             raise SetupError("连接或配置有变化，请重新连接。")
         verify_service(self.settings, self.home, self.pin)
+        if "resume" in grants:
+            self.prepare_resume()
         data = self.store.invite(self.settings, grants)
         self.pending = digest(data["code"])
         self.expired = False
@@ -243,6 +336,9 @@ class DesktopNode:
             raise SetupError("本机可用权限已变化，请返回手机列表重新选择。")
         updated = (previous - fields) | selected
         try:
+            if "resume" in updated - previous:
+                self.store.validate_grants(updated)
+                self.prepare_resume(record)
             saved = self.store.set_grants(record["id"], updated, expected=previous)
         except ValueError as exc:
             raise SetupError("其他操作依赖所选权限，请先通过原配置方式调整。") from exc

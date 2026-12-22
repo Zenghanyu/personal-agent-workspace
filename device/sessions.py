@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import sys
 import time
 from contextlib import closing
 from dataclasses import dataclass
@@ -21,6 +22,36 @@ COMMANDS = dict(zip(catalog.TOOLS, ("codex", "codex", "claude", "omp", "dsh"), s
 OPAQUE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
 UUID_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 router = APIRouter()
+
+
+def agent_path():
+    """Finder can omit the agent and the interpreter named by its shebang."""
+    search = os.environ.get("PATH", os.defpath)
+    if sys.platform != "darwin":
+        return search
+    home = Path.home()
+    paths = [home / ".local/bin", home / ".bun/bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    return os.pathsep.join(dict.fromkeys([*filter(None, search.split(os.pathsep)), *map(str, paths)]))
+
+
+def agent_command(tool):
+    command = COMMANDS[tool]
+    search = agent_path()
+    if sys.platform == "darwin" and command == "codex":
+        search += os.pathsep + "/Applications/Codex.app/Contents/Resources"
+    found = shutil.which(command, path=search)
+    if found and sys.platform == "darwin" and Path(found).is_file():
+        try:
+            with open(found, "rb") as executable:
+                line = executable.readline(96).strip()
+            for runtime in ("bun", "node"):
+                if line == f"#!/usr/bin/env {runtime}".encode() and not shutil.which(
+                    runtime, path=search
+                ):
+                    return None
+        except OSError:
+            return None
+    return found
 
 
 def tail(path):
@@ -128,6 +159,7 @@ def scan(settings, roots=None):
     if not projects:
         return {}
     sessions = {}
+    commands = {}
     for entry in catalog.records(catalog.roots() if roots is None else roots):
         identifier = entry["id"]
         tool, path, updated = entry["tool"], entry["path"], entry["updated"]
@@ -149,7 +181,9 @@ def scan(settings, roots=None):
             continue
         if time.time() - updated < 3:
             state = "busy"
-        executable = shutil.which(COMMANDS[tool])
+        if tool not in commands:
+            commands[tool] = agent_command(tool)
+        executable = commands[tool]
         if tool in ("Codex App", "Codex CLI", "Claude Code") and not UUID_ID.fullmatch(identifier):
             executable = None
         ref = hashlib.sha256(f"{settings.id}:{tool}:{identifier}".encode()).hexdigest()[:32]
@@ -188,8 +222,10 @@ async def sessions(request: Request, client=Depends(requires("sessions"))):
         sessions=items,
         tools=[
             dict(
-                name=name, installed=bool(shutil.which(cmd)), count=sum(s["tool"] == name for s in items)
+                name=name,
+                installed=bool(agent_command(name)),
+                count=sum(s["tool"] == name for s in items),
             )
-            for name, cmd in COMMANDS.items()
+            for name in COMMANDS
         ],
     )

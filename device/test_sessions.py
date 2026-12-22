@@ -1,18 +1,22 @@
+import asyncio
 import json
 import os
 import sqlite3
+import sys
 import time
 import unittest
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from device import interactive
 from device.api import create_app
 from device.config import Settings
-from device.sessions import COMMANDS, latest_state, scan
+from device.sessions import COMMANDS, agent_command, agent_path, latest_state, scan
+from device.test_task_files import SCRIPT
 
 
 class SessionTests(unittest.TestCase):
@@ -72,6 +76,33 @@ class SessionTests(unittest.TestCase):
             dict(type="session", id="dsh-a", cwd=str(self.project)),
             dict(type="turn/end"),
         )
+
+    @unittest.skipUnless(sys.platform == "darwin", "Finder launch environment")
+    def test_finder_discovers_omp_and_supplies_bun_only_to_its_child(self):
+        folder = self.root / ".bun/bin"
+        folder.mkdir(parents=True)
+        omp = folder / "omp"
+        omp.write_text("#!/usr/bin/env bun\n" + SCRIPT)
+        omp.chmod(0o700)
+        self.write(
+            "OMP",
+            "o",
+            dict(type="session", id="omp-session", cwd=str(self.project)),
+            dict(type="message", message=dict(role="assistant", stopReason="stop")),
+        )
+        with patch.dict(os.environ, {"HOME": str(self.root), "PATH": "/usr/bin:/bin"}):
+            self.assertIn(str(folder), agent_path().split(os.pathsep))
+            with patch("device.sessions.agent_path", return_value=str(folder)):
+                self.assertIsNone(agent_command("OMP"))
+            bun = folder / "bun"
+            bun.write_text(f'#!/bin/sh\nexec "{sys.executable}" -u "$@"\n')
+            bun.chmod(0o700)
+            (session,) = scan(self.settings, self.roots).values()
+            self.assertEqual(session.executable, str(omp))
+            self.assertEqual(
+                asyncio.run(interactive.resume(session, "fixture", AsyncMock())), ("plain", None)
+            )
+            self.assertEqual(os.environ["PATH"], "/usr/bin:/bin")
 
     def test_grants_and_discovery(self):
         self.create_sessions()

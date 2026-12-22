@@ -115,6 +115,8 @@ class Store:
             raise ValueError("Desktop work requires screen viewing")
         if "replies" in grants and "sessions" not in grants:
             raise ValueError("Reading session replies requires discovery")
+        if "resume" in grants and "sessions" not in grants:
+            raise ValueError("Resuming sessions requires discovery")
         pin = certificate(self.home, config)
         code = secrets.token_urlsafe(32)
         now = int(time.time())
@@ -174,9 +176,8 @@ class Store:
                 )
             ]
 
-    def set_grants(self, client, grants, *, expected=None):
-        """Local operator action. A phone never receives the authority to change its own grants."""
-        grants = set(grants)
+    @staticmethod
+    def validate_grants(grants):
         if not grants <= CAPABILITIES:
             raise ValueError("Unknown capability")
         if any(
@@ -189,6 +190,11 @@ class Store:
             ]
         ):
             raise ValueError("Missing capability dependency")
+
+    def set_grants(self, client, grants, *, expected=None):
+        """Local operator action. A phone never receives the authority to change its own grants."""
+        grants = set(grants)
+        self.validate_grants(grants)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if expected is not None:

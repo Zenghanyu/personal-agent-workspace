@@ -121,7 +121,7 @@ class Window(QWidget):
             row = stack(True)
             self.project_button = button("选择项目", self.pick_project)
             row.addWidget(self.project_button)
-            self.project_name = text("可选。仅发现所选目录下的 Agent 会话。")
+            self.project_name = text("可选。选定目录后，可单独授权发现、查看回复和接续。")
             row.addWidget(self.project_name, 1)
             layout.addLayout(row)
             layout.addWidget(text("本机可用功能", "section"))
@@ -146,7 +146,7 @@ class Window(QWidget):
         if self.project:
             self.project = None
             self.project_button.setText("选择项目")
-            self.project_name.setText("可选。仅发现所选目录下的 Agent 会话。")
+            self.project_name.setText("可选。选定目录后，可单独授权发现、查看回复和接续。")
             return
         value = QFileDialog.getExistingDirectory(self, "选择一个项目目录")
         if value:
@@ -168,11 +168,13 @@ class Window(QWidget):
         layout.addWidget(self.explanation)
         self.options = {}
         self.notes = {}
+        self.resume_ready = False
         for key, note in {
             "files": "可读取交付目录中的普通文件",
             "upload": "可向交付目录添加文件，需要同时允许下载",
             "sessions": "可查看已登记项目里的 Agent 会话和状态",
             "replies": "可查看已登记项目的最近公开答复，可能含有项目信息",
+            "resume": "允许 Agent 执行命令、修改文件并使用模型额度",
             "screen": "可看到所选显示器上的全部内容",
             "terminal": "可用当前系统账号执行任意命令，包括删除文件",
         }.items():
@@ -310,6 +312,12 @@ class Window(QWidget):
         allowed = node.available()
         self.fields = allowed
         previous = set(record["grants"]) if record else set()
+        self.resume_ready = False
+        if "resume" in allowed:
+            ready, info = node.resume_status()
+            self.resume_ready = ready or "resume" in previous
+            description = "可执行命令、修改文件并使用模型额度。" if ready else ""
+            self.notes["resume"].setText(description + info)
         for key, option in self.options.items():
             option.setChecked(key in allowed and key in previous)
             option.setVisible(key in allowed)
@@ -338,7 +346,9 @@ class Window(QWidget):
     def toggle_replies(self, enabled):
         if not enabled:
             self.options["replies"].setChecked(False)
+            self.options["resume"].setChecked(False)
         self.options["replies"].setEnabled(enabled)
+        self.options["resume"].setEnabled(enabled and self.resume_ready)
 
     def request_capture(self):
         self.run(
@@ -375,6 +385,19 @@ class Window(QWidget):
             warnings.append("手机能看到所选显示器上的全部内容。")
         if "replies" in grants - previous:
             warnings.append("手机能读取已登记项目中的最近公开回复，可能包含代码和私人信息。")
+        if "resume" in grants - previous:
+            projects = self.node.settings.projects
+            if len(projects) != 1 or "sessions" not in grants or "resume" not in self.fields:
+                self.notice.setText("请先授权发现会话，并核对项目和服务状态。")
+                return
+            name, folder = next(iter(projects.items()))
+            warnings.append(
+                f"允许手机接续项目「{name}」的 Agent 会话？\n{folder}\n"
+                "Agent 可按电脑账号和工具本身的权限读取或修改文件、执行命令并使用模型额度。"
+                "项目目录仅用于筛选会话，无法限制工具访问其他位置。"
+            )
+            if not self.node.settings.resume:
+                warnings.append("确认会同时在本机开启接续功能。其他手机仍须单独授权。")
         if record:
             fields = self.fields
             effective = (previous - fields) | grants

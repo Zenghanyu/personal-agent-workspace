@@ -1,6 +1,7 @@
 """Offline installation check. Never open an existing node or call Tailscale."""
 
 import hashlib
+import json
 import os
 import shutil
 import socket
@@ -8,6 +9,7 @@ import ssl
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,48 @@ from websockets.sync.client import connect
 def require(success, stage):
     if not success:
         raise RuntimeError("Workspace package check failed at " + stage)
+
+
+def sample_session(root):
+    project = root / "Example"
+    project.mkdir()
+    transcripts = root / "sessions"
+    transcripts.mkdir()
+    source = transcripts / "sample.jsonl"
+    rows = [
+        dict(type="session", id="qa-omp", cwd=str(project)),
+        dict(type="message", message=dict(role="assistant", stopReason="stop")),
+    ]
+    source.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    os.utime(source, (time.time() - 30,) * 2)
+    return project, {"OMP": transcripts}
+
+
+def check_resume(client, node, enabled):
+    (session,) = client.get("/api/sessions").raise_for_status().json()["sessions"]
+    require(session["project"] == "Example" and session["resumable"] is enabled, "project discovery")
+    if not enabled:
+        return
+    body = dict(
+        id=str(uuid.uuid4()),
+        thread=str(uuid.uuid4()),
+        prompt="Continue",
+        mode="assisted",
+        ref=session["ref"],
+        project=session["project"],
+    )
+    # Exercise the embedded planner and approval boundary without launching an agent.
+    with patch("device.interactive.resume", side_effect=AssertionError("unexpected execution")) as agent:
+        task = client.post("/api/tasks", json=body).raise_for_status().json()
+        require(task["state"] == "waiting", "assisted task")
+        path = "/api/tasks/" + body["id"]
+        client.post(path + "/cancel", json={}).raise_for_status()
+        require(client.get(path).raise_for_status().json()["state"] == "cancelled", "cancel task")
+        agent.assert_not_called()
+    (record,) = node.store.clients()
+    node.change_permissions(record, node.available(), set(record["grants"]) - {"resume"})
+    (session,) = client.get("/api/sessions").raise_for_status().json()["sessions"]
+    require(not session["resumable"], "withdraw resume")
 
 
 def upload_part(client, path, offset, data):
@@ -132,7 +176,7 @@ def terminal_roundtrip(client, tls, manager):
 def verify(terminal=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from desktop.__main__ import DesktopNode, QApplication, Window
-    from desktop.node import capture_helper, new_settings
+    from desktop.node import SetupError, capture_helper, new_settings
     from desktop.view import ROOT, invitation_image
 
     app = QApplication(["Workspace"])
@@ -165,14 +209,26 @@ def verify(terminal=False):
             return config
 
         node = DesktopNode(home)
+        project, roots = sample_session(root)
         with (
             patch.dict(os.environ, {"HOME": str(root), "SHELL": "/bin/sh"} if os.name != "nt" else {}),
             patch("desktop.node.local_address", return_value="127.0.0.1"),
             patch("desktop.node.new_settings", settings),
+            patch("device.catalog.roots", return_value=roots),
+            patch.dict("device.sessions.COMMANDS", {"OMP": sys.executable}),
         ):
             try:
-                node.start(name="Workspace QA", role="primary", terminal=terminal)
-                grants = {"files", "upload"}
+                node.start(name="Workspace QA", role="primary", terminal=terminal, project=project)
+                grants = {"files", "upload", "sessions"}
+                if shutil.which("ruby"):
+                    grants.add("resume")
+                else:
+                    try:
+                        node.invite(grants | {"resume"})
+                    except SetupError:
+                        require(not node.settings.resume, "missing Ruby")
+                    else:
+                        raise RuntimeError("Granted resume without Ruby")
                 if terminal:
                     grants.add("terminal")
                 invite = node.invite(grants)
@@ -197,6 +253,7 @@ def verify(terminal=False):
                     require(
                         status["id"] == node.settings.id and set(status["grants"]) == grants, "identity"
                     )
+                    check_resume(client, node, "resume" in grants)
                     if terminal:
                         terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
                     file_url = finish_transfer(client, *transfer)
@@ -207,5 +264,6 @@ def verify(terminal=False):
                 node.close()
     print(
         "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation"
+        + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )
