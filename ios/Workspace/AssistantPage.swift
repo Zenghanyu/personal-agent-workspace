@@ -64,7 +64,7 @@ struct AssistantPage: View {
                         Color.clear.frame(height: 1).id("end")
                     }.padding(.horizontal, 20).padding(.top, 14)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .chatCanvas($composing)
                 .onChange(of: messages.last?.updated) { scroll.scrollTo("end", anchor: .bottom) }
                 .onChange(of: busy) { scroll.scrollTo("end", anchor: .bottom) }
                 .refreshable { await fleet.refresh(); revision += 1 }
@@ -221,7 +221,8 @@ struct AssistantPage: View {
                 .disabled(busy || prompt.isEmpty || running || pending != nil || prompt.count > 16000)
             }.padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 7)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-        }.padding(.horizontal, 16).padding(.vertical, 10).background(.background)
+        }.padding(.horizontal, 16).padding(.vertical, 10)
+            .background { Color(.systemBackground).onTapGesture { composing = false } }
     }
 
     @MainActor private func load(_ thread: Conversation) async {
@@ -292,6 +293,16 @@ struct AssistantPage: View {
             fleet.record(updated, on: target)
             revision += 1
         } catch { failure = WorkFailure.describe(error) }
+    }
+}
+
+extension View {
+    // Scope the tap to the conversation, leaving the composer and its controls outside it.
+    func chatCanvas(_ focus: FocusState<Bool>.Binding) -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { focus.wrappedValue = false }
+            .scrollDismissesKeyboard(.interactively)
     }
 }
 

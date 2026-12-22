@@ -35,6 +35,7 @@ struct DirectChat: View {
     @State private var draft = ""
     @State private var busy = false
     @State private var failure: String?
+    @FocusState private var composing: Bool
     @State private var settings = false
 
     var body: some View {
@@ -64,11 +65,13 @@ struct DirectChat: View {
                         Color.clear.frame(height: 1).id("end")
                     }.padding()
                 }
+                .chatCanvas($composing)
                 .onChange(of: busy) { reader.scrollTo("end") }
             }
             .safeAreaInset(edge: .bottom) {
                 HStack(alignment: .bottom) {
                     TextField("给助手发消息", text: $draft, axis: .vertical)
+                        .focused($composing).accessibilityIdentifier("directPrompt")
                         .lineLimit(1...6).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
                     Button { Task { await send() } } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
@@ -101,6 +104,7 @@ struct DirectChat: View {
 
     @MainActor private func send() async {
         guard !busy, !prompt.isEmpty else { return }
+        composing = false
         busy = true
         defer { busy = false }
         failure = nil
