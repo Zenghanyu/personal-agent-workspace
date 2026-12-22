@@ -2,6 +2,57 @@ import XCTest
 
 #if targetEnvironment(simulator)
 final class TaskDeliveryUITests: XCTestCase {
+    @MainActor func testReturnFromSimulatedBarkResult() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Output QA" else {
+            throw XCTSkip("Use the dedicated local result fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        bar.buttons["设备"].tap()
+        let source = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Workspace Output QA")).firstMatch
+        guard source.waitForExistence(timeout: 5) else { throw XCTSkip("Requires the isolated output node") }
+        bar.buttons["助手"].tap()
+        app.buttons["assistantNotifications"].tap()
+        let link = app.descendants(matching: .any).matching(identifier: "barkSettings").firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let picker = app.descendants(matching: .any).matching(identifier: "barkResults").firstMatch
+        guard picker.waitForExistence(timeout: 6) else { throw XCTSkip("Requires --result-simulator") }
+        if !picker.isHittable { app.swipeUp() }
+        picker.tap()
+        app.buttons["仅成品和异常"].firstMatch.tap()
+        let status = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "任务结果通知 · 仅成品和异常")).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        let new = app.buttons["新对话"]
+        XCTAssertTrue(new.waitForExistence(timeout: 6))
+        new.tap()
+        let prompt = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        prompt.tap()
+        let request = "Continue OMP QA slow report"
+        prompt.typeText(request)
+        app.buttons["发送"].tap()
+        XCTAssertTrue(app.buttons["取消任务"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let selector = NSPredicate(format: "label IN %@", ["Open", "打开"])
+        let open = system.alerts.buttons.matching(selector).firstMatch
+        if open.waitForExistence(timeout: 23) { open.tap() }
+        let local = app.alerts.buttons.matching(selector).firstMatch
+        if local.exists { local.tap() }
+        XCTAssertTrue(app.buttons["查看完整对话"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts[request].exists)
+        XCTAssertFalse(app.buttons["确认执行"].exists)
+        let card = app.buttons["taskDelivery"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+        XCTAssertTrue(app.staticTexts["文件已校验"].waitForExistence(timeout: 8))
+    }
+
     @MainActor func testResumeAndOpenTaskOutput() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Output QA" else {
             throw XCTSkip("Only run with the disposable output fixture")

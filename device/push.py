@@ -289,6 +289,14 @@ class PushRelay:
                        UNION ALL
                        SELECT owner,id,'job',0,created,created+300,action,project,NULL
                            FROM jobs WHERE state='waiting' AND created>?
+                       UNION ALL
+                       SELECT j.owner,j.id,'result',0,j.updated,j.updated+300,j.action,j.project,NULL
+                           FROM bark_results r JOIN jobs j ON j.owner=r.owner
+                           LEFT JOIN job_outputs o ON o.owner=j.owner AND o.item=j.id
+                           WHERE j.updated>=r.since AND j.updated>?
+                             AND j.state IN ('completed','failed','interrupted')
+                             AND (r.mode='all' OR (r.mode='important' AND
+                                 (j.state!='completed' OR o.state IN ('ready','partial','unavailable'))))
                    )
                    SELECT p.*,t.token,t.environment,c.grants,COALESCE(a.attempts,0) AS attempts
                    FROM pending p JOIN push_targets t ON p.owner=t.owner
@@ -296,14 +304,19 @@ class PushRelay:
                    LEFT JOIN push_attempts a ON a.owner=p.owner AND a.kind=p.category AND a.item=p.id
                    WHERE c.revoked IS NULL AND t.expires>? AND t.paused_until<=? AND p.created>=t.since
                          AND (a.item IS NULL OR (a.attempts<4 AND a.next_try<=?))
-                   ORDER BY p.expires""",
-                (now, now - LEASE, now - 300, now, now, now),
+                   ORDER BY p.category='result',p.expires""",
+                (now, now - LEASE, now - 300, now - 300, now, now, now),
             )
             for row in rows:
                 bark = row["environment"] == "bark"
                 if not (self.bark.secret if bark else self.provider):
                     continue
-                if bark and now - row["created"] < 4:
+                if row["category"] == "result":
+                    if not bark or (
+                        row["grant_name"] == "resume" and row["project"] not in self.settings.projects
+                    ):
+                        continue
+                if bark and now - row["created"] < (8 if row["category"] == "result" else 4):
                     continue
                 if row["category"] == "review":
                     if not self.reviews.authorized(

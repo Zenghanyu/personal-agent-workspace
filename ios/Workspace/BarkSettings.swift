@@ -116,6 +116,17 @@ struct BarkSettings: View {
                         }
                     }
                     if bark.active {
+                        if let mode = bark.results {
+                            Section {
+                                Picker("任务结果", selection: Binding(get: { mode }, set: { choice in
+                                    if choice != mode { changeResults(choice, for: device) }
+                                })) {
+                                    ForEach(BarkResults.allCases, id: \.self) { Text($0.label).tag($0) }
+                                }.accessibilityIdentifier("barkResults").disabled(working)
+                            } footer: {
+                                Text("只影响这台设备的后台任务通知。授权、提问和待确认任务仍会提醒。任务结果只发送通用提示，不含回复或文件名。")
+                            }
+                        }
                         Section {
                             if !updating { Button("更新绑定") { updating = true } }
                             Button("停用这台设备的 Bark", role: .destructive) { disabling = true }
@@ -155,6 +166,20 @@ struct BarkSettings: View {
         writing = false
         address = ""
         fleet.beginBark(key: key, on: device)
+    }
+
+    private func changeResults(_ mode: BarkResults, for device: Device) {
+        guard !working else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await Node(device).barkResults(mode)
+                try await fleet.verifyConnection(to: device)
+                guard fleet.online[device.id]?.bark?.results == mode else { throw NodeError.reply }
+                fleet.barkMessage = device.name + " · 任务结果通知 · " + mode.label
+            } catch { fleet.barkMessage = Fleet.describeBarkFailure(error) }
+        }
     }
 
     private func disable(_ device: Device) {

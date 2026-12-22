@@ -28,9 +28,9 @@ struct WorkspaceApp: App {
                     Task { await fleet.handleBark(link) }
                 }
             }
-            .task(id: BarkVisibility(active: phase == .active, routes: fleet.requests.map(\.id))) {
-                if phase == .active && !fleet.requests.isEmpty {
-                    await fleet.markBarkVisible(fleet.requests.map(\.id))
+            .task(id: BarkVisibility(active: phase == .active, routes: fleet.barkVisibleRoutes)) {
+                if phase == .active && !fleet.barkVisibleRoutes.isEmpty {
+                    await fleet.markBarkVisible(fleet.barkVisibleRoutes)
                 }
             }
             .task(id: phase) {

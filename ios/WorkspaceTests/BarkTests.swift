@@ -2,6 +2,34 @@ import XCTest
 @testable import Workspace
 
 final class BarkTests: XCTestCase {
+    func testResultRoutesUseExactPairingAndNeverAllowActions() throws {
+        let client = String(repeating: "a", count: 24)
+        let id = UUID().uuidString.lowercased()
+        let route = RequestRoute(client: client, kind: .result, id: id)
+        let target = "paw-workspace://result/\(id)/" + BarkLink.marker(route)
+        XCTAssertEqual(BarkLink(try XCTUnwrap(URL(string: target)), clients: [client]), .request(route))
+        for value in [target + "?approve=true", target.replacingOccurrences(of: "result", with: "job"),
+                      target.replacingOccurrences(of: "result", with: "review")] {
+            XCTAssertNil(BarkLink(try XCTUnwrap(URL(string: value)), clients: [client]))
+        }
+        XCTAssertNil(BarkLink(try XCTUnwrap(URL(string: target)), clients: [String(repeating: "b", count: 24)]))
+        func item(_ state: String, _ output: String? = nil) -> WorkItem {
+            WorkItem(id: id, thread: id, prompt: "private", action: "resume", mode: "autonomous",
+                     state: state, ref: nil, project: "project", result: "private", error: nil,
+                     created: 1, updated: 8, started: 2, tokens: nil, output: output)
+        }
+        XCTAssertFalse(BarkResults.off.includes(item("failed")))
+        XCTAssertFalse(BarkResults.important.includes(item("completed")))
+        XCTAssertTrue(BarkResults.important.includes(item("completed", "ready")))
+        XCTAssertTrue(BarkResults.important.includes(item("interrupted")))
+        XCTAssertTrue(BarkResults.all.includes(item("completed")))
+        XCTAssertFalse(BarkResults.all.includes(item("cancelled")))
+        XCTAssertFalse(BarkResults.all.includes(item("waiting")))
+        XCTAssertFalse(BarkResults.all.includes(item("running", "ready")))
+        let before = Data(#"{"active":true,"paused":false}"#.utf8)
+        XCTAssertNil(try JSONDecoder().decode(BarkStatus.self, from: before).results)
+    }
+
     func testBarkGETExampleAndMissingNotificationPermission() {
         let key = "Device_Key-123456"
         let url = "https://api.day.app/\(key)/title/body?group=example&ttl=600"

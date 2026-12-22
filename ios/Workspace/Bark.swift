@@ -11,6 +11,25 @@ struct BarkStatus: Codable, Equatable, Sendable {
     let active, paused: Bool
     let pending: BarkTicket?
     let expires: Double?
+    var resultMode: String? = nil
+    var results: BarkResults? { resultMode.flatMap(BarkResults.init(rawValue:)) }
+}
+
+enum BarkResults: String, CaseIterable, Sendable {
+    case off, important, all
+
+    var label: String {
+        switch self {
+        case .off: "关闭"
+        case .important: "仅成品和异常"
+        case .all: "全部任务结果"
+        }
+    }
+
+    func includes(_ item: WorkItem) -> Bool {
+        guard self != .off && ["completed", "failed", "interrupted"].contains(item.state) else { return false }
+        return self == .all || item.state != "completed" || item.publishedFiles || item.output == "unavailable"
+    }
 }
 
 enum BarkKey {
@@ -74,7 +93,7 @@ enum BarkLink: Equatable {
             self = .verify(ticket: path[0], code: path[1])
             return
         }
-        guard let kind = RequestRoute.Kind(rawValue: host), [.job, .review].contains(kind),
+        guard let kind = RequestRoute.Kind(rawValue: host), [.job, .review, .result].contains(kind),
               let uuid = UUID(uuidString: path[0]), uuid.uuidString.lowercased() == path[0],
               Self.isHex(path[1], length: 64) else { return nil }
         for client in clients {
@@ -104,6 +123,12 @@ extension Node {
         let items = routes.prefix(64).map { ["kind": $0.kind.rawValue, "id": $0.id] }
         let _: Receipt = try await post("notifications/bark/seen", ["items": items])
     }
+
+    func barkResults(_ mode: BarkResults) async throws {
+        struct Receipt: Decodable { let mode: String }
+        let reply: Receipt = try await post("notifications/bark/results", ["mode": mode.rawValue])
+        guard reply.mode == mode.rawValue else { throw NodeError.reply }
+    }
 }
 
 extension Fleet {
@@ -114,6 +139,7 @@ extension Fleet {
         case "bark_challenge_expired": return "验证已过期，请重新发送测试通知。"
         case "bark_rate_limit": return "发送过于频繁，请稍后再试。"
         case "bark_unavailable": return "设备尚未开启 Bark。"
+        case "bark_not_bound": return "绑定已过期，请重新绑定这台设备。"
         case "bark_rejected": return "Bark 未接受这次请求，请重新复制默认服务器的推送地址。"
         case "bark_unreachable": return "当前设备连接 Bark 失败，请稍后重试。"
         case "push_conflict": return "这台设备已有 Apple 远程推送，请先关闭再绑定 Bark。"
@@ -159,6 +185,17 @@ extension Fleet {
             barkMessage = Self.describeBarkFailure(error)
             if case NodeError.response(_, "bark_challenge_expired") = error { setBarkTicket(nil, for: device) }
         }
+    }
+
+    var barkVisibleRoutes: [RequestRoute] {
+        let pending = requests.map(\.id)
+        let recent: [RequestRoute] = jobs.compactMap { job in
+            guard let status = online[job.device.id], let bark = status.bark, bark.active,
+                  bark.results?.includes(job.item) == true,
+                  job.item.updated >= status.timestamp - 300 else { return nil }
+            return RequestRoute(client: job.device.client, kind: .result, id: job.item.id)
+        }
+        return pending + recent
     }
 
     func markBarkVisible(_ routes: [RequestRoute]) async {

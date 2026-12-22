@@ -73,8 +73,13 @@ class Verification(BaseModel):
 
 class SeenItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["review", "job"]
+    kind: Literal["review", "job", "result"]
     id: UUID
+
+
+class ResultPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["off", "important", "all"]
 
 
 class Seen(BaseModel):
@@ -102,6 +107,16 @@ class Bark:
                     sealed TEXT NOT NULL,expires REAL NOT NULL,attempts INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS bark_requests(owner TEXT NOT NULL,sent REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS bark_results(
+                    owner TEXT PRIMARY KEY, mode TEXT NOT NULL, since REAL NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS bark_results_cleanup AFTER DELETE ON push_targets BEGIN
+                    DELETE FROM bark_results WHERE owner=OLD.owner;
+                END;
+                CREATE TRIGGER IF NOT EXISTS bark_results_permissions AFTER UPDATE OF grants ON clients
+                WHEN OLD.grants!=NEW.grants BEGIN
+                    DELETE FROM bark_results WHERE owner=NEW.id;
+                END;
                 CREATE TRIGGER IF NOT EXISTS bark_revoked AFTER UPDATE OF revoked ON clients
                 WHEN NEW.revoked IS NOT NULL BEGIN
                     DELETE FROM bark_pending WHERE owner=NEW.id;
@@ -135,7 +150,9 @@ class Bark:
         now = time.time()
         with self.db() as db:
             row = db.execute(
-                "SELECT expires,paused_until FROM push_targets WHERE owner=? AND environment='bark' AND expires>?",
+                """SELECT expires,paused_until,COALESCE(b.mode,'off') AS mode FROM push_targets t
+                   LEFT JOIN bark_results b ON b.owner=t.owner
+                   WHERE t.owner=? AND environment='bark' AND expires>?""",
                 (client["id"], now),
             ).fetchone()
             pending = db.execute(
@@ -148,6 +165,9 @@ class Bark:
                 "expires": row["expires"] if row else None,
                 "paused": bool(row and row["paused_until"] > now),
                 "pending": dict(pending) if pending else None,
+                "resultMode": row["mode"]
+                if row and {"chat", "resume"}.intersection(client["grants"])
+                else None,
             }
         }
 
@@ -219,6 +239,32 @@ class Bark:
             db.execute("DELETE FROM bark_pending WHERE owner=?", (owner,))
             db.execute("DELETE FROM push_targets WHERE owner=? AND environment='bark'", (owner,))
 
+    def results(self, client, mode):
+        owner = client["id"]
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.check(db, client)
+            now = time.time()
+            if not db.execute(
+                "SELECT 1 FROM push_targets WHERE owner=? AND environment='bark' AND expires>?",
+                (owner, now),
+            ).fetchone():
+                raise HTTPException(409, "bark_not_bound")
+            if mode == "off":
+                db.execute("DELETE FROM bark_results WHERE owner=?", (owner,))
+            else:
+                row = db.execute("SELECT grants FROM clients WHERE id=?", (owner,)).fetchone()
+                if not {"chat", "resume"}.intersection(
+                    json.loads(row["grants"]), client["grants"], capabilities(self.settings)
+                ):
+                    raise HTTPException(403, "not_granted")
+                db.execute(
+                    """INSERT INTO bark_results VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET
+                       mode=excluded.mode,since=excluded.since WHERE mode!=excluded.mode""",
+                    (owner, mode, now),
+                )
+        return {"mode": mode}
+
     def seen(self, client, items):
         # Receiving an item in the foreground only suppresses its duplicate alert.
         # It never changes the item itself or the original worker's pending decision.
@@ -237,6 +283,12 @@ class Bark:
                 if item.kind == "review":
                     row = db.execute(
                         "SELECT expires,grant_name FROM reviews WHERE owner=? AND id=? AND state='pending'",
+                        (owner, identifier),
+                    ).fetchone()
+                elif item.kind == "result":
+                    row = db.execute(
+                        """SELECT updated+300,action FROM jobs WHERE owner=? AND id=?
+                           AND state IN ('completed','failed','interrupted')""",
                         (owner, identifier),
                     ).fetchone()
                 else:
@@ -307,13 +359,17 @@ class Bark:
         except (InvalidToken, UnicodeError):
             return "unregistered"
         title = "Workspace · 等你回答" if alert.question else "Workspace · 需要你授权"
+        body = "点按打开助手，核对设备和项目后处理。"
         if alert.kind == "job":
             title = "Workspace · 等你确认任务"
+        if alert.kind == "result":
+            title = "Workspace · 任务有新结果"
+            body = "点按打开助手，查看任务详情。"
         return await self.post(
             http,
             key,
             title,
-            "点按打开助手，核对设备和项目后处理。",
+            body,
             url_for(alert),
             fingerprint(alert.route),
             ttl=max(1, min(CODE_TTL, int(alert.expires - time.time()))),
@@ -334,6 +390,11 @@ def confirm(body: Verification, request: Request, client=Depends(authenticated))
 def seen(body: Seen, request: Request, client=Depends(authenticated)):
     request.app.state.push.bark.seen(client, body.items)
     return {"recorded": True}
+
+
+@router.post("/results")
+def results(body: ResultPreference, request: Request, client=Depends(authenticated)):
+    return request.app.state.push.bark.results(client, body.mode)
 
 
 @router.delete("", status_code=204)

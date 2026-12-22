@@ -42,6 +42,8 @@ if slot and "empty" not in message:
         (slot / "second.txt").write_bytes(b"123456")
     if "pause" in message:
         time.sleep(30)
+    if "slow" in message:
+        time.sleep(8)
 print(json.dumps(dict(type="message_end",message=dict(role="assistant",
   content=[dict(type="text",text="result" if slot else "plain")]))),flush=True)
 print(json.dumps(dict(type="prompt_result",id=command["id"],

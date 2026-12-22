@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -83,6 +84,97 @@ class BarkTests(unittest.TestCase):
                 questions=[{"id": "q", "text": "private question", "allowText": True}],
             )
         return self.queue.create(self.owner, "private project", "Codex CLI", prompt, timeout=90)
+
+    def preference(self, mode, auth=None):
+        return self.api.post(self.base + "/results", json={"mode": mode}, headers=auth or self.auth)
+
+    def result(self, state="completed", *, output=None):
+        item = str(uuid.uuid4())
+        job = dict(id=item, thread=str(uuid.uuid4()), prompt="private request", mode="autonomous")
+        if output:
+            job.update(project="private project", collect=True)
+        jobs = self.app.state.engine.jobs
+        jobs.insert(self.owner, job, dict(action="resume" if output else "chat", approval=False), None)
+        if output:
+            with self.store.db() as db:
+                db.execute(
+                    "UPDATE job_outputs SET state=? WHERE owner=? AND item=?", (output, self.owner, item)
+                )
+        self.assertTrue(jobs.move(self.owner, item, ("queued",), state, result="private reply"))
+        return item
+
+    def test_result_preferences_are_opt_in_and_do_not_backfill(self):
+        self.assertEqual(self.preference("all").status_code, 409)
+        self.bind()
+        self.assertEqual(self.status()["resultMode"], "off")
+        self.assertEqual(self.preference("all", self.read_only).status_code, 403)
+        self.assertEqual(self.preference("public").status_code, 422)
+        self.result("failed")
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            self.assertIsNone(self.relay.next_alert())
+        self.assertEqual(self.preference("important").json(), {"mode": "important"})
+        self.result()
+        self.result("cancelled")
+        failed = self.result("failed")
+        self.assertIsNone(self.relay.next_alert())
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            alert = self.relay.next_alert()
+            self.assertEqual((alert.item, alert.kind), (failed, "result"))
+            self.assertEqual(asyncio.run(self.service.send(None, alert)), "sent")
+            args = self.outbound.await_args.args
+            self.assertEqual(args[4], f"paw-workspace://result/{failed}/{fingerprint(alert.route)}")
+            self.assertNotIn(self.owner, str(args[2:]))
+            for forbidden in ("private", "failed", "失败", "文件", "项目"):
+                self.assertNotIn(forbidden, str(args[2:]))
+            self.relay.finish(alert, "sent")
+            self.assertIsNone(self.relay.next_alert())
+
+    def test_only_explicitly_subscribed_results_and_exact_seen_suppression(self):
+        self.bind()
+        self.preference("all").raise_for_status()
+        self.assertEqual(self.status()["resultMode"], "all")
+        first, second = self.result(), self.result("interrupted")
+        seen = {"items": [dict(kind="result", id=first)]}
+        self.api.post(self.base + "/seen", headers=self.auth, json=seen).raise_for_status()
+        self.preference("all").raise_for_status()
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            self.assertEqual(self.relay.next_alert().item, second)
+            self.assertIsNone(self.relay.next_alert())
+        self.preference("off").raise_for_status()
+        self.result("failed")
+        review = self.create()
+        with patch("device.push.time.time", return_value=time.time() + 9):
+            self.assertEqual(self.relay.next_alert().item, review)
+            self.assertIsNone(self.relay.next_alert())
+        self.assertEqual(self.status()["resultMode"], "off")
+
+    def test_file_results_respect_grants_scope_and_rebinding(self):
+        self.settings.resume = True
+        self.settings.directory.mkdir(mode=0o700)
+        self.store.set_grants(self.owner, ["sessions", "resume", "review", "files"])
+        self.bind()
+        self.preference("important").raise_for_status()
+        fresh = self.result(output="ready")
+        self.result(output="empty")
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            self.assertEqual(self.relay.next_alert().item, fresh)
+            self.assertIsNone(self.relay.next_alert())
+        self.assertEqual(
+            create_app(self.home, self.settings).state.push.status(
+                self.store.authenticate(self.auth["Authorization"])
+            )["bark"]["resultMode"],
+            "important",
+        )
+        self.store.set_grants(self.owner, ["sessions", "resume", "review"])
+        self.assertEqual(self.status()["resultMode"], "off")
+        self.preference("all").raise_for_status()
+        with patch("device.bark.time.time", return_value=time.time() + 45):
+            self.bind()
+        self.assertEqual(self.status()["resultMode"], "off")
+        self.preference("important").raise_for_status()
+        self.api.delete(self.base, headers=self.auth).raise_for_status()
+        with self.store.db() as db:
+            self.assertFalse(db.execute("SELECT * FROM bark_results").fetchall())
 
     def age(self):
         with self.store.db() as db:
