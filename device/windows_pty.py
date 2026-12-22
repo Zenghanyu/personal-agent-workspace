@@ -5,6 +5,7 @@ import struct
 import sys
 import threading
 import time
+import uuid
 
 READY = b"PAW-ConPTY/1\n"
 MAX_INPUT = 256 * 1024
@@ -44,7 +45,8 @@ def contain():
     import win32api
     import win32job
 
-    job = win32job.CreateJobObject(None, None)
+    # The pywin32 binding requires a string. Do not share a job across terminals.
+    job = win32job.CreateJobObject(None, "Local\\Workspace-" + uuid.uuid4().hex)
     level = win32job.JobObjectExtendedLimitInformation
     limits = win32job.QueryInformationJobObject(job, level)
     limits["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
