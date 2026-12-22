@@ -2,6 +2,15 @@
 
 ## 当前进度
 
+### 第 27 版与电脑端第 9 版 · 立即接续前核对会话
+
+手机已核对计划、电脑端还没登记指令的间隙，同一会话可能收到新答复。此前在测试项目中复现了两步继续执行。更新后，[立即接续的步骤](coordination.md#编排与确认)会把核对时的会话更新时间发给支持检查的执行设备。电脑发现更新时会拒绝登记。已登记的步骤在放行时发现变更，也不会沿用旧批准。
+
+- iPhone 模拟器测试覆盖了正常接力、退出后取回结果和登记期间收到新答复。出现版本冲突时，弹窗提示重新核对，返回后仍可编辑两步草稿。两次冲突共取消四个步骤，均未创建执行任务。模拟器还验证了等待会话空闲后再请求批准，以及预约后重启应用再取消。
+- 使用专用 `Workspace Plan QA` 模拟器和 `checks/plan_fixture.py` 复测。先运行 `CoordinationTests/testPreparePlanFixture`，再运行 `CoordinationUITests/testUpdatedSessionStopsPlanDuringRegistration`。回环主机收到以 `QA stale ` 开头的计划标题后，会向临时 OMP 会话追加一条合成答复。此测试不会调用模型。
+- 第 27 版无签名 Release 构建通过。模拟器 127 项中 102 项通过，25 项依赖专项环境。已安装的真机仍为第 26 版。苹果芯片 Mac 第 9 版预览包在 macOS 27.2.1 通过解压、签名、离线配对、重启、断点续传、辅助接续和终端检查。日常 Mac 节点尚未恢复监听。
+- 节点 `8c406f6` 在 macOS 的 Python 3.13 和 3.14 各通过 227 项，跳过 6 项。Linux 在临时目录中通过 225 项，跳过 8 项。部署测试通过 5 项，Ruby 通过 11 项。[Windows 检查](https://github.com/Zenghanyu/personal-agent-workspace/actions/runs/51194892270)通过，含打包前后的 PowerShell 与文件续传。日常 VPS 保留 `9a29a7b`，仅负责协调时无需接收执行设备的会话版本。
+
 ### 第 26 版三端真机接力
 
 iPhone 15 通过 Tailscale 连接 Mac 和 VPS 的两个临时节点。手机为合成项目设置「接续先确认、对话自动执行」，提交两步计划。确认 Mac 上的 OMP 步骤前，VPS 上还没有第二步任务。确认后退出 Workspace，核实进程消失，再放行测试程序。在接下来的约 12 秒内，Mac 的 OMP 调用 DeepSeek Flash，VPS 的 OpenClaw 在第一步成功后回答第二个问题。两步各执行一次，两端收到的手机请求都为零。
