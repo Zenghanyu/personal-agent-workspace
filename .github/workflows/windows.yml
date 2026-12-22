@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/windows.yml'
+      - 'desktop/**'
       - 'device/*windows*'
       - 'device/terminal.py'
       - 'device/screen.py'
@@ -40,6 +41,7 @@ jobs:
       - name: Check the local node using disposable pairings and synthetic frames
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
+          desktop.test_node
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation
