@@ -24,6 +24,7 @@ struct AssistantPage: View {
     @State private var failure: String?
     @State private var messages: [WorkItem] = []
     @State private var pending: PendingTurn?
+    @State private var askNext = false
     @State private var sending = false
     @State private var editingName = false
     @State private var showingIntro = false
@@ -38,7 +39,9 @@ struct AssistantPage: View {
 
     private var conversation: Conversation { fleet.conversation }
     private var target: Device? { fleet.devices.first { $0.id == conversation.deviceID } ?? fleet.host }
-    private var session: LocatedSession? { fleet.sessions.first { $0.id == conversation.ref } }
+    private var session: LocatedSession? {
+        fleet.sessions.first { $0.device.id == conversation.deviceID && $0.id == conversation.ref }
+    }
     private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var running: Bool { messages.last?.active == true }
     private var stoppable: WorkItem? {
@@ -111,6 +114,7 @@ struct AssistantPage: View {
             .onChange(of: fleet.conversation) { old, new in
                 if old.thread != new.thread {
                     messages = []
+                    askNext = false
                     if pending?.submission.thread != new.thread { pending = nil }
                 }
                 failure = nil
@@ -269,14 +273,20 @@ struct AssistantPage: View {
                     Picker("执行模式", selection: $mode) {
                         ForEach(Autonomy.allCases) { Text($0.title).tag($0) }
                     }
+                    if mode != .assisted {
+                        Toggle("仅下一条先确认", systemImage: "hand.raised", isOn: $askNext)
+                            .disabled(pending != nil || busy)
+                    }
                     if fleet.devices.contains(where: { fleet.supportsTaskFiles(on: $0) }) {
                         Section("接续已授权的电脑会话时") {
                             Toggle("接收任务成品", systemImage: "tray.and.arrow.down", isOn: $collectTaskFiles)
                         }
                     }
                 } label: {
-                    Label(mode.title, systemImage: "chevron.up.chevron.down")
-                }
+                    Label(askNext && mode != .assisted ? "下一条先确认" : mode.title,
+                          systemImage: "chevron.up.chevron.down")
+                }.accessibilityIdentifier("executionMode")
+                    .onChange(of: mode) { askNext = false }
             }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
             HStack(alignment: .bottom, spacing: 12) {
                 TextField(session == nil ? "给 \(assistantName) 发消息" : "继续这个会话", text: $draft, axis: .vertical)
@@ -339,24 +349,58 @@ struct AssistantPage: View {
             let turn: PendingTurn
             if let original {
                 guard pending == nil, let target, target.id == prior.deviceID,
-                      messages.contains(original),
-                      var submission = original.regenerate(in: prior, mode: mode, automaticChat: automaticChat)
+                      messages.contains(original) else { return }
+                let plan = fleet.approval(for: target, action: original.action, project: original.project,
+                                          mode: mode, askOnce: askNext, fallback: automaticChat)
+                guard var submission = original.regenerate(in: prior, mode: plan.mode,
+                                                            automaticChat: plan.automatic.contains("chat"))
                 else { return }
                 submission.collect = submission.collect && collectTaskFiles && fleet.supportsTaskFiles(on: target)
                 turn = PendingTurn(submission: submission, client: target.client, regeneration: true)
             } else if let pending {
-                // Retry transport failures with the original idempotency key.
-                turn = pending
+                guard let target, target.client == pending.client else { throw WorkFailure(code: "device_missing") }
+                let before = pending.submission
+                let plan = fleet.approval(for: target, action: before.ref == nil ? "chat" : "resume",
+                    project: before.project, mode: mode, askOnce: askNext,
+                    fallback: before.ref == nil ? automaticChat : automaticResume)
+                let safe = before.restrictedForRetry(plan, stillCollecting: collectTaskFiles && fleet.supportsTaskFiles(on: target))
+                if safe.mode != before.mode || safe.collect != before.collect {
+                    // A submitted turn may have completed even if its network reply was lost.
+                    do {
+                        let item = try await Node(target).job(before.id)
+                        guard item.thread == before.thread, item.id == before.id else { throw NodeError.reply }
+                        fleet.record(item, on: target)
+                        guard conversation == prior else { return }
+                        self.pending = nil
+                        askNext = false
+                        revision += 1
+                        return
+                    } catch NodeError.response(404, "task_not_found") { /* retry below with the same UUID */ }
+                }
+                guard conversation == prior else { return }
+                turn = PendingTurn(submission: safe, client: pending.client, regeneration: pending.regeneration)
             } else {
                 let text = prompt
                 guard !text.isEmpty else { return }
                 let (device, next) = try await fleet.route(text, from: prior)
                 guard prior == conversation else { return }
+                guard let current = fleet.devices.first(where: { $0.client == device.client }) else {
+                    throw WorkFailure(code: "device_missing")
+                }
+                var project: String?
+                if let ref = next.ref {
+                    guard let entry = fleet.catalogs[current.id]?.sessions.first(where: { $0.ref == ref }) else {
+                        throw WorkFailure(code: "session_missing")
+                    }
+                    project = entry.project
+                }
+                let plan = fleet.approval(for: current, action: next.ref == nil ? "chat" : "resume",
+                    project: project, mode: mode, askOnce: askNext,
+                    fallback: next.ref == nil ? automaticChat : automaticResume)
                 context = next
                 fleet.conversation = next
-                let automatic = [automaticChat ? "chat" : nil, automaticResume ? "resume" : nil].compactMap { $0 }
                 let submission = Submission(thread: next.thread, prompt: text, ref: next.ref,
-                                            mode: mode, automatic: automatic,
+                                            mode: plan.mode, automatic: plan.automatic, project: project,
                                             collect: next.ref != nil && collectTaskFiles && fleet.supportsTaskFiles(on: device))
                 turn = PendingTurn(submission: submission, client: device.client, regeneration: false)
                 if text == prompt { draft = "" }
@@ -372,6 +416,7 @@ struct AssistantPage: View {
             if savedName.isEmpty { savedName = AssistantIdentity.original }
             if !messages.contains(where: { $0.id == item.id }) { messages.append(item) }
             pending = nil
+            askNext = false
             revision += 1
         } catch {
             guard context == conversation else { return }

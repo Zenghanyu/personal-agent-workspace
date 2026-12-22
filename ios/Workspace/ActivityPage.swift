@@ -180,6 +180,10 @@ struct Preferences: View {
                     Section("自动执行") {
                         Toggle("助手对话", isOn: $automaticChat)
                         Toggle("续接已有会话", isOn: $automaticResume)
+                        NavigationLink {
+                            ExecutionRulesPage()
+                        } label: { Label("设备和项目规则", systemImage: "list.bullet.rectangle") }
+                            .accessibilityIdentifier("executionRules")
                     }
                 }
                 Section("主机") {

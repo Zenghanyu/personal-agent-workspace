@@ -74,7 +74,7 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
     }
 }
 
-enum Autonomy: String, CaseIterable, Identifiable, Codable {
+enum Autonomy: String, CaseIterable, Identifiable, Codable, Sendable {
     case autonomous, assisted, custom
     var id: String { rawValue }
     var title: String {
@@ -88,7 +88,7 @@ enum Autonomy: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .autonomous: "已授权的对话与会话接续可直接执行。"
         case .assisted: "每次发送后先向你确认，再交给助手执行。"
-        case .custom: "分别选择允许自动执行的操作。"
+        case .custom: "按设备和项目设置哪些任务需要先确认。"
         }
     }
 }

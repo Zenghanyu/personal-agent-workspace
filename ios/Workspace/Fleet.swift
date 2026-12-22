@@ -8,6 +8,7 @@ final class Fleet: ObservableObject {
     @Published var pairing = false
     @Published var selection = 0
     @Published var displaySessions = false
+    @Published private(set) var executionRules = ExecutionRules()
     @Published var activityTab = 0
     @Published var request: RequestRoute?
     @Published var receipt: String?
@@ -42,6 +43,10 @@ final class Fleet: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: "workspace.executionRules"),
+           let stored = try? JSONDecoder().decode(ExecutionRules.self, from: data) {
+            executionRules = stored
+        }
         if let data = defaults.data(forKey: "workspace.bark.pending"),
            let tickets = try? JSONDecoder().decode([String: BarkTicket].self, from: data) {
             barkTickets = tickets.filter { $0.value.valid }
@@ -59,6 +64,15 @@ final class Fleet: ObservableObject {
 
     var host: Device? {
         devices.first { $0.role == "host" && $0.grants.contains("chat") }
+    }
+
+    func changeRules(for device: Device, _ edit: (inout ExecutionRules) -> Void) {
+        guard devices.contains(where: { $0.id == device.id && $0.client == device.client }) else { return }
+        var value = executionRules
+        edit(&value)
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        defaults.set(data, forKey: "workspace.executionRules")
+        executionRules = value
     }
 
     func barkTicket(for device: Device) -> BarkTicket? {
@@ -105,6 +119,7 @@ final class Fleet: ObservableObject {
             catch NodeError.unauthorized { /* Already revoked on the computer. */ }
         }
         try device.credential.remove()
+        changeRules(for: device) { $0.forget(device.client) }
         setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)
         save(devices.filter { $0.id != device.id })
@@ -146,6 +161,10 @@ final class Fleet: ObservableObject {
             if status.grants != devices[index].grants {
                 var updated = devices
                 updated[index].grants = status.grants
+                let removed = Set(devices[index].grants).subtracting(status.grants)
+                if !removed.isDisjoint(with: ["sessions","resume","chat"]) {
+                    changeRules(for: device) { $0.revoked(removed, client: device.client) }
+                }
                 save(updated)
                 reviewGeneration[device.client, default: 0] += 1
                 reviewItems[device.id] = reviewItems[device.id]?.filter {

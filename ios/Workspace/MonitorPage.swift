@@ -43,9 +43,10 @@ struct MonitorPage: View {
                         }
                         if let host = fleet.host, fleet.online[host.id]?.grants.contains("chat") == true {
                             Button("请助手分析", systemImage: "bubble.left.and.text.bubble.right") {
+                                let plan = fleet.approval(for: host, action: "chat", mode: mode, fallback: automaticChat)
                                 reviewing = DiagnosticRequest(host: host, request: Submission(
                                     thread: UUID().uuidString.lowercased(), prompt: sample.summary(status),
-                                    ref: nil, mode: mode, automatic: automaticChat ? ["chat"] : []))
+                                    ref: nil, mode: plan.mode, automatic: plan.automatic))
                             }.disabled(failure != nil)
                         }
                     } footer: {
