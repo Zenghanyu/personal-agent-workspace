@@ -1,0 +1,160 @@
+import CryptoKit
+import Foundation
+
+struct Delivery: Identifiable, Decodable, Hashable, Sendable {
+    let id, name, sha256: String
+    let size: Int64
+    let modified: TimeInterval
+
+    var byteLabel: String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
+
+    func validate() throws {
+        func digest(_ value: String) -> Bool {
+            value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        }
+        guard digest(id), digest(sha256), size >= 0, modified.isFinite,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !name.hasPrefix("."), name.utf8.count <= 240,
+              name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:"))) == nil
+        else { throw NodeError.reply }
+    }
+}
+
+extension Node {
+    func deliveries() async throws -> [Delivery] {
+        let files: [Delivery] = try await get("files")
+        guard Set(files.map(\.id)).count == files.count else { throw NodeError.reply }
+        try files.forEach { try $0.validate() }
+        return files
+    }
+
+    func chunk(_ file: Delivery, offset: Int64, length: Int) async throws -> Data {
+        try file.validate()
+        let request = request("files/" + file.id, query: [
+            URLQueryItem(name: "offset", value: String(offset)),
+            URLQueryItem(name: "length", value: String(length))
+        ])
+        let bytes = try await execute(request)
+        guard bytes.count == length else { throw NodeError.integrity }
+        return bytes
+    }
+}
+
+actor Downloads {
+    static let shared = Downloads()
+    static let chunkSize = 1_048_576
+    private var inFlight = Set<URL>()
+    private let cache: URL
+    private let manager = FileManager.default
+
+    init(cache: URL = URL.cachesDirectory.appending(path: "WorkspaceDownloads", directoryHint: .isDirectory)) {
+        self.cache = cache
+    }
+
+    private func root(_ device: Device) -> URL {
+        let label = SHA256.hash(data: Data(device.credential.account.utf8)).map { String(format: "%02x", $0) }.joined()
+        return cache.appending(path: label, directoryHint: .isDirectory)
+    }
+
+    func clear(_ device: Device) {
+        try? manager.removeItem(at: root(device))
+    }
+
+    private func directory(_ file: Delivery, device: Device) -> URL {
+        root(device).appending(path: file.sha256, directoryHint: .isDirectory)
+    }
+
+    func partialSize(_ file: Delivery, device: Device) throws -> Int64 {
+        try file.validate()
+        let part = directory(file, device: device).appending(path: ".partial")
+        return Int64((try? part.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    }
+
+    static func checksum(_ url: URL) throws -> String {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        var hash = SHA256()
+        while let bytes = try input.read(upToCount: chunkSize), !bytes.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: bytes)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func fetch(_ file: Delivery, device: Device, progress: @Sendable (Int64) async -> Void) async throws -> URL {
+        try file.validate()
+        guard device.grants.contains("files") else { throw NodeError.forbidden }
+        let directory = directory(file, device: device)
+        guard inFlight.insert(directory).inserted else { throw TransferError.inProgress }
+        defer { inFlight.remove(directory) }
+        let node = try Node(device)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                    attributes: [.protectionKey: FileProtectionType.complete])
+        let destination = directory.appending(path: file.name, directoryHint: .notDirectory)
+        let payload = directory.appending(path: ".payload")
+        let partial = directory.appending(path: ".partial")
+
+        if manager.fileExists(atPath: payload.path) {
+            if try Self.checksum(payload) == file.sha256,
+               try payload.resourceValues(forKeys: [.fileSizeKey]).fileSize == Int(exactly: file.size) {
+                try materialize(payload, as: destination)
+                await progress(file.size)
+                return destination
+            }
+            try manager.removeItem(at: payload)
+        }
+        if !manager.fileExists(atPath: partial.path) {
+            try Data().write(to: partial, options: [.withoutOverwriting, .completeFileProtection])
+        }
+
+        let output = try FileHandle(forWritingTo: partial)
+        defer { try? output.close() }
+        var offset = Int64(try output.seekToEnd())
+        if offset > file.size {
+            try output.truncate(atOffset: 0)
+            offset = 0
+        }
+        await progress(offset)
+        while offset < file.size {
+            try Task.checkCancellation()
+            let count = Int(min(Int64(Self.chunkSize), file.size - offset))
+            let bytes = try await node.chunk(file, offset: offset, length: count)
+            try Task.checkCancellation()
+            try output.write(contentsOf: bytes)
+            offset += Int64(count)
+            await progress(offset)
+        }
+        try output.synchronize()
+        try output.close()
+        try Task.checkCancellation()
+        guard try Self.checksum(partial) == file.sha256 else {
+            try? manager.removeItem(at: partial)
+            throw NodeError.integrity
+        }
+        try manager.moveItem(at: partial, to: payload)
+        try materialize(payload, as: destination)
+        return destination
+    }
+
+    private func materialize(_ source: URL, as destination: URL) throws {
+        // Give Quick Look the original file extension without duplicating the file data.
+        if manager.fileExists(atPath: destination.path) {
+            try manager.removeItem(at: destination)
+        }
+        try manager.linkItem(at: source, to: destination)
+    }
+}
+
+enum TransferError: LocalizedError {
+    case inProgress
+    var errorDescription: String? { "同一份文件正在传输，请稍后再试。" }
+
+    static func explain(_ error: Error) -> String {
+        switch error {
+        case NodeError.response(404, _), NodeError.response(409, "file_changed"):
+            "文件已更新或移除。请返回并刷新列表。"
+        case NodeError.offline: "连接已中断。网络恢复后可继续传输。"
+        default: error.localizedDescription
+        }
+    }
+}

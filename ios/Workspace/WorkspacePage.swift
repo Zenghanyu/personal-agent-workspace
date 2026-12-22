@@ -60,6 +60,11 @@ struct DeviceTools: View {
 
     var body: some View {
         Section("远程工作") {
+            if grants.contains("files") {
+                NavigationLink { DeliveryPage(device: device) } label: {
+                    Label("成果文件", systemImage: "tray.full")
+                }
+            }
             if grants.contains("terminal") {
                 NavigationLink { ShellList(device: device) } label: {
                     Label("终端", systemImage: "terminal.fill")

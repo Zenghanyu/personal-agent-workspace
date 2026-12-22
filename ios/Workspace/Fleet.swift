@@ -70,6 +70,7 @@ final class Fleet: ObservableObject {
         }
         try device.credential.remove()
         Node.forgetConnections(to: device.address)
+        await Downloads.shared.clear(device)
         save(devices.filter { $0.id != device.id })
         online.removeValue(forKey: device.id)
         errors.removeValue(forKey: device.id)
@@ -101,6 +102,9 @@ final class Fleet: ObservableObject {
                 updated[index].grants = status.grants
                 save(updated)
             }
+            if !status.grants.contains("files") && device.grants.contains("files") {
+                await Downloads.shared.clear(device)
+            }
             if status.grants.contains("sessions") {
                 let list: SessionCatalog? = try? await node.get("sessions")
                 guard devices.contains(where: { $0.client == device.client }) else { return }
@@ -115,6 +119,7 @@ final class Fleet: ObservableObject {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
             online.removeValue(forKey: device.id)
             errors[device.id] = error.localizedDescription
+            if case NodeError.unauthorized = error { await Downloads.shared.clear(device) }
         }
     }
 

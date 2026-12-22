@@ -11,7 +11,10 @@
 		0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C47A07945D756E852EE17C0 /* Work.swift */; };
 		0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */; };
 		0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D38FF7BADECCBE0936BE32D /* PairDevice.swift */; };
+		0F1A905D847B0ED1F6679392 /* DeliveryPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 376063CF606BF92C21786CEE /* DeliveryPage.swift */; };
+		5C692334F091112343F5898E /* Delivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1667AAECF0A553FA67CB68D /* Delivery.swift */; };
 		5F8BC4F90C3D5AB3A69B58BE /* TerminalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1EEDB93FC994148562DAB2 /* TerminalSurface.swift */; };
+		7EEE9695F795859DB9542353 /* DeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BADC20C7ADAE8A5C7A55516 /* DeliveryTests.swift */; };
 		82672D36BDE2792CF7B23F1F /* Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528305C5185303D49C93205E /* Shell.swift */; };
 		8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6E4240D9A427CA664F05E1 /* Fleet.swift */; };
 		98A965D22B33AD8F93F9C464 /* HostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBF950D5B2A3555EE7A30CD /* HostTests.swift */; };
@@ -49,11 +52,13 @@
 		0C445106A67D5462D5F021F4 /* PairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairTests.swift; sourceTree = "<group>"; };
 		1CA61207D6A9531D857F64FF /* Workspace.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Workspace.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		20C6DEE2BF48341A6F7BBD7B /* ShellPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellPages.swift; sourceTree = "<group>"; };
+		376063CF606BF92C21786CEE /* DeliveryPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryPage.swift; sourceTree = "<group>"; };
 		528305C5185303D49C93205E /* Shell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell.swift; sourceTree = "<group>"; };
 		558649DBA03CC2164742AFFC /* WorkspacePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspacePage.swift; sourceTree = "<group>"; };
 		57769EA75070E55EC81C1632 /* WorkspaceTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5C1EEDB93FC994148562DAB2 /* TerminalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSurface.swift; sourceTree = "<group>"; };
 		696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceApp.swift; sourceTree = "<group>"; };
+		6BADC20C7ADAE8A5C7A55516 /* DeliveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryTests.swift; sourceTree = "<group>"; };
 		6C47A07945D756E852EE17C0 /* Work.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Work.swift; sourceTree = "<group>"; };
 		6FBF950D5B2A3555EE7A30CD /* HostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostTests.swift; sourceTree = "<group>"; };
 		77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gateway.swift; sourceTree = "<group>"; };
@@ -63,6 +68,7 @@
 		9577C5701A3BD530EBA02205 /* Node.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Node.swift; sourceTree = "<group>"; };
 		98551F1FD4B60B9E1A43DD81 /* TerminalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTests.swift; sourceTree = "<group>"; };
 		A382F204445EFF4B6A6D266A /* SwiftTerm-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SwiftTerm-LICENSE.txt"; sourceTree = "<group>"; };
+		D1667AAECF0A553FA67CB68D /* Delivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Delivery.swift; sourceTree = "<group>"; };
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB6E4240D9A427CA664F05E1 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -100,6 +106,7 @@
 		D2C757ED7957268495615E3B /* WorkspaceTests */ = {
 			isa = PBXGroup;
 			children = (
+				6BADC20C7ADAE8A5C7A55516 /* DeliveryTests.swift */,
 				6FBF950D5B2A3555EE7A30CD /* HostTests.swift */,
 				0C445106A67D5462D5F021F4 /* PairTests.swift */,
 				98551F1FD4B60B9E1A43DD81 /* TerminalTests.swift */,
@@ -112,6 +119,8 @@
 			children = (
 				846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */,
 				0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */,
+				D1667AAECF0A553FA67CB68D /* Delivery.swift */,
+				376063CF606BF92C21786CEE /* DeliveryPage.swift */,
 				FB6E4240D9A427CA664F05E1 /* Fleet.swift */,
 				77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */,
 				9577C5701A3BD530EBA02205 /* Node.swift */,
@@ -250,6 +259,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				7EEE9695F795859DB9542353 /* DeliveryTests.swift in Sources */,
 				98A965D22B33AD8F93F9C464 /* HostTests.swift in Sources */,
 				E840D5AA977EA6204B6EC0CE /* PairTests.swift in Sources */,
 				DD3EC321457A584E1DC5E195 /* TerminalTests.swift in Sources */,
@@ -270,6 +280,8 @@
 			files = (
 				0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */,
 				E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */,
+				5C692334F091112343F5898E /* Delivery.swift in Sources */,
+				0F1A905D847B0ED1F6679392 /* DeliveryPage.swift in Sources */,
 				8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */,
 				E04503637A0424FC76CCA942 /* Gateway.swift in Sources */,
 				01A32B8982F78C91BB938FE0 /* Node.swift in Sources */,

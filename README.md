@@ -15,10 +15,12 @@
 - [产品需求](docs/product-requirements.md)
 - [架构与开发路线](docs/architecture.md)
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
+- [私网与 Clash TUN 共存](docs/networking.md)
+- [文件交付、预览与断点续传](docs/deliveries.md)
 
 ## 开发预览
 
-当前版本支持一次性配对、设备状态、助手对话、任务确认与取消、会话发现和交互式终端。Ruby 负责路由和权限模式，FastAPI 负责节点接口与任务持久化，iOS 使用 SwiftUI 和 SwiftTerm。当前为开发预览版，屏幕观看、网页预览和成果传输仍待开发。
+开发预览版支持一次性配对、设备状态、助手对话、任务确认与取消、会话发现、交互式终端和指定目录的文件下载。Ruby 负责路由和权限模式，FastAPI 负责节点接口与任务持久化，iOS 使用 SwiftUI 和 SwiftTerm。已安装版本的验收范围见实机联调清单。
 
 ### iPhone 客户端
 
