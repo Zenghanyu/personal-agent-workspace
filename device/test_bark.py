@@ -14,7 +14,9 @@ from fastapi.testclient import TestClient
 from device.api import create_app
 from device.bark import DESTINATION, Bark, configure, fingerprint, load_secret, url_for
 from device.config import Settings
+from device.plans import Pulse, pairing
 from device.reviews import Prompt
+from device.test_plans import graph
 
 
 class BarkTests(unittest.TestCase):
@@ -87,6 +89,184 @@ class BarkTests(unittest.TestCase):
 
     def preference(self, mode, auth=None):
         return self.api.post(self.base + "/results", json={"mode": mode}, headers=auth or self.auth)
+
+    def plans(self, mode, auth=None):
+        return self.api.post(self.base + "/plans", json={"mode": mode}, headers=auth or self.auth)
+
+    def start_plan(self, owner=None, auth=None):
+        owner = owner or self.owner
+        plan, tokens = graph([pairing(self.settings, owner)] * 2, [[], [0]])
+        plan["title"] = "private plan"
+        self.api.post("/api/plans", json=plan, headers=auth or self.auth).raise_for_status()
+        board = self.app.state.board
+        key = plan["id"]
+        board.control(owner, key, "start")
+
+        def pulse(index, state="ready", attempt=1):
+            step = plan["steps"][index]
+            report = Pulse(
+                plan=key,
+                step=step["id"],
+                target=step["target"],
+                lane=step["lane"],
+                tool=step["tool"],
+                attempt=attempt,
+                state=state,
+            )
+            return board.pulse(tokens[index], report).order
+
+        pulse(1)
+        self.assertEqual(pulse(0), "start")
+        return key, pulse
+
+    def test_plan_alert_for_failure_without_job_and_retry_uses_new_occurrence(self):
+        self.settings.role = "host"
+        self.bind()
+        self.assertEqual(self.status()["planMode"], "off")
+        self.plans("important").raise_for_status()
+        self.assertEqual(self.status()["resultMode"], "off")
+        key, pulse = self.start_plan()
+        board = self.app.state.board
+        pulse(0, "failed")
+        plan = board.listing(self.owner, key)
+        first = plan["notice"]
+        self.assertEqual(plan["phase"], "attention")
+        self.assertIsNone(plan["steps"][0]["job"])
+        self.assertTrue(plan["steps"][1]["blocked"])
+        self.assertEqual(board.listing(self.owner, key)["notice"], first)
+        self.assertIsNone(self.relay.next_alert())
+        seen = {"items": [{"kind": "plan", "id": first}]}
+        self.api.post(self.base + "/seen", headers=self.auth, json=seen).raise_for_status()
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            self.assertIsNone(self.relay.next_alert())
+        retry = board.control(self.owner, key, "retry", plan["steps"][0]["id"], 1)
+        self.assertIsNone(retry["notice"])
+        self.assertEqual(pulse(0, attempt=2), "start")
+        pulse(0, "failed", attempt=2)
+        latest = board.listing(self.owner, key)["notice"]
+        self.assertNotEqual(first, latest)
+        self.api.post(self.base + "/seen", headers=self.auth, json=seen).raise_for_status()
+        self.plans("important").raise_for_status()
+        resumed = create_app(self.home, self.settings).state.push
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            alert = resumed.next_alert()
+            self.assertEqual((alert.kind, alert.phase, alert.item), ("plan", "attention", latest))
+            self.assertEqual(alert.route, f"workspace.{self.owner}.plan.{key}")
+            self.assertEqual(asyncio.run(self.service.send(None, alert)), "sent")
+            args = self.outbound.await_args.args
+            self.assertIn("协作需要处理", args[2])
+            self.assertEqual(args[4], f"paw-workspace://plan/{key}/{fingerprint(alert.route)}")
+            for value in ("private", self.owner, latest, "OpenClaw", "failed"):
+                self.assertNotIn(value, str(args[2:]))
+            resumed.finish(alert, "sent")
+            self.assertIsNone(resumed.next_alert())
+
+    def test_plan_completion_subscriptions_cancel_and_other_phone(self):
+        self.settings.role = "host"
+        self.bind()
+        board = self.app.state.board
+
+        def complete():
+            key, pulse = self.start_plan()
+            pulse(0, "completed")
+            self.assertEqual(pulse(1), "start")
+            pulse(1, "completed")
+            return key
+
+        complete()
+        self.plans("important").raise_for_status()
+        complete()
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            self.assertIsNone(self.relay.next_alert())
+        self.plans("all").raise_for_status()
+        key, pulse = self.start_plan()
+        pulse(0, "failed")
+        self.assertIsNone(board.control(self.owner, key, "cancel")["notice"])
+        stranger, headers = self.pair(["chat"])
+        _, report = self.start_plan(stranger, headers)
+        report(0, "failed")
+        final = complete()
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            alert = self.relay.next_alert()
+            self.assertEqual((alert.phase, alert.destination), ("completed", final))
+            self.assertIsNone(self.relay.next_alert())
+        self.plans("off").raise_for_status()
+        complete()
+        with patch("device.push.time.time", return_value=time.time() + 60):
+            self.assertIsNone(self.relay.next_alert())
+
+    def test_plan_expiry_without_task_is_not_replayed_after_long_shutdown(self):
+        self.settings.role = "host"
+        self.bind()
+        self.plans("important").raise_for_status()
+        board = self.app.state.board
+        key, _ = self.start_plan()
+        expires = board.listing(self.owner, key)["expires"]
+        with patch("device.push.time.time", return_value=expires + 12):
+            board.prune()
+            alert = self.relay.next_alert()
+            self.assertEqual((alert.phase, alert.destination), ("expired", key))
+            self.assertEqual(alert.expires, expires + 300)
+        second, _ = self.start_plan()
+        late = board.listing(self.owner, second)["expires"] + 360
+        with patch("device.push.time.time", return_value=late):
+            board.prune()
+            self.assertIsNone(self.relay.next_alert())
+
+    def test_plan_subscription_requires_host_chat_and_fresh_binding(self):
+        self.bind()
+        self.assertIsNone(self.status()["planMode"])
+        self.assertEqual(self.plans("all").status_code, 403)
+        self.settings.role = "host"
+        self.plans("all").raise_for_status()
+        self.assertEqual(self.status()["planMode"], "all")
+        self.store.set_grants(self.owner, ["review", "chat", "sessions"])
+        self.assertEqual(self.status()["planMode"], "off")
+        self.plans("important").raise_for_status()
+        with patch("device.bark.time.time", return_value=time.time() + 45):
+            self.bind()
+        self.assertEqual(self.status()["planMode"], "off")
+        self.plans("all").raise_for_status()
+        self.store.set_grants(self.owner, ["review"])
+        self.assertEqual(self.plans("important").status_code, 403)
+        self.assertIsNone(self.status()["planMode"])
+        self.store.revoke(self.owner)
+        with self.store.db() as db:
+            self.assertFalse(db.execute("SELECT * FROM bark_plans").fetchall())
+
+    def test_plan_cancellation_after_claim_closes_delivery(self):
+        self.settings.role = "host"
+        self.bind()
+        self.plans("all").raise_for_status()
+        key, pulse = self.start_plan()
+        pulse(0, "failed")
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            alert = self.relay.next_alert()
+            self.assertEqual(alert.phase, "attention")
+            self.app.state.board.control(self.owner, key, "cancel")
+            self.outbound.reset_mock()
+            self.assertEqual(asyncio.run(self.service.send(None, alert)), "closed")
+            self.outbound.assert_not_awaited()
+
+    def test_pending_approval_wins_and_foreground_receipt_stops_leased_plan(self):
+        self.settings.role = "host"
+        self.bind()
+        self.plans("all").raise_for_status()
+        key, pulse = self.start_plan()
+        pulse(0, "failed")
+        review = self.create()
+        with patch("device.push.time.time", return_value=time.time() + 10):
+            first = self.relay.next_alert()
+            self.assertEqual((first.kind, first.item), ("review", review))
+            self.relay.finish(first, "sent")
+            plan = self.relay.next_alert()
+            self.assertEqual((plan.kind, plan.destination), ("plan", key))
+            seen = {"items": [{"kind": "plan", "id": plan.item}]}
+            self.api.post(self.base + "/seen", headers=self.auth, json=seen).raise_for_status()
+            self.outbound.reset_mock()
+            self.assertEqual(asyncio.run(self.service.send(None, plan)), "closed")
+            self.outbound.assert_not_awaited()
+        self.assertIsNone(self.queue.poll(review))
 
     def result(self, state="completed", *, output=None):
         item = str(uuid.uuid4())

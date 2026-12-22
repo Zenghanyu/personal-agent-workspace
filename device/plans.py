@@ -199,6 +199,10 @@ class Board:
             CREATE TABLE IF NOT EXISTS plan_idle(
                 step TEXT PRIMARY KEY, busy INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS plan_notices(
+                plan TEXT PRIMARY KEY,id TEXT NOT NULL UNIQUE,kind TEXT NOT NULL,created REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS recent_plan_notices ON plan_notices(created);
             CREATE TABLE IF NOT EXISTS plan_steps(
                 id TEXT PRIMARY KEY, plan TEXT NOT NULL, ordinal INTEGER NOT NULL,
                 target TEXT NOT NULL, lane TEXT NOT NULL, proof TEXT UNIQUE NOT NULL,
@@ -264,6 +268,46 @@ class Board:
             (plan["owner"], plan["id"]),
         ).fetchone()
 
+    @staticmethod
+    def blocked_steps(rows):
+        blocked = set()
+        for row in rows:
+            if row["state"] in RETRY or any(p in blocked for p in json.loads(row["parents"])):
+                blocked.add(row["id"])
+        return blocked
+
+    @classmethod
+    def stalled(cls, rows):
+        if not any(r["state"] in RETRY for r in rows) or any(r["state"] in ACTIVE for r in rows):
+            return False
+        blocked = cls.blocked_steps(rows)
+        return not any(r["state"] == "ready" and r["id"] not in blocked for r in rows)
+
+    @classmethod
+    def record_notice(cls, db, plan, phase, rows, now, registering):
+        # One opaque occurrence per transition. An acknowledgement from a previous
+        # failure must never hide a later failure of the same retried step.
+        kind = None
+        created = now
+        if phase == "running" and cls.stalled(rows):
+            kind = "attention"
+            if plan["phase"] == "running":
+                created = max(plan["updated"], *(row["updated"] for row in rows))
+        elif phase == "completed":
+            kind = phase
+        elif phase == "expired" and plan["phase"] not in {"draft", "cancelling"}:
+            kind = phase
+            created = min(plan["expires"], plan["created"] + 1800) if registering else plan["expires"]
+        current = db.execute("SELECT kind FROM plan_notices WHERE plan=?", (plan["id"],)).fetchone()
+        if current and current["kind"] == kind:
+            return
+        if current:
+            db.execute("DELETE FROM plan_notices WHERE plan=?", (plan["id"],))
+        if kind:
+            db.execute(
+                "INSERT INTO plan_notices VALUES(?,?,?,?)", (plan["id"], str(uuid.uuid4()), kind, created)
+            )
+
     def advance(self, db, plan):
         key = plan["id"]
         phase = plan["phase"]
@@ -294,6 +338,7 @@ class Board:
             if now >= (self.start_at(db, key) or 0):
                 phase = "running"
         self.phase(db, key, phase)
+        self.record_notice(db, plan, phase, rows, now, registering)
         return phase
 
     def show(self, db, plan):
@@ -306,13 +351,11 @@ class Board:
                 (plan["id"],),
             )
         )
-        blocked = set()
+        blocked = self.blocked_steps(rows)
         tasks = []
         for row in rows:
             parents = json.loads(row["parents"])
             state = row["state"]
-            if state in RETRY or any(p in blocked for p in parents):
-                blocked.add(row["id"])
             tasks.append(
                 dict(
                     id=row["id"],
@@ -331,16 +374,15 @@ class Board:
                     job=job_id(row["id"], row["attempt"]) if row["job_exists"] else None,
                 )
             )
-        if (
-            phase == "running"
-            and blocked
-            and not any(
-                s["state"] in ACTIVE or (s["state"] == "ready" and not s["blocked"]) for s in tasks
-            )
-        ):
+        if phase == "running" and self.stalled(rows):
             phase = "attention"
+        notice = db.execute(
+            "SELECT id FROM plan_notices WHERE plan=? AND kind=? AND created>?",
+            (plan["id"], phase, time.time() - 300),
+        ).fetchone()
         return dict(
             id=plan["id"],
+            notice=notice["id"] if notice else None,
             title=plan["title"],
             phase=phase,
             created=plan["created"],
@@ -565,6 +607,7 @@ class Board:
             db.execute("DELETE FROM plan_schedule WHERE plan NOT IN (SELECT id FROM plans)")
             db.execute("DELETE FROM plan_predecessors WHERE plan NOT IN (SELECT id FROM plans)")
             db.execute("DELETE FROM plan_idle WHERE step NOT IN (SELECT id FROM plan_steps)")
+            db.execute("DELETE FROM plan_notices WHERE plan NOT IN (SELECT id FROM plans)")
 
 
 class Control(Schema):

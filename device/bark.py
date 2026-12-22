@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .access import authenticated, capabilities
 
 router = APIRouter(prefix="/api/notifications/bark")
+MEMBER = Depends(authenticated)
 DESTINATION = "https://api.day.app/push"
 GRANTS = {"review", "chat", "resume"}
 LIFETIME = 30 * 86400
@@ -73,7 +74,7 @@ class Verification(BaseModel):
 
 class SeenItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["review", "job", "result"]
+    kind: Literal["review", "job", "result", "plan"]
     id: UUID
 
 
@@ -92,7 +93,7 @@ def fingerprint(value):
 
 
 def url_for(alert):
-    return f"paw-workspace://{alert.kind}/{alert.item}/{fingerprint(alert.route)}"
+    return f"paw-workspace://{alert.kind}/{alert.destination}/{fingerprint(alert.route)}"
 
 
 class Bark:
@@ -110,6 +111,16 @@ class Bark:
                 CREATE TABLE IF NOT EXISTS bark_results(
                     owner TEXT PRIMARY KEY, mode TEXT NOT NULL, since REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS bark_plans(
+                    owner TEXT PRIMARY KEY, mode TEXT NOT NULL, since REAL NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS bark_plans_cleanup AFTER DELETE ON push_targets BEGIN
+                    DELETE FROM bark_plans WHERE owner=OLD.owner;
+                END;
+                CREATE TRIGGER IF NOT EXISTS bark_plans_permissions AFTER UPDATE OF grants ON clients
+                WHEN OLD.grants!=NEW.grants BEGIN
+                    DELETE FROM bark_plans WHERE owner=NEW.id;
+                END;
                 CREATE TRIGGER IF NOT EXISTS bark_results_cleanup AFTER DELETE ON push_targets BEGIN
                     DELETE FROM bark_results WHERE owner=OLD.owner;
                 END;
@@ -127,6 +138,8 @@ class Bark:
                     DELETE FROM bark_pending WHERE owner=NEW.id;
                 END;
             """)
+            if not self.coordinates:
+                db.execute("DELETE FROM bark_plans")
             if not self.secret:
                 db.execute("DELETE FROM bark_pending")
                 db.execute("DELETE FROM push_targets WHERE environment='bark'")
@@ -144,14 +157,20 @@ class Bark:
         ):
             raise HTTPException(403, "not_granted")
 
+    @property
+    def coordinates(self):
+        return self.settings.role == "host" and bool(self.settings.gateway)
+
     def status(self, client):
         if not self.secret or not GRANTS.intersection(client["grants"]):
             return {}
         now = time.time()
         with self.db() as db:
             row = db.execute(
-                """SELECT expires,paused_until,COALESCE(b.mode,'off') AS mode FROM push_targets t
+                """SELECT expires,paused_until,COALESCE(b.mode,'off') AS mode,
+                          COALESCE(p.mode,'off') AS plans FROM push_targets t
                    LEFT JOIN bark_results b ON b.owner=t.owner
+                   LEFT JOIN bark_plans p ON p.owner=t.owner
                    WHERE t.owner=? AND environment='bark' AND expires>?""",
                 (client["id"], now),
             ).fetchone()
@@ -167,6 +186,9 @@ class Bark:
                 "pending": dict(pending) if pending else None,
                 "resultMode": row["mode"]
                 if row and {"chat", "resume"}.intersection(client["grants"])
+                else None,
+                "planMode": row["plans"]
+                if row and self.coordinates and "chat" in client["grants"]
                 else None,
             }
         }
@@ -239,8 +261,10 @@ class Bark:
             db.execute("DELETE FROM bark_pending WHERE owner=?", (owner,))
             db.execute("DELETE FROM push_targets WHERE owner=? AND environment='bark'", (owner,))
 
-    def results(self, client, mode):
+    def results(self, client, mode, *, plans=False):
         owner = client["id"]
+        table = "bark_plans" if plans else "bark_results"
+        required = {"chat"} if plans else {"chat", "resume"}
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self.check(db, client)
@@ -250,16 +274,18 @@ class Bark:
                 (owner, now),
             ).fetchone():
                 raise HTTPException(409, "bark_not_bound")
+            if plans and not self.coordinates:
+                raise HTTPException(403, "coordinator_disabled")
             if mode == "off":
-                db.execute("DELETE FROM bark_results WHERE owner=?", (owner,))
+                db.execute(f"DELETE FROM {table} WHERE owner=?", (owner,))
             else:
                 row = db.execute("SELECT grants FROM clients WHERE id=?", (owner,)).fetchone()
-                if not {"chat", "resume"}.intersection(
+                if not required.intersection(
                     json.loads(row["grants"]), client["grants"], capabilities(self.settings)
                 ):
                     raise HTTPException(403, "not_granted")
                 db.execute(
-                    """INSERT INTO bark_results VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET
+                    f"""INSERT INTO {table} VALUES(?,?,?) ON CONFLICT(owner) DO UPDATE SET
                        mode=excluded.mode,since=excluded.since WHERE mode!=excluded.mode""",
                     (owner, mode, now),
                 )
@@ -283,6 +309,12 @@ class Bark:
                 if item.kind == "review":
                     row = db.execute(
                         "SELECT expires,grant_name FROM reviews WHERE owner=? AND id=? AND state='pending'",
+                        (owner, identifier),
+                    ).fetchone()
+                elif item.kind == "plan":
+                    row = db.execute(
+                        """SELECT e.created+300,'chat' FROM plan_notices e JOIN plans p ON p.id=e.plan
+                           WHERE p.owner=? AND e.id=?""",
                         (owner, identifier),
                     ).fetchone()
                 elif item.kind == "result":
@@ -349,11 +381,41 @@ class Bark:
             await asyncio.to_thread(self.cancel, client["id"], ticket["ticket"])
             raise
 
+    def current_plan(self, alert):
+        if not self.coordinates:
+            return False
+        now = time.time()
+        with self.db() as db:
+            row = db.execute(
+                """SELECT c.grants FROM plan_notices e JOIN plans p ON p.id=e.plan
+                   JOIN bark_plans r ON r.owner=p.owner JOIN clients c ON c.id=r.owner
+                   JOIN push_targets t ON t.owner=c.id JOIN push_attempts a ON a.owner=c.id
+                   WHERE e.id=? AND e.plan=? AND e.kind=? AND p.owner=? AND c.revoked IS NULL
+                     AND t.environment='bark' AND t.token=? AND t.expires>? AND t.paused_until<=?
+                     AND a.kind='plan' AND a.item=e.id AND a.attempts=? AND a.next_try!=a.expires
+                     AND e.created>=r.since AND (r.mode='all' OR e.kind!='completed')
+                     AND (e.kind!='attention' OR p.expires>?)""",
+                (
+                    alert.item,
+                    alert.plan,
+                    alert.phase,
+                    alert.owner,
+                    alert.token,
+                    now,
+                    now,
+                    alert.attempts,
+                    now,
+                ),
+            ).fetchone()
+        return bool(row and "chat" in json.loads(row["grants"]))
+
     async def send(self, http, alert):
         if alert.expires <= time.time():
             return "closed"
         if not self.secret:
             return "unregistered"
+        if alert.kind == "plan" and not await asyncio.to_thread(self.current_plan, alert):
+            return "closed"
         try:
             key = self.secret.decrypt(alert.token.encode()).decode("ascii")
         except (InvalidToken, UnicodeError):
@@ -365,39 +427,51 @@ class Bark:
         if alert.kind == "result":
             title = "Workspace · 任务有新结果"
             body = "点按打开助手，查看任务详情。"
+        if alert.kind == "plan":
+            title = {
+                "attention": "Workspace · 协作需要处理",
+                "expired": "Workspace · 协作已到期",
+                "completed": "Workspace · 协作已完成",
+            }[alert.phase]
+            body = "点按查看协作进度。"
         return await self.post(
             http,
             key,
             title,
             body,
             url_for(alert),
-            fingerprint(alert.route),
+            fingerprint(alert.route + "." + alert.item if alert.kind == "plan" else alert.route),
             ttl=max(1, min(CODE_TTL, int(alert.expires - time.time()))),
         )
 
 
 @router.post("/start")
-async def start(body: BindRequest, request: Request, client=Depends(authenticated)):
+async def start(body: BindRequest, request: Request, client=MEMBER):
     return await request.app.state.push.bark.challenge(client, body.key)
 
 
 @router.post("/confirm")
-def confirm(body: Verification, request: Request, client=Depends(authenticated)):
+def confirm(body: Verification, request: Request, client=MEMBER):
     return request.app.state.push.confirm_bark(client, body)
 
 
 @router.post("/seen")
-def seen(body: Seen, request: Request, client=Depends(authenticated)):
+def seen(body: Seen, request: Request, client=MEMBER):
     request.app.state.push.bark.seen(client, body.items)
     return {"recorded": True}
 
 
 @router.post("/results")
-def results(body: ResultPreference, request: Request, client=Depends(authenticated)):
+def results(body: ResultPreference, request: Request, client=MEMBER):
     return request.app.state.push.bark.results(client, body.mode)
 
 
+@router.post("/plans")
+def plans(body: ResultPreference, request: Request, client=MEMBER):
+    return request.app.state.push.bark.results(client, body.mode, plans=True)
+
+
 @router.delete("", status_code=204)
-def disable(request: Request, client=Depends(authenticated)):
+def disable(request: Request, client=MEMBER):
     request.app.state.push.bark.disable(client["id"])
     return Response(status_code=204)

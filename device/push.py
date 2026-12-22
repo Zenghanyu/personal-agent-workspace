@@ -56,10 +56,17 @@ class Alert:
     token: str
     attempts: int
     transport: str = "apns"
+    plan: str | None = None
+    phase: str | None = None
+
+    @property
+    def destination(self):
+        # Delivery and suppression use the occurrence ID, taps reopen the stable plan.
+        return self.plan or self.item
 
     @property
     def route(self):
-        return f"workspace.{self.owner}.{self.kind}.{self.item}"
+        return f"workspace.{self.owner}.{self.kind}.{self.destination}"
 
     def payload(self):
         title = "助手有问题想问你" if self.question else "助手需要你的授权"
@@ -284,19 +291,27 @@ class PushRelay:
             rows = db.execute(
                 """WITH pending AS (
                        SELECT owner,id,'review' AS category,kind='question' AS question,created,expires,
-                              grant_name,project,job FROM reviews
+                              grant_name,project,job,NULL AS plan,NULL AS phase FROM reviews
                        WHERE state='pending' AND expires>? AND heartbeat>=?
                        UNION ALL
-                       SELECT owner,id,'job',0,created,created+300,action,project,NULL
+                       SELECT owner,id,'job',0,created,created+300,action,project,NULL,NULL,NULL
                            FROM jobs WHERE state='waiting' AND created>?
                        UNION ALL
-                       SELECT j.owner,j.id,'result',0,j.updated,j.updated+300,j.action,j.project,NULL
+                       SELECT j.owner,j.id,'result',0,j.updated,j.updated+300,j.action,j.project,NULL,NULL,NULL
                            FROM bark_results r JOIN jobs j ON j.owner=r.owner
                            LEFT JOIN job_outputs o ON o.owner=j.owner AND o.item=j.id
                            WHERE j.updated>=r.since AND j.updated>?
                              AND j.state IN ('completed','failed','interrupted')
                              AND (r.mode='all' OR (r.mode='important' AND
                                  (j.state!='completed' OR o.state IN ('ready','partial','unavailable'))))
+                       UNION ALL
+                       SELECT b.owner,e.id,'plan',0,e.created,e.created+300,'chat',NULL,NULL,e.plan,e.kind
+                           FROM plan_notices e JOIN plans b ON b.id=e.plan
+                           JOIN bark_plans r ON r.owner=b.owner
+                           WHERE e.created>=r.since AND e.created>?
+                             AND (r.mode='all' OR (r.mode='important' AND e.kind!='completed'))
+                             AND ((e.kind='attention' AND b.phase='running' AND b.expires>?)
+                                  OR (e.kind=b.phase AND b.phase IN ('completed','expired')))
                    )
                    SELECT p.*,t.token,t.environment,c.grants,COALESCE(a.attempts,0) AS attempts
                    FROM pending p JOIN push_targets t ON p.owner=t.owner
@@ -304,8 +319,8 @@ class PushRelay:
                    LEFT JOIN push_attempts a ON a.owner=p.owner AND a.kind=p.category AND a.item=p.id
                    WHERE c.revoked IS NULL AND t.expires>? AND t.paused_until<=? AND p.created>=t.since
                          AND (a.item IS NULL OR (a.attempts<4 AND a.next_try<=?))
-                   ORDER BY p.category='result',p.expires""",
-                (now, now - LEASE, now - 300, now - 300, now, now, now),
+                   ORDER BY p.category IN ('result','plan'),p.expires""",
+                (now, now - LEASE, now - 300, now - 300, now - 300, now, now, now, now),
             )
             for row in rows:
                 bark = row["environment"] == "bark"
@@ -316,7 +331,9 @@ class PushRelay:
                         row["grant_name"] == "resume" and row["project"] not in self.settings.projects
                     ):
                         continue
-                if bark and now - row["created"] < (8 if row["category"] == "result" else 4):
+                if row["category"] == "plan" and (not bark or not self.bark.coordinates):
+                    continue
+                if bark and now - row["created"] < (8 if row["category"] in {"result", "plan"} else 4):
                     continue
                 if row["category"] == "review":
                     if not self.reviews.authorized(
@@ -336,6 +353,8 @@ class PushRelay:
                     row["token"],
                     row["attempts"] + 1,
                     "bark" if bark else "apns",
+                    row["plan"],
+                    row["phase"],
                 )
                 # A short lease lets a restarted process retry a send interrupted mid-flight.
                 db.execute(
