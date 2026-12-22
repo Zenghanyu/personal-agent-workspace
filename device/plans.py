@@ -52,9 +52,12 @@ class Step(Schema):
     project: str | None = Field(default=None, min_length=1, max_length=255)
     lane: Hash
     after: list[ID] = Field(default_factory=list, max_length=MAX_STEPS - 1)
+    waitForIdle: StrictBool = False
 
     @model_validator(mode="after")
     def valid(self):
+        if self.waitForIdle and self.tool == "OpenClaw":
+            raise ValueError("Only project sessions can wait for idle")
         if (self.tool == "OpenClaw") != (self.project is None):
             raise ValueError("Expected project for a coding tool")
         if self.project and not self.project.isprintable():
@@ -67,9 +70,10 @@ class Step(Schema):
 class Plan(Schema):
     id: ID
     title: str = Field(min_length=1, max_length=80)
-    steps: list[Step] = Field(min_length=2, max_length=MAX_STEPS)
+    steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
     hours: StrictInt = Field(default=6, ge=1, le=24)
     startAt: StrictInt | None = Field(default=None, gt=0, lt=2**53)
+    afterPlan: ID | None = None
 
     @field_validator("title")
     @classmethod
@@ -80,6 +84,10 @@ class Plan(Schema):
 
     @model_validator(mode="after")
     def check(self):
+        if self.afterPlan == self.id:
+            raise ValueError("A plan cannot depend on itself")
+        if len(self.steps) == 1 and not (self.startAt or self.afterPlan or self.steps[0].waitForIdle):
+            raise ValueError("A single step needs a trigger")
         # Steps are in topological order. Parallel writers may not share an execution session.
         seen = {}
         lanes = {}
@@ -112,6 +120,8 @@ class Pulse(Schema):
     ]
     issue: str | None = Field(default=None, max_length=80)
     hasJob: StrictBool = False
+    idleReady: StrictBool | None = None
+    afterPlan: ID | None = None
 
 
 class Decision(Schema):
@@ -183,6 +193,12 @@ class Board:
             CREATE TABLE IF NOT EXISTS plan_schedule(
                 plan TEXT PRIMARY KEY, start_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS plan_predecessors(
+                plan TEXT PRIMARY KEY, previous TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS plan_idle(
+                step TEXT PRIMARY KEY, busy INTEGER NOT NULL DEFAULT 0
+            );
             CREATE TABLE IF NOT EXISTS plan_steps(
                 id TEXT PRIMARY KEY, plan TEXT NOT NULL, ordinal INTEGER NOT NULL,
                 target TEXT NOT NULL, lane TEXT NOT NULL, proof TEXT UNIQUE NOT NULL,
@@ -239,12 +255,27 @@ class Board:
         row = db.execute("SELECT start_at FROM plan_schedule WHERE plan=?", (key,)).fetchone()
         return row[0] if row else None
 
+    @staticmethod
+    def predecessor(db, plan):
+        # Always join against the same pairing. A missing parent must not open the gate.
+        return db.execute(
+            """SELECT link.previous, p.title, p.phase, p.expires FROM plan_predecessors link
+               LEFT JOIN plans p ON p.id=link.previous AND p.owner=? WHERE link.plan=?""",
+            (plan["owner"], plan["id"]),
+        ).fetchone()
+
     def advance(self, db, plan):
         key = plan["id"]
         phase = plan["phase"]
         if phase in CLOSED:
             return phase
         now = time.time()
+        parent = self.predecessor(db, plan)
+        waiting = parent is not None and parent["phase"] != "completed"
+        if waiting and (
+            parent["phase"] in {None, "cancelled", "cancelling", "expired"} or parent["expires"] <= now
+        ):
+            phase = "cancelling"
         if not self.enabled or not self.has_chat(db, plan["owner"]):
             phase = "cancelling"
         rows = self.rows(db, key)
@@ -259,7 +290,7 @@ class Board:
                 phase = "cancelled"
         elif states == {"completed"}:
             phase = "completed"
-        elif phase == "linking" and "pending" not in states:
+        elif phase == "linking" and "pending" not in states and not waiting:
             if now >= (self.start_at(db, key) or 0):
                 phase = "running"
         self.phase(db, key, phase)
@@ -268,6 +299,13 @@ class Board:
     def show(self, db, plan):
         phase = self.advance(db, plan)
         rows = self.rows(db, plan["id"])
+        parent = self.predecessor(db, plan)
+        idle = dict(
+            db.execute(
+                """SELECT step,busy FROM plan_idle JOIN plan_steps ON step=id WHERE plan=?""",
+                (plan["id"],),
+            )
+        )
         blocked = set()
         tasks = []
         for row in rows:
@@ -288,6 +326,8 @@ class Board:
                     seen=row["seen"],
                     updated=row["updated"],
                     blocked=state in {"pending", "ready"} and row["id"] in blocked,
+                    waitForIdle=row["id"] in idle,
+                    waitingForIdle=state == "ready" and bool(idle.get(row["id"])),
                     job=job_id(row["id"], row["attempt"]) if row["job_exists"] else None,
                 )
             )
@@ -306,13 +346,23 @@ class Board:
             created=plan["created"],
             expires=plan["expires"],
             startAt=self.start_at(db, plan["id"]),
+            afterPlan=parent["previous"] if parent else None,
+            previousTitle=parent["title"] if parent else None,
+            previousCompleted=bool(parent and parent["phase"] == "completed"),
             steps=tasks,
         )
 
     def create(self, owner, plan):
         now = time.time()
-        # Preserve pre-scheduling fingerprints so a retried request stays idempotent.
-        fingerprint = digest(plan.model_dump(exclude={"startAt"} if plan.startAt is None else set()))
+        # Old clients omit optional constraints. Keep their fingerprints stable across upgrades.
+        payload = plan.model_dump()
+        for name in ("startAt", "afterPlan"):
+            if payload[name] is None:
+                del payload[name]
+        for step in payload["steps"]:
+            if not step["waitForIdle"]:
+                del step["waitForIdle"]
+        fingerprint = digest(payload)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self.require(db, owner)
@@ -324,6 +374,12 @@ class Board:
             expires = now + 3600 * plan.hours
             if plan.startAt is not None and not now < plan.startAt <= expires - 300:
                 raise HTTPException(409, "invalid_start_time")
+            if plan.afterPlan:
+                # Only existing, started plans may become prerequisites. Links are immutable,
+                # so the resulting graph cannot acquire a cycle even under concurrent creation.
+                parent = self.get(db, owner, plan.afterPlan)
+                if self.advance(db, parent) not in {"linking", "running", "paused", "completed"}:
+                    raise HTTPException(409, "prerequisite_unavailable")
             existing = db.execute(
                 """SELECT * FROM plans WHERE owner=? AND phase NOT IN
                         ('cancelled','completed','expired')""",
@@ -338,7 +394,11 @@ class Board:
                 )
                 if plan.startAt is not None:
                     db.execute("INSERT INTO plan_schedule VALUES(?,?)", (plan.id, plan.startAt))
+                if plan.afterPlan:
+                    db.execute("INSERT INTO plan_predecessors VALUES(?,?)", (plan.id, plan.afterPlan))
                 for pos, step in enumerate(plan.steps):
+                    if step.waitForIdle:
+                        db.execute("INSERT INTO plan_idle(step) VALUES(?)", (step.id,))
                     db.execute(
                         """INSERT INTO plan_steps(id,plan,ordinal,target,lane,proof,tool,project,
                                    parents,state,updated) VALUES(?,?,?,?,?,?,?,?,?,'pending',?)""",
@@ -359,16 +419,17 @@ class Board:
                 raise HTTPException(409, "id_already_used") from exc
             return self.show(db, self.get(db, owner, plan.id))
 
-    def listing(self, owner, key=None, limit=40):
+    def listing(self, owner, key=None, limit=40, *, single=True):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self.require(db, owner)
             if key:
                 return self.show(db, self.get(db, owner, key))
             rows = db.execute(
-                """SELECT * FROM plans WHERE owner=?
+                """SELECT * FROM plans WHERE owner=? AND
+                   (? OR EXISTS(SELECT 1 FROM plan_steps WHERE plan=plans.id AND ordinal=1))
                    ORDER BY phase IN ('completed','cancelled','expired'),created DESC LIMIT ?""",
-                (owner, limit),
+                (owner, single, limit),
             ).fetchall()
             return [self.show(db, row) for row in rows]
 
@@ -417,6 +478,12 @@ class Board:
                 raise HTTPException(404, "plan_missing")
             if any(row[k] != getattr(pulse, k) for k in ("target", "tool", "project", "lane")):
                 raise HTTPException(409, "plan_changed")
+            parent = self.predecessor(db, plan)
+            idle = db.execute("SELECT busy FROM plan_idle WHERE step=?", (pulse.step,)).fetchone()
+            if (parent["previous"] if parent else None) != pulse.afterPlan or (
+                (idle is None) != (pulse.idleReady is None)
+            ):
+                raise HTTPException(409, "plan_changed")
             phase = self.advance(db, plan)
             expected = row["attempt"]
 
@@ -435,6 +502,15 @@ class Board:
                 return reply("cancel" if pulse.state in ACTIVE else "discard")
             # One delayed status report must not undo a terminal result or an explicit retry.
             state = row["state"]
+            if idle is not None and pulse.attempt == expected and state not in FINAL:
+                busy = pulse.state == "ready" and not pulse.idleReady
+                db.execute("UPDATE plan_idle SET busy=? WHERE step=?", (busy, pulse.step))
+                if busy and state == "starting" and not row["job_exists"]:
+                    # The session became busy between the previous pulse and the lease check.
+                    state = "ready"
+                    db.execute(
+                        "UPDATE plan_steps SET state='ready',updated=? WHERE id=?", (now, pulse.step)
+                    )
             if pulse.attempt == expected and state not in FINAL:
                 candidate = pulse.state
                 if state in {"pending", "ready"} and candidate not in {"ready", "failed", "cancelled"}:
@@ -456,6 +532,8 @@ class Board:
             if phase in CLOSED or state == "completed":
                 return reply("discard")
             if phase != "running" or state not in {"ready", "starting"}:
+                return reply("hold")
+            if pulse.idleReady is False or (parent and parent["phase"] != "completed"):
                 return reply("hold")
             if time.time() < (self.start_at(db, pulse.plan) or 0):
                 return reply("hold")
@@ -485,6 +563,8 @@ class Board:
             )
             db.execute("DELETE FROM plans WHERE expires<?", (now - 30 * 86400,))
             db.execute("DELETE FROM plan_schedule WHERE plan NOT IN (SELECT id FROM plans)")
+            db.execute("DELETE FROM plan_predecessors WHERE plan NOT IN (SELECT id FROM plans)")
+            db.execute("DELETE FROM plan_idle WHERE step NOT IN (SELECT id FROM plan_steps)")
 
 
 class Control(Schema):
@@ -531,8 +611,11 @@ def create(request: Request, body: Plan, client=Depends(MEMBER)):
 
 
 @router.get("")
-def listing(request: Request, limit: int = Query(40, ge=1, le=80), client=Depends(MEMBER)):
-    return request.app.state.board.listing(client["id"], limit=limit)
+def listing(
+    request: Request, limit: int = Query(40, ge=1, le=80), single: bool = False, client=Depends(MEMBER)
+):
+    # Older phones reject the whole list if any plan has fewer than two steps.
+    return request.app.state.board.listing(client["id"], limit=limit, single=single)
 
 
 @router.get("/{identifier}")

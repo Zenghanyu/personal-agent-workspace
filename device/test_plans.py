@@ -84,13 +84,126 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
 
-    def pulse(self, index, state="ready", attempt=1, issue=None):
+    def pulse(self, index, state="ready", attempt=1, issue=None, **flags):
         step = self.plan["steps"][index]
         report = {k: step[k] for k in ("target", "lane", "tool", "project")}
         req = Pulse(
-            plan=self.plan["id"], step=step["id"], attempt=attempt, state=state, issue=issue, **report
+            plan=self.plan["id"],
+            step=step["id"],
+            attempt=attempt,
+            state=state,
+            issue=issue,
+            **report,
+            **flags,
         )
         return self.board.pulse(self.secrets[index], req).order
+
+    def test_one_step_only_with_trigger_and_legacy_list_compatibility(self):
+        self.plan, self.secrets = graph([self.target], [[]])
+        self.assertEqual(self.client.post("/api/plans", json=self.plan).status_code, 422)
+        self.plan["steps"][0]["waitForIdle"] = True
+        self.assertEqual(self.client.post("/api/plans", json=self.plan).status_code, 422)
+        self.plan["steps"][0].pop("waitForIdle")
+        self.plan["startAt"] = int(time.time()) + 300
+        self.create()
+        self.assertEqual(self.client.get("/api/plans").json(), [])
+        self.assertEqual(self.client.get("/api/plans?single=true").json()[0]["id"], self.plan["id"])
+
+    def test_predecessor_owner_registration_cancel_and_mismatched_worker(self):
+        parent = self.create()["id"]
+        previous = self.endpoint
+        child, tokens = graph([self.target], [[]])
+        child["afterPlan"] = child["id"]
+        self.assertEqual(self.client.post("/api/plans", json=child).status_code, 422)
+        child["afterPlan"] = parent
+        self.assertEqual(self.client.post("/api/plans", json=child).status_code, 409)
+        self.control("start")
+        self.assertEqual(self.stranger.post("/api/plans", json=child).status_code, 404)
+        self.plan, self.secrets = child, tokens
+        self.assertEqual(self.create()["afterPlan"], parent)
+        self.control("start")
+        with self.assertRaises(HTTPException):
+            self.pulse(0)
+        self.assertEqual(self.pulse(0, afterPlan=parent), "hold")
+        self.assertEqual(
+            self.client.post(previous + "/control", json={"operation": "cancel"}).status_code, 200
+        )
+        self.assertEqual(self.pulse(0, afterPlan=parent), "discard")
+        self.assertEqual(self.client.get(self.endpoint).json()["phase"], "cancelled")
+
+    def test_predecessor_retry_schedule_restart_and_pause_all_gate_execution(self):
+        parent = self.create()["id"]
+        self.control("start")
+        for i in range(3):
+            self.pulse(i)
+        self.assertEqual(self.pulse(0), "start")
+        self.pulse(0, "failed")
+        parent_plan, parent_tokens = self.plan, self.secrets
+        child, tokens = graph([self.target], [[]])
+        child.update(afterPlan=parent, startAt=int(time.time()) + 900)
+        self.plan, self.secrets = child, tokens
+        self.create()
+        self.control("start")
+        self.assertEqual(self.pulse(0, afterPlan=parent), "hold")
+        with patch("device.plans.time.time", return_value=child["startAt"] + 1):
+            self.assertEqual(self.pulse(0, afterPlan=parent), "hold")
+        self.plan, self.secrets = parent_plan, parent_tokens
+        self.control("retry", step=parent_plan["steps"][0]["id"], attempt=1)
+        self.assertEqual(self.pulse(0, "failed"), "start")
+        self.pulse(0, "completed", attempt=2)
+        self.pulse(0, "failed")
+        for i in [1, 2]:
+            self.assertEqual(self.pulse(i), "start")
+            self.pulse(i, "completed")
+            self.pulse(i, "completed")
+        self.plan, self.secrets = child, tokens
+        self.board = create_app(self.root, self.config).state.board
+        self.assertTrue(self.client.get(self.endpoint).json()["previousCompleted"])
+        self.assertEqual(self.pulse(0, afterPlan=parent), "hold")
+        self.control("pause")
+        with patch("device.plans.time.time", return_value=child["startAt"] + 1):
+            self.assertEqual(self.pulse(0, afterPlan=parent), "hold")
+            self.control("resume")
+            self.assertEqual(self.pulse(0, afterPlan=parent), "start")
+            self.assertEqual(self.pulse(0, "completed", afterPlan=parent), "discard")
+            self.assertEqual(self.pulse(0, afterPlan=parent), "discard")
+
+    def test_busy_step_releases_slot_after_a_start_race(self):
+        self.plan, self.secrets = graph([self.target] * 5, [[]] * 5)
+        self.plan["steps"][0].update(tool="OMP", project="QA", waitForIdle=True)
+        self.create()
+        self.control("start")
+        with self.assertRaises(HTTPException):
+            self.pulse(0)
+        self.assertEqual(self.pulse(0, idleReady=False), "hold")
+        for i in range(1, 4):
+            self.assertEqual(self.pulse(i), "hold")
+        self.assertEqual(self.pulse(4), "start")
+        self.assertEqual(self.pulse(0, idleReady=True), "start")
+        for i in (1, 2):
+            self.assertEqual(self.pulse(i), "start")
+        self.assertEqual(self.pulse(3), "hold")
+        self.assertEqual(self.pulse(0, idleReady=False), "hold")
+        self.assertTrue(self.client.get(self.endpoint).json()["steps"][0]["waitingForIdle"])
+        self.assertEqual(self.pulse(3), "start")
+        self.assertEqual(self.pulse(0, idleReady=True), "hold")
+        self.assertEqual(self.pulse(1, "completed"), "discard")
+        self.assertEqual(self.pulse(0, idleReady=True), "start")
+
+    def test_expired_parent_cannot_release_a_longer_lived_child(self):
+        self.plan["hours"] = 1
+        parent = self.create()
+        self.control("start")
+        for i in range(3):
+            self.pulse(i)
+        self.plan, self.secrets = graph([self.target], [[]])
+        self.plan["afterPlan"] = parent["id"]
+        self.create()
+        self.control("start")
+        self.assertEqual(self.pulse(0, afterPlan=parent["id"]), "hold")
+        with patch("device.plans.time.time", return_value=parent["expires"] + 10):
+            self.assertEqual(self.pulse(0, afterPlan=parent["id"]), "discard")
+            self.assertEqual(self.client.get(self.endpoint).json()["phase"], "cancelled")
 
     def test_scheduled_board_persists_and_checks_dependencies_after_pause(self):
         start_at = int(time.time()) + 3600

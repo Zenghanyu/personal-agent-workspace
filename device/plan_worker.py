@@ -10,7 +10,7 @@ from uuid import UUID
 
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from .access import authenticated, capabilities
 from .cache_peers import CachePeer
@@ -90,11 +90,15 @@ class Hold(Schema):
     token: Hash = Field(repr=False)
     expires: float = Field(allow_inf_nan=False)
     startAt: StrictInt | None = Field(default=None, gt=0, lt=2**53)
+    afterPlan: ID | None = None
+    waitForIdle: StrictBool = False
     tool: Tool
     task: Submission = Field(repr=False)
 
     @model_validator(mode="after")
     def exact(self):
+        if self.afterPlan == self.plan or (self.waitForIdle and not self.task.ref):
+            raise ValueError("Invalid automation condition")
         if self.startAt is not None and self.startAt > self.expires - 300:
             raise ValueError("Scheduled step outside plan lifetime")
         job = self.task
@@ -108,8 +112,8 @@ class Hold(Schema):
         return self
 
     def payload(self):
-        # Old sealed assignments did not include a scheduling field.
-        return self.model_dump(mode="json", exclude={"startAt"} if self.startAt is None else set())
+        omit = {key for key in ("startAt", "afterPlan", "waitForIdle") if not getattr(self, key)}
+        return self.model_dump(mode="json", exclude=omit)
 
     @property
     def id(self):
@@ -133,7 +137,7 @@ def remote_pulse(peer, token, pulse):
         connection.request(
             "POST",
             "/api/plans/worker/pulse",
-            body=pulse.model_dump_json().encode(),
+            body=pulse.model_dump_json(exclude_none=True).encode(),
             headers={"Authorization": "Plan " + token, "Content-Type": "application/json"},
         )
         response = connection.getresponse()
@@ -193,14 +197,18 @@ class PlanWorker:
             raise HTTPException(403, "file_permission_required")
         return dict(id=owner, grants=sorted(grants))
 
-    async def check_session(self, hold):
+    async def check_session(self, hold, *, force=True):
         if not hold.task.ref:
-            return
-        session = (await self.engine.catalog.refresh(force=True)).get(hold.task.ref)
+            return True
+        session = (await self.engine.catalog.refresh(force=force)).get(hold.task.ref)
         if not session or session.tool != hold.tool or session.project != hold.task.project:
             raise HTTPException(409, "session_changed")
-        if not session.public(True, hold.task.ref in self.engine.catalog.active)["resumable"]:
+        current = session.public(True, hold.task.ref in self.engine.catalog.active)
+        if hold.waitForIdle and current["state"] == "busy" and session.executable:
+            return False
+        if not current["resumable"]:
             raise HTTPException(409, "session_busy")
+        return True
 
     async def hold(self, client, request):
         owner = client["id"]
@@ -332,12 +340,19 @@ class PlanWorker:
         job = self.job(owner, key, attempt)
         state = job["state"] if job else "ready"
         issue = safe_issue(job.get("error")) if job else None
+        idle_ready = True if hold.waitForIdle else None
         if not job:
             with self.db() as db:
                 try:
                     self.authorized(db, owner, hold)
                 except HTTPException:
                     problem = "not_granted"
+            if hold.waitForIdle and not problem:
+                try:
+                    idle_ready = await self.check_session(hold, force=False)
+                except HTTPException as exc:
+                    problem = safe_issue(exc.detail) or "session_changed"
+                    self.change(key, attempt, problem)
             if problem:
                 state = "cancelled" if problem == "cancelled" else "failed"
                 issue = safe_issue(problem)
@@ -352,6 +367,8 @@ class PlanWorker:
             state=state,
             issue=issue,
             hasJob=job is not None,
+            idleReady=idle_ready,
+            afterPlan=hold.afterPlan,
         )
         try:
             if local:
@@ -381,7 +398,7 @@ class PlanWorker:
                 self.next[key] = time.monotonic() + min(30, max(3, hold.startAt - time.time() - 3))
             return
         # The time comes directly from the phone, independent of the board clock.
-        if time.time() < (hold.startAt or 0):
+        if time.time() < (hold.startAt or 0) or idle_ready is False:
             return
         if decision.attempt == attempt + 1 and state in RETRY:
             attempt = decision.attempt
@@ -391,7 +408,8 @@ class PlanWorker:
         try:
             if not local and hold.coordinator not in self.trusted.all():
                 raise HTTPException(403, "not_granted")
-            await self.check_session(hold)
+            if not await self.check_session(hold):
+                return
             with self.db() as db:
                 current = self.authorized(db, owner, hold)
                 if hold.action == "chat" and row["profile"] != self.engine.profiles.version(db, owner):
@@ -400,6 +418,8 @@ class PlanWorker:
                 raise HTTPException(409, "work_unavailable")
             await self.engine.submit(current, hold.submission(attempt), reservation=key)
         except HTTPException as exc:
+            if hold.waitForIdle and exc.detail in {"session_busy", "writer_busy"}:
+                return
             self.change(key, attempt, safe_issue(exc.detail) or "work_unavailable")
         self.next[key] = 0
 

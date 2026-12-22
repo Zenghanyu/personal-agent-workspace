@@ -119,13 +119,15 @@ class LinkedTests(unittest.TestCase):
         self.ref = session["ref"]
         self.prepare_plan()
 
-    def prepare_plan(self, start_at=None):
+    def prepare_plan(self, start_at=None, *, wait=False):
         targets = [pairing(self.origin, self.local), pairing(self.host, self.cloud)]
         self.plan, tokens = graph(targets, [[], [0]])
         if start_at is not None:
             self.plan["startAt"] = start_at
         self.first, self.last = self.plan["steps"]
         self.first.update(tool="OMP", project="QA", lane=lane(self.ref, self.first["id"]))
+        if wait:
+            self.first["waitForIdle"] = True
         outcome = self.control.post("/api/plans", json=self.plan)
         self.assertEqual(outcome.status_code, 200, outcome.text)
         self.path = "/api/plans/" + self.plan["id"]
@@ -139,6 +141,8 @@ class LinkedTests(unittest.TestCase):
         self.left["task"].update(
             intent="auto", ref=self.ref, project="QA", collect=True, prompt="private coding task"
         )
+        if wait:
+            self.left["waitForIdle"] = True
 
     def order(self, name, **kwargs):
         result = self.control.post(self.path + "/control", json=dict(operation=name, **kwargs))
@@ -190,6 +194,92 @@ class LinkedTests(unittest.TestCase):
             self.step(worker, self.remote, self.remote)
             self.assertEqual(self.chats, ["sample task 1"])
             self.assertEqual(self.control.get(self.path).json()["phase"], "completed")
+
+    def test_busy_session_restarts_and_then_runs_once_without_phone(self):
+        self.assertTrue(self.phone.get("/api/status").json()["planTriggers"])
+        self.worker.engine.catalog.active.add(self.ref)
+        session = self.phone.get("/api/sessions").json()["sessions"][0]
+        self.assertTrue(session["canWaitForIdle"])
+        self.assertFalse(session["resumable"])
+        self.assertEqual(self.phone.post("/api/plan-holds", json=self.left).status_code, 409)
+        self.order("cancel")
+        self.prepare_plan(wait=True)
+        self.register()
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        worker.engine.catalog.active.add(self.ref)
+        self.step(worker, self.remote)
+        status = self.control.get(self.path).json()["steps"][0]
+        self.assertTrue(status["waitingForIdle"])
+        self.assertTrue(status["waitForIdle"])
+        self.assertIsNone(worker.job(self.local, self.first["id"], 1))
+        self.order("pause")
+        worker.engine.catalog.active.clear()
+        self.step(worker, self.remote)
+        self.assertIsNone(worker.job(self.local, self.first["id"], 1))
+        self.order("resume")
+        self.step(worker, worker, self.remote, self.remote, worker)
+        self.assertEqual(self.chats, ["sample task 1"])
+        self.assertEqual(self.control.get(self.path).json()["phase"], "completed")
+        self.assertEqual(len(self.phone.get("/api/tasks").json()), 1)
+
+    def test_replacing_the_session_does_not_redirect_the_waiting_job(self):
+        self.order("cancel")
+        self.prepare_plan(wait=True)
+        self.worker.engine.catalog.active.add(self.ref)
+        self.register()
+        project = self.origin.projects["QA"]
+        path = project / "thread.jsonl"
+        path.write_text(path.read_text().replace("test-omp", "different-omp"))
+        os.utime(path, (time.time() - 90,) * 2)
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        self.step(worker, self.remote)
+        status = self.control.get(self.path).json()
+        self.assertEqual(status["steps"][0]["issue"], "session_changed")
+        self.assertTrue(status["steps"][1]["blocked"])
+        self.assertEqual(self.phone.get("/api/tasks").json(), [])
+        self.assertEqual(self.chats, [])
+
+    def test_busy_wait_never_survives_revocation(self):
+        self.order("cancel")
+        self.prepare_plan(wait=True)
+        self.worker.engine.catalog.active.add(self.ref)
+        self.register()
+        self.assertTrue(self.node.state.store.revoke(self.local))
+        self.worker.engine.catalog.active.clear()
+        self.step(self.worker, self.remote)
+        status = self.control.get(self.path).json()
+        self.assertEqual(status["steps"][0]["issue"], "not_granted")
+        self.assertTrue(status["steps"][1]["blocked"])
+        self.assertIsNone(self.worker.job(self.local, self.first["id"], 1))
+        self.assertEqual(self.chats, [])
+
+    def test_follow_up_crosses_tls_and_duplicate_release_cannot_repeat_work(self):
+        self.register()
+        child, tokens = graph([pairing(self.origin, self.local)], [[]])
+        child["afterPlan"] = self.plan["id"]
+        step = child["steps"][0]
+        step.update(tool="OMP", project="QA", lane=lane(self.ref, step["id"]), waitForIdle=True)
+        response = self.control.post("/api/plans", json=child).raise_for_status().json()
+        assignment = hold(child, 0, self.peer.marker, tokens[0], response["expires"])
+        assignment.update(afterPlan=self.plan["id"], waitForIdle=True)
+        assignment["task"].update(intent="auto", ref=self.ref, project="QA", prompt="follow up")
+        for _ in range(2):
+            self.assertEqual(self.phone.post("/api/plan-holds", json=assignment).status_code, 200)
+        path = "/api/plans/" + child["id"]
+        self.control.post(path + "/control", json={"operation": "start"}).raise_for_status()
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        self.step(worker, worker)
+        child_status = self.control.get(path).json()
+        self.assertEqual(child_status["phase"], "linking")
+        self.assertFalse(child_status["previousCompleted"])
+        self.assertIsNone(worker.job(self.local, step["id"], 1))
+        self.step(self.remote, self.remote)
+        self.assertEqual(self.control.get(self.path).json()["phase"], "completed")
+        self.step(worker, worker, worker)
+        self.assertEqual(self.control.get(path).json()["phase"], "completed")
+        self.assertEqual(worker.job(self.local, step["id"], 1)["state"], "completed")
+        self.assertEqual(len(self.phone.get("/api/tasks").json()), 2)
+        self.assertEqual(self.chats, ["sample task 1"])
 
     def test_two_node_restart_delivery_and_completion(self):
         self.assertEqual(self.phone.get("/api/status").json()["planTargets"], [self.peer.marker])

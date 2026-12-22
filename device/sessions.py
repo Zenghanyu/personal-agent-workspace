@@ -114,6 +114,7 @@ class Session:
             updated=self.updated,
             state=state,
             resumable=bool(writable and state == "idle" and self.executable),
+            canWaitForIdle=bool(writable and state == "busy" and self.executable),
         )
 
 

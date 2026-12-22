@@ -179,6 +179,7 @@ def create_app(home: Path, settings: Settings):
             assistantSettings="chat" in client["grants"],
             planHost=app.state.board.enabled and "chat" in client["grants"],
             planScheduling=True,
+            planTriggers=True,
             planTargets=app.state.plan_worker.hosts(client),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
