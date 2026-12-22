@@ -13,7 +13,7 @@ final class NoticeUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["通知"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.switches["enableNotices"].exists || app.buttons["在 iPhone 设置中允许通知"].exists)
         app.navigationBars["通知"].buttons["关闭"].tap()
-        XCTAssertTrue(app.navigationBars["助手"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["renameAssistant"].waitForExistence(timeout: 3))
     }
 
     @MainActor

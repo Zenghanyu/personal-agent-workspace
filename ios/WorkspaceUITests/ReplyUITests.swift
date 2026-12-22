@@ -82,6 +82,15 @@ final class ReplyUITests: XCTestCase {
         XCTAssertEqual(field.value as? String, "draft")
         XCTAssertEqual(app.buttons.matching(identifier: "copyReply").count, 2)
         screenshot("保留原回答和草稿")
+        app.terminate()
+        app.launchArguments = ["-workspace.assistantName", ""]
+        app.launch()
+        let intro = app.buttons["meetLink"]
+        XCTAssertTrue(intro.waitForExistence(timeout: 8))
+        intro.tap()
+        XCTAssertTrue(app.staticTexts["firstGreeting"].waitForExistence(timeout: 4))
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
     }
 
     @MainActor

@@ -25,6 +25,7 @@ struct AssistantPage: View {
     @State private var pending: PendingTurn?
     @State private var sending = false
     @State private var editingName = false
+    @State private var showingIntro = false
     @AppStorage(AssistantIdentity.key) private var savedName = ""
     private var assistantName: String { AssistantIdentity.validName(savedName) ?? AssistantIdentity.original }
     @State private var revision = 0
@@ -70,12 +71,16 @@ struct AssistantPage: View {
                             .accessibilityIdentifier("backToChat")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if fleet.request != nil {
+                if fleet.request != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
                         RequestMenu()
-                    } else {
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button("通知", systemImage: "bell") { showNotifications = true }
                             .accessibilityIdentifier("assistantNotifications")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button("新对话", systemImage: "square.and.pencil") {
                             draft = ""
                             pending = nil
@@ -99,12 +104,14 @@ struct AssistantPage: View {
                 if fleet.request != nil {
                     composing = false
                     editingName = false
+                    showingIntro = false
                     openSettings = false
                     showNotifications = false
                     choosing = false
                 }
             }
             .sheet(isPresented: $editingName) { AssistantNameEditor() }
+            .sheet(isPresented: $showingIntro) { LinkIntroduction() }
             .sheet(isPresented: $openSettings) { Preferences() }
             .sheet(isPresented: $showNotifications) {
                 NavigationStack {
@@ -154,18 +161,38 @@ struct AssistantPage: View {
                 }.padding(.horizontal, 20).padding(.top, 14)
             }
             .chatCanvas($composing)
-            .onChange(of: messages.last?.updated) { scroll.scrollTo("end", anchor: .bottom) }
-            .onChange(of: busy) { scroll.scrollTo("end", anchor: .bottom) }
+            .onChange(of: messages.last?.updated) { scroll.scrollTo("end") }
+            .onChange(of: busy) { scroll.scrollTo("end") }
             .refreshable { await fleet.refresh(); revision += 1 }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { ReviewBanner { composing = false; fleet.request = $0 } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                ReviewBanner { composing = false; fleet.request = $0 }
+                if savedName.isEmpty && !messages.isEmpty && !running && !busy && fleet.requests.isEmpty {
+                    Button {
+                        composing = false
+                        showingIntro = true
+                    } label: {
+                        HStack {
+                            Text("你好，我是 \(AssistantIdentity.original)").fontWeight(.medium)
+                            Spacer()
+                            Text("认识我").foregroundStyle(.indigo)
+                            Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
+                        }
+                        .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(.indigo.opacity(0.08), in: .rect(cornerRadius: 14))
+                    }.buttonStyle(.plain).padding(.horizontal, 16)
+                        .accessibilityIdentifier("meetLink")
+                }
+            }.background(.background)
+        }
         .safeAreaInset(edge: .bottom) {
             if !fleet.devices.isEmpty { composer }
         }
     }
 
     @ViewBuilder private var welcome: some View {
-        if savedName.isEmpty || fleet.devices.isEmpty {
+        if (savedName.isEmpty && session == nil) || fleet.devices.isEmpty {
             LinkWelcome(savedName: savedName, paired: !fleet.devices.isEmpty,
                         rename: { composing = false; editingName = true },
                         pair: { fleet.pairing = true })
@@ -251,6 +278,10 @@ struct AssistantPage: View {
             let list = try await node.jobs(thread: thread.thread)
             guard thread == conversation, !Task.isCancelled else { return }
             messages = Array(list.reversed())
+            if let pending, list.contains(where: { $0.id == pending.submission.id }) {
+                self.pending = nil
+                failure = nil
+            }
             while let last = messages.last, last.active, !Task.isCancelled {
                 try await Task.sleep(for: .seconds(last.state == "waiting" ? 4 : 1.3))
                 let status = try await node.job(last.id)
@@ -306,6 +337,7 @@ struct AssistantPage: View {
             guard item.thread == context.thread, item.id == turn.submission.id else { throw NodeError.reply }
             fleet.record(item, on: device)
             guard context == conversation else { return }
+            if savedName.isEmpty { savedName = AssistantIdentity.original }
             if !messages.contains(where: { $0.id == item.id }) { messages.append(item) }
             pending = nil
             revision += 1

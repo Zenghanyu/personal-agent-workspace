@@ -5,7 +5,8 @@ final class NavigationTests: XCTestCase {
     func testWelcomeAndCapabilitiesWithoutNetwork() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-workspace.assistantName", "", "-workspace.pairedDevices.v1", "<5b5d>"]
+        app.launchArguments = ["-workspace.assistantName", "", "-workspace.pairedDevices.v1", "<5b5d>",
+                               "-workspace.currentThread", "<7b7d>"]
         app.launch()
         XCTAssertTrue(app.staticTexts["firstGreeting"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["Link"].exists)

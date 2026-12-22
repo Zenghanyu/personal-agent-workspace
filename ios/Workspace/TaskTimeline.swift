@@ -51,6 +51,12 @@ struct TaskTimeline: View {
     private var open: Bool { expanded ?? (item.active && item.state != "waiting") }
     private var working: Bool { item.state == "running" || item.state == "queued" }
 
+    private var activityLabel: String {
+        if item.state == "queued" { return "排队中" }
+        if item.action == "resume" { return "执行中" }
+        return item.result == nil ? "思考中" : "生成中"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -59,7 +65,7 @@ struct TaskTimeline: View {
                 } label: {
                     HStack(spacing: 6) {
                         if working {
-                            ThinkingLine(title: item.state == "queued" ? "排队中" : (item.action == "chat" ? (item.result == nil ? "思考中" : "生成中") : "执行中"))
+                            ThinkingLine(title: activityLabel)
                                 .fixedSize(horizontal: true, vertical: false)
                         } else {
                             Text(item.state == "completed" ? (open ? "收起过程" : "查看过程") : item.title)

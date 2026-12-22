@@ -169,3 +169,27 @@ struct LinkWelcome: View {
         }.buttonStyle(.plain).accessibilityIdentifier("intro.\(icon)")
     }
 }
+
+/// Show onboarding on demand when an existing pairing restores a conversation.
+struct LinkIntroduction: View {
+    @AppStorage(AssistantIdentity.key) private var savedName = ""
+    @State private var editing = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LinkWelcome(savedName: savedName, paired: true, rename: { editing = true }, pair: {})
+                    .padding(.horizontal, 20)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { dismiss() } }
+            .sheet(isPresented: $editing, onDismiss: {
+                if !savedName.isEmpty { dismiss() }
+            }) { AssistantNameEditor() }
+            .onChange(of: savedName) {
+                if !editing && !savedName.isEmpty { dismiss() }
+            }
+        }
+    }
+}
