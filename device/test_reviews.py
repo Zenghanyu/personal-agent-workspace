@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from device.api import create_app
 from device.bridge import CLAUDE, CODEX, manage
 from device.config import Settings
-from device.hooks import claude_questions, handle, permission
+from device.hooks import authorized_project, claude_questions, handle, permission
 from device.reviews import Prompt, Question
 
 
@@ -127,6 +127,17 @@ class ReviewTests(unittest.TestCase):
             claude_questions({"questions": [{"question": "重复"}, {"question": "重复"}]})
         with self.assertRaises(PermissionError):
             self.queue.create(self.read, "mobile", "Claude Code", self.operation)
+
+    def test_parent_redirect_neither_routes_prompts_nor_installs_project_hooks(self):
+        parent = self.project.parent
+        parent.rename(self.root / "original")
+        other = self.root / "elsewhere"
+        (other / "app").mkdir(parents=True)
+        parent.symlink_to(other, target_is_directory=True)
+        self.assertIsNone(authorized_project(self.settings, str(self.project)))
+        with self.assertRaisesRegex(ValueError, "authorized project"):
+            manage(self.store, self.settings, "mobile", self.owner)
+        self.assertEqual(list((other / "app").iterdir()), [])
 
     def test_local_project_installer_without_side_effects_on_siblings(self):
         self.settings.initialize(self.root)

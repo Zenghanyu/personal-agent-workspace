@@ -3,6 +3,7 @@
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,6 +199,34 @@ class ReplyTests(unittest.TestCase):
                 },
             ):
                 self.assertIsNone(reader.visible_text(tool, {**good, **changed}))
+
+    def test_cached_and_fresh_replies_reject_redirected_parent(self):
+        folder = self.project / "app"
+        folder.mkdir()
+        self.settings.projects["Example"] = folder
+        rows = [
+            dict(type="session", id="example", cwd=str(folder)),
+            dict(type="message", message={**answer("before"), "stopReason": "stop"}),
+        ]
+        (self.roots["OMP"] / "example.jsonl").write_bytes(lines(rows))
+        url = self.index()["OMP"]
+        self.assertEqual(self.api.get(url, headers=self.auth).status_code, 200)
+        self.project.rename(self.root / "previous")
+        (self.root / "other/app").mkdir(parents=True)
+        if os.name == "nt":
+            # A local directory junction needs no Windows symlink privilege.
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/J", "work", "other"],
+                cwd=self.root,
+                check=True,
+                capture_output=True,
+            )
+            self.assertTrue(self.project.is_junction())
+        else:
+            self.project.symlink_to(self.root / "other", target_is_directory=True)
+        self.assertIn(self.api.get(url, headers=self.auth).status_code, (404, 409))
+        self.app.state.catalog.scanned = 0
+        self.assertEqual(self.index(), {})
 
     def test_bound_filter_and_identity_swap(self):
         path = self.roots["OMP"] / "a.jsonl"

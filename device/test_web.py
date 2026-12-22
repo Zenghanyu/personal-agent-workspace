@@ -140,3 +140,9 @@ class PreviewTests(unittest.TestCase):
             self.assertNotEqual(set(apps(update)), set(first))
             proc.cwd.return_value = str(self.root.parent)
             self.assertFalse(apps(update))
+            if os.name == "posix":
+                (self.root / "other/app").mkdir(parents=True)
+                (self.root / "selected").symlink_to(self.root / "other", target_is_directory=True)
+                update.projects["Demo"] = self.root / "selected/app"
+                proc.cwd.return_value = str(self.root / "other/app")
+                self.assertFalse(apps(update))

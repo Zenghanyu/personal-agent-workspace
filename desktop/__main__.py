@@ -22,7 +22,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from desktop.node import DesktopNode, SetupError, ask_for_mac_screen, capture_helper
+from desktop.node import (
+    DesktopNode,
+    SetupError,
+    ask_for_mac_screen,
+    capture_helper,
+    project_folder,
+)
 from desktop.view import STYLE, brand, button, card, invitation_image, stack, text
 from device.access import capabilities
 from device.config import Settings
@@ -166,6 +172,14 @@ class Window(QWidget):
         layout.addWidget(text("允许这台手机做什么？", "title"))
         self.explanation = text("", wrap=True)
         layout.addWidget(self.explanation)
+        row = stack(True)
+        self.add_folder = button("添加项目", self.add_first_project)
+        self.folder_hint = text("添加后，可单独授权发现会话、查看回复和接续。", wrap=True)
+        self.add_folder.hide()
+        self.folder_hint.hide()
+        row.addWidget(self.add_folder)
+        row.addWidget(self.folder_hint, 1)
+        layout.addLayout(row)
         self.options = {}
         self.notes = {}
         self.resume_ready = False
@@ -311,6 +325,12 @@ class Window(QWidget):
         )
         allowed = node.available()
         self.fields = allowed
+        self.add_folder.setVisible(node.can_add_project())
+        self.folder_hint.setVisible(node.can_add_project())
+        if len(node.settings.projects) == 1:
+            project = next(iter(node.settings.projects))
+            short = self.summary.fontMetrics().elidedText(project, Qt.TextElideMode.ElideMiddle, 220)
+            self.notes["sessions"].setText(f"可查看「{short}」的 Agent 会话和状态")
         previous = set(record["grants"]) if record else set()
         self.resume_ready = False
         if "resume" in allowed:
@@ -337,6 +357,32 @@ class Window(QWidget):
         )
         self.details.setText(hint)
         self.notice.setText("")
+
+    def add_first_project(self):
+        value = QFileDialog.getExistingDirectory(self, "选择一个项目目录")
+        if not value:
+            return
+        try:
+            folder = project_folder(self.node.home, value)
+        except SetupError as exc:
+            self.notice.setText(str(exc))
+            return
+        if not self.confirm(
+            f"在这台电脑上添加「{folder.name}」？",
+            f"{folder}\n\n这会保存电脑的第一个项目。已获终端权限的手机能看到项目名，"
+            "并能在该目录打开终端。发现会话、查看回复和接续仍须单独授权。"
+            "取消后续手机配对或权限修改不会移除该项目。",
+        ):
+            return
+        selected = {key for key in self.fields if self.options[key].isChecked()}
+        record = self.editing
+
+        def refresh(_):
+            self.permissions(record=record)
+            for key in self.fields:
+                self.options[key].setChecked(key in selected)
+
+        self.run(lambda: self.node.add_project(folder), refresh)
 
     def toggle_upload(self, enabled):
         if not enabled:

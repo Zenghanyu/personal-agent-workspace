@@ -199,6 +199,19 @@ class SessionTests(unittest.TestCase):
         )
         self.assertEqual(current.state, "busy")
 
+    def test_replacing_a_parent_with_a_symlink_does_not_retarget_discovery(self):
+        parent = self.root / "workspace"
+        (parent / "app").mkdir(parents=True)
+        self.settings.projects["mobile"] = parent / "app"
+        self.write("OMP", "o", dict(type="session", id="qa", cwd=str(parent / "app")))
+        self.assertEqual(len(scan(self.settings, self.roots)), 1)
+        parent.rename(self.root / "saved")
+        other = self.root / "different"
+        (other / "app").mkdir(parents=True)
+        parent.symlink_to(other, target_is_directory=True)
+        self.assertFalse((parent / "app").is_symlink())
+        self.assertEqual(scan(self.settings, self.roots), {})
+
     def test_outside_project_and_option_injection(self):
         other = self.root / "other"
         other.mkdir()

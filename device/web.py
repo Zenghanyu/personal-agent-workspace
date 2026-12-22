@@ -14,6 +14,7 @@ import psutil
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from .access import requires
+from .config import current_project
 
 router = APIRouter()
 MAX_BYTES = 4 * 1024 * 1024
@@ -116,9 +117,8 @@ def listeners(settings, proc):
         (len(folder.parts), key)
         for key, folder in settings.projects.items()
         if key in settings.web_projects
-        and folder.is_dir()
-        and not folder.is_symlink()
-        and cwd.is_relative_to(folder.resolve(strict=True))
+        and current_project(folder)
+        and cwd.is_relative_to(folder)
     ]
     if not projects:
         return

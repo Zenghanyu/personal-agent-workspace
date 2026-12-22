@@ -26,6 +26,7 @@ from fastapi import (
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .access import capabilities, requires
+from .config import current_project
 from .identity import digest
 from .windows_terminal import Consoles
 
@@ -166,7 +167,7 @@ class Terminals:
         cwd = self.store.home / "shell"
         if body.project:
             cwd = self.settings.projects.get(body.project)
-            if not cwd or not cwd.is_dir():
+            if not current_project(cwd):
                 raise HTTPException(403, "project_not_granted")
         else:
             cwd.mkdir(exist_ok=True, mode=0o700)

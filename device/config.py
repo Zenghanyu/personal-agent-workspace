@@ -15,6 +15,20 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def current_project(folder: Path | None) -> bool:
+    """Setup stores resolved roots. Don't follow a later redirect of any ancestor."""
+    try:
+        return bool(
+            folder
+            and folder.is_absolute()
+            and folder.is_dir()
+            and not folder.is_symlink()
+            and folder.resolve(strict=True) == folder
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 class PushSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: Path

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from . import catalog
-from .config import Settings
+from .config import Settings, current_project
 from .identity import Store
 from .reviews import Choice, Prompt, Question, Reviews
 
@@ -25,9 +25,9 @@ def authorized_project(settings, cwd):
     if not directory.is_dir():
         return None
     allowed = [
-        (len(root.resolve().parts), name)
+        (len(root.parts), name)
         for name, root in settings.projects.items()
-        if root.is_dir() and not root.is_symlink() and directory.is_relative_to(root.resolve())
+        if current_project(root) and directory.is_relative_to(root)
     ]
     return max(allowed)[1] if allowed else None
 

@@ -156,6 +156,69 @@ class WindowTests(unittest.TestCase):
             self.assertIsNone(self.win.job)
             self.assertEqual(self.win.pages.currentIndex(), 1)
 
+    def test_add_project_after_pairing_requires_independent_consent_and_preserves_phone(self):
+        project, roots = sample_session(self.node.home.parent)
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
+        choose = self.enterContext(patch("desktop.__main__.QFileDialog.getExistingDirectory"))
+        self.win.connect_button.click()
+        self.settle(1)
+        self.assertTrue(self.win.add_folder.isVisible())
+        self.win.options["files"].click()
+        invite = self.scan()
+        tls = ssl.create_default_context(cafile=str(self.node.home / "identity.pem"))
+        with httpx.Client(base_url=invite["endpoint"], verify=tls, trust_env=False) as client:
+            phone = client.post("/api/pair", json=dict(code=invite["code"], name="existing")).json()
+            client.headers["Authorization"] = "Bearer " + phone["token"]
+            self.win.tick()
+            self.settle(3)
+            self.win.edit.click()
+            self.settle(1)
+            self.win.options["upload"].click()
+            choose.return_value = ""
+            with patch.object(self.win, "confirm", return_value=False) as dialog:
+                self.win.add_folder.click()
+                dialog.assert_not_called()
+                choose.return_value = str(project)
+                self.win.add_folder.click()
+                self.assertIn(str(project), dialog.call_args.args[1])
+                self.assertIn("终端", dialog.call_args.args[1])
+            self.assertFalse(self.node.settings.projects)
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.add_folder.click()
+                self.settle(1)
+            self.assertFalse(self.win.add_folder.isVisible())
+            self.assertEqual(self.win.editing["id"], phone["id"])
+            self.assertTrue(self.win.options["files"].isChecked())
+            self.assertTrue(self.win.options["upload"].isChecked())
+            sessions = self.win.options["sessions"]
+            self.assertTrue(sessions.isVisible())
+            self.assertFalse(sessions.isChecked())
+            self.assertIn("Example", self.win.notes["sessions"].text())
+            status = client.get("/api/status").raise_for_status().json()
+            self.assertEqual(status["projects"], [])
+            self.assertEqual(status["grants"], ["files"])
+            self.assertEqual(client.get("/api/sessions").status_code, 403)
+            self.win.options["upload"].click()
+            sessions.click()
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.make.click()
+            self.settle(3)
+            self.assertEqual(client.get("/api/status").json()["projects"], ["Example"])
+            (session,) = client.get("/api/sessions").json()["sessions"]
+            self.assertFalse(session["resumable"])
+            self.win.edit.click()
+            self.settle(1)
+            sessions.click()
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.make.click()
+            self.settle(3)
+            status = client.get("/api/status").raise_for_status().json()
+            self.assertEqual(status["projects"], [])
+            self.assertEqual(status["grants"], ["files"])
+            self.assertEqual(client.get("/api/files").status_code, 200)
+            self.assertEqual(client.get("/api/sessions").status_code, 403)
+            self.assertEqual(self.node.pin, invite["pin"])
+
     def test_resume_needs_discovery_and_clear_project_confirmation(self):
         self.win.project, roots = sample_session(self.node.home.parent)
         self.enterContext(patch("device.catalog.roots", return_value=roots))
@@ -234,7 +297,8 @@ class WindowTests(unittest.TestCase):
             adapter.assert_called_once()
 
     def test_project_reply_permission_requires_discovery_and_confirmation(self):
-        self.win.project = self.node.home.parent
+        self.win.project, roots = sample_session(self.node.home.parent)
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
         self.win.connect_button.click()
         self.settle(1)
         sessions = self.win.options["sessions"]

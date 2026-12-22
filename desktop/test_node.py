@@ -184,6 +184,46 @@ class PairingTests(unittest.TestCase):
         self.store = self.node.store
         self.assertTrue(self.node.owned)
 
+    def test_first_project_requires_owner_and_unchanged_config(self):
+        project = self.home.parent / "Project"
+        project.mkdir()
+        other = DesktopNode(self.home)
+        self.addCleanup(other.close)
+        other.start()
+        self.assertFalse(other.can_add_project())
+        with self.assertRaises(SetupError):
+            other.add_project(project)
+        for invalid in (self.home, self.home.parent, self.config.directory, self.home / "missing"):
+            with self.assertRaises(SetupError):
+                self.node.add_project(invalid)
+        self.config.replace(self.home, name="Other")
+        with self.assertRaises(SetupError):
+            self.node.add_project(project)
+        self.assertEqual(Settings.load(self.home).name, "Other")
+        self.assertFalse(self.config.projects or Settings.load(self.home).projects)
+
+    def test_first_project_cannot_activate_any_previous_project_grant(self):
+        project = self.home.parent / "Example"
+        project.mkdir()
+        for grants in ({"review"}, {"sessions"}, {"sessions", "replies"}, {"sessions", "resume"}):
+            data = self.store.invite(self.config, grants)
+            with self.assertRaisesRegex(SetupError, "项目相关"):
+                self.node.add_project(project)
+            phone = self.store.enroll(data["code"], "older")
+            with self.assertRaisesRegex(SetupError, "项目相关"):
+                self.node.add_project(project)
+            self.assertFalse(self.config.projects or Settings.load(self.home).projects)
+            self.store.revoke(phone["id"])
+        self.store.invite(self.config, {"sessions"}, ttl=-1)
+        self.node.add_project(project)
+        self.assertFalse(self.node.can_add_project())
+        replacement = self.home.parent / "Other"
+        replacement.mkdir()
+        with self.assertRaises(SetupError):
+            self.node.add_project(replacement)
+        self.assertEqual(Settings.load(self.home).projects, {"Example": project})
+        self.assertFalse(self.config.resume)
+
     def test_changes_preserve_advanced_grants_and_refuse_stale_edits(self):
         invitation = self.store.invite(self.config, ["chat", "sessions", "resume", "files"])
         phone = self.store.enroll(invitation["code"], "QA")

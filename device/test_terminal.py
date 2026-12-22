@@ -40,6 +40,21 @@ class TerminalTests(unittest.TestCase):
 
         self.owner, self.other, self.restricted = auth(["terminal"]), auth(["terminal"]), auth(["files"])
 
+    def test_terminal_rejects_redirected_project_ancestor_before_launch(self):
+        settings = self.app.state.settings
+        base = settings.directory.parent
+        (base / "other/app").mkdir(parents=True)
+        settings.projects["work"] = base / "selected/app"
+        (base / "selected").symlink_to(base / "other", target_is_directory=True)
+        with patch.object(self.app.state.terminals, "start") as start:
+            response = self.client.post(
+                "/api/terminals",
+                json=dict(title="QA", cols=80, rows=24, project="work"),
+                headers=self.owner,
+            )
+            self.assertEqual(response.status_code, 403)
+            start.assert_not_called()
+
     def test_removing_terminal_grant_reaps_disconnected_shell(self):
         store = self.app.state.store
         owner = store.authenticate(self.owner["authorization"])["id"]

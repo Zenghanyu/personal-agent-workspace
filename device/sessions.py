@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Request
 
 from . import catalog
 from .access import requires
+from .config import current_project
 
 COMMANDS = dict(zip(catalog.TOOLS, ("codex", "codex", "claude", "omp", "dsh"), strict=True))
 OPAQUE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
@@ -153,8 +154,8 @@ def scan(settings, roots=None):
     # Resolve both sides before comparison. Do not trust a cwd from session JSON.
     projects = []
     for name, folder in settings.projects.items():
-        if folder.is_dir() and not folder.is_symlink():
-            projects.append((name, folder.resolve()))
+        if current_project(folder):
+            projects.append((name, folder))
     projects.sort(key=lambda pair: len(pair[1].parts), reverse=True)
     if not projects:
         return {}

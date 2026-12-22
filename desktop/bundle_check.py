@@ -218,7 +218,10 @@ def verify(terminal=False):
             patch.dict("device.sessions.COMMANDS", {"OMP": sys.executable}),
         ):
             try:
-                node.start(name="Workspace QA", role="primary", terminal=terminal, project=project)
+                node.start(name="Workspace QA", role="primary", terminal=terminal)
+                require("sessions" not in node.available(), "skipped project")
+                node.add_project(project)
+                require("sessions" in node.available(), "first project")
                 grants = {"files", "upload", "sessions"}
                 if shutil.which("ruby"):
                     grants.add("resume")
@@ -263,7 +266,7 @@ def verify(terminal=False):
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation, first project"
         + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

@@ -70,22 +70,34 @@ def ask_for_mac_screen(settings):
         raise SetupError("请在系统设置的「隐私与安全性」中确认屏幕录制权限。")
 
 
+def project_folder(home, project):
+    folder = Path(project)
+    try:
+        if not folder.is_absolute() or not folder.is_dir() or folder.is_symlink() or folder.is_junction():
+            raise SetupError("请选择本机已有的项目目录，不能使用链接。")
+        folder = folder.resolve(strict=True)
+        home = home.resolve()
+        if (
+            not folder.name.strip()
+            or len(folder.name) > 255
+            or not folder.name.isprintable()
+            or Path.home().resolve().is_relative_to(folder)
+            or home.is_relative_to(folder)
+            or folder.is_relative_to(home)
+        ):
+            raise SetupError("请选择具体的项目目录，避开用户目录及节点数据。")
+    except (OSError, RuntimeError) as exc:
+        raise SetupError("无法检查项目目录。请核对文件夹和访问权限。") from exc
+    return folder
+
+
 def new_settings(home, address, name, role, project=None, screen=False, terminal=False):
     name = name.strip()
     if not name or not name.isprintable() or len(name) > 80 or role not in {"primary", "secondary"}:
         raise SetupError("请填写设备名称并选择主设备或副设备。")
     projects = {}
     if project is not None:
-        folder = Path(project)
-        if not folder.is_absolute() or not folder.is_dir() or folder.is_symlink():
-            raise SetupError("请选择本机已有的项目文件夹。")
-        folder = folder.resolve(strict=True)
-        if (
-            not folder.name
-            or folder in (Path.home().resolve(), home.resolve())
-            or not folder.name.isprintable()
-        ):
-            raise SetupError("请选择具体项目，不能选择整个用户目录或节点目录。")
+        folder = project_folder(home, project)
         projects[folder.name] = folder
     helper = capture_helper() if screen else None
     if screen and helper is None:
@@ -119,6 +131,15 @@ def verify_service(settings, home, pin):
             raise SetupError("未能核实 Workspace 服务，已停止配对。")
     finally:
         connection.close()
+
+
+def pending_grants(db):
+    rows = db.execute(
+        """SELECT grants FROM clients WHERE revoked IS NULL
+           UNION ALL SELECT grants FROM invites WHERE expires>?""",
+        (int(time.time()),),
+    )
+    return {grant for row in rows for grant in json.loads(row[0])}
 
 
 def check_planner():
@@ -248,20 +269,11 @@ class DesktopNode:
         if "resume" not in self.available():
             return False, "请通过原服务管理方式配置接续。"
         folder = next(iter(self.settings.projects.values()))
-        home = self.home.resolve()
         try:
-            if (
-                not folder.is_absolute()
-                or not folder.is_dir()
-                or folder.is_symlink()
-                or folder.resolve(strict=True) != folder
-                or Path.home().resolve().is_relative_to(folder)
-                or home.is_relative_to(folder)
-                or folder.is_relative_to(home)
-            ):
-                return False, "请核对已登记的项目目录，不能使用链接、用户目录或节点目录。"
-        except (OSError, RuntimeError):
-            return False, "无法检查项目目录。请核对文件夹和访问权限。"
+            if project_folder(self.home, folder) != folder:
+                return False, "项目目录已改变，请重新核对。"
+        except SetupError as exc:
+            return False, str(exc)
         if not shutil.which("ruby"):
             return False, "未找到 Ruby。安装后重新打开电脑端，仍可只读查看。"
         tools = [name for name in COMMANDS if agent_command(name)]
@@ -269,20 +281,47 @@ class DesktopNode:
             return False, "未找到 codex、claude、omp 或 dsh 命令。安装后重新打开电脑端。"
         return True, "已找到命令 · " + "、".join(tools)
 
-    def prepare_resume(self, record=None):
-        ready, reason = self.resume_status()
-        if not ready:
-            raise SetupError(reason)
-        check_planner()
+    def verify_owned(self):
         settings = self.settings
         if (
-            not self.thread.is_alive()
+            not self.owned
+            or not self.thread.is_alive()
             or self.server.config.app.state.settings is not settings
             or local_address() != settings.address
             or Settings.load(self.home) != settings
         ):
             raise SetupError("本机服务或项目配置已改变，请重新连接。")
         verify_service(settings, self.home, self.pin)
+
+    def can_add_project(self):
+        settings = self.settings
+        return (
+            self.owned
+            and settings.role != "host"
+            and not settings.projects
+            and not settings.resume
+            and not settings.previews
+            and not settings.gateway
+        )
+
+    def add_project(self, folder):
+        self.verify_owned()
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not self.can_add_project() or project_folder(self.home, folder) != folder:
+                raise SetupError("项目或本机配置已改变，请重新核对。")
+            if pending_grants(db) & {"sessions", "resume", "replies", "review"}:
+                raise SetupError("已有项目相关授权或未使用的配对码，请先通过原服务核对。")
+            updated = self.settings.replace(self.home, projects={folder.name: folder})
+            self.settings.projects = updated.projects
+
+    def prepare_resume(self, record=None):
+        ready, reason = self.resume_status()
+        if not ready:
+            raise SetupError(reason)
+        check_planner()
+        self.verify_owned()
+        settings = self.settings
         if settings.resume:
             return
         # The service capability and each phone grant are independent. Before
@@ -296,12 +335,7 @@ class DesktopNode:
                 ).fetchone()
                 if not current or set(json.loads(current[0])) != set(record["grants"]):
                     raise SetupError("这台手机的权限已有变化，请刷新列表。")
-            existing = db.execute(
-                """SELECT grants FROM clients WHERE revoked IS NULL
-                   UNION ALL SELECT grants FROM invites WHERE expires>?""",
-                (int(time.time()),),
-            )
-            if any("resume" in json.loads(row[0]) for row in existing):
+            if "resume" in pending_grants(db):
                 raise SetupError("已有接续权限或未使用的接续配对码，请先通过原服务核对。")
             settings.replace(self.home, resume=True)
             settings.resume = True

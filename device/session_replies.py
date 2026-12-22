@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import catalog
 from .access import authenticated, requires
+from .config import current_project
 from .monitor import SENSITIVE
 from .reviews import PRIVATE
 
@@ -139,11 +140,7 @@ def same_folder(candidate, expected):
 
 def checked_source(session, settings):
     project = settings.projects.get(session.project)
-    if (
-        not project
-        or project.is_symlink()
-        or not session.cwd.is_relative_to(project.resolve(strict=True))
-    ):
+    if not current_project(project) or not session.cwd.is_relative_to(project):
         raise ValueError("permission_changed")
     provider = "Codex" if session.tool.startswith("Codex") else session.tool
     path = session.path

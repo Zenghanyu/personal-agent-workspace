@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .config import Settings, ensure_private
+from .config import Settings, current_project, ensure_private
 from .identity import Store
 from .reviews import Reviews
 
@@ -81,9 +81,8 @@ def manage(store, settings, project, owner, *, remove=False):
     if os.name != "posix":
         raise ValueError("Project hook installer requires a POSIX shell")
     folder = settings.projects.get(project)
-    if not folder or not folder.is_dir() or folder.is_symlink() or not folder.is_absolute():
+    if not current_project(folder):
         raise ValueError("Choose an authorized project")
-    folder = folder.resolve()
     home = store.home.resolve()
     if home.is_relative_to(folder):
         raise ValueError("Keep Workspace identity and hook runtime outside the project")
