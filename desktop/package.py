@@ -201,7 +201,10 @@ def verify(archive, work, terminal):
         env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
     else:
         system = os.environ["SYSTEMROOT"]
-        env["PATH"] = os.pathsep.join([str(Path(system) / "System32"), system])
+        system32 = Path(system) / "System32"
+        env["PATH"] = os.pathsep.join(
+            [str(system32), system, str(system32 / "Wbem"), str(system32 / "WindowsPowerShell/v1.0")]
+        )
     subprocess.run(
         [str(binary), "--check-terminal" if terminal else "--check"],
         env=env,

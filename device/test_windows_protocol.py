@@ -47,6 +47,14 @@ class BufferTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_control_bytes_in_size_and_data_lengths(self):
+        pty = Mock()
+        stream = OneByte(s_header(13, 10) + d_frame(b"x" * 26) + d_frame(b"print\r\n"))
+        with self.assertRaises(EOFError):
+            consume(pty, stream)
+        pty.set_size.assert_called_once_with(13, 10)
+        self.assertEqual([c.args[0] for c in pty.write.call_args_list], ["x" * 26, "print\r\n"])
+
     def test_validate_bounds(self):
         for cols, rows in ((10, 3), (500, 200), (10, 200), (500, 3)):
             validate(cols, rows)

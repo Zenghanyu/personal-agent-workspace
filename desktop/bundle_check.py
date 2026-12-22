@@ -33,7 +33,7 @@ def wait_for_marker(stream, marker):
         output = (output + data)[-65536:]
 
 
-def terminal_roundtrip(client, tls):
+def terminal_roundtrip(client, tls, manager):
     response = client.post("/api/terminals", json=dict(title="QA", rows=24, cols=90))
     require(response.status_code == 200, "terminal start")
     path = "/api/terminals/" + response.json()["id"]
@@ -57,6 +57,16 @@ def terminal_roundtrip(client, tls):
         statuses = client.get("/api/terminals").raise_for_status().json()
         alive = any(row["id"] == response.json()["id"] and row["alive"] for row in statuses)
         print("Temporary shell alive after WebSocket failure:", alive, flush=True)
+        if manager.windows is not None:
+            # Only report numeric failure metadata from this temporary node.
+            shell = manager.windows.get(response.json()["id"])
+            print(
+                "ConPTY worker exit:",
+                shell.proc.returncode,
+                "output length:",
+                len(shell.log.text),
+                flush=True,
+            )
         raise
     finally:
         require(client.delete(path).status_code == 204, "terminal cleanup")
@@ -129,7 +139,7 @@ def verify(terminal=False):
                         status["id"] == node.settings.id and set(status["grants"]) == grants, "identity"
                     )
                     if terminal:
-                        terminal_roundtrip(client, tls)
+                        terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
                     require(node.store.revoke(phone["id"]), "revoke")
                     require(client.get("/api/status").status_code == 401, "revoked credential")
             finally:

@@ -64,6 +64,13 @@ def open_console(cols, rows):
     if not os.path.isfile(exe):
         raise OSError("PowerShell unavailable")
     pty = PTY(cols, rows, backend=Backend.ConPTY)
+    if getattr(sys, "frozen", False):
+        # This isolated helper has already loaded winpty. Do not make the
+        # system shell and its children search the GUI's private DLL folder.
+        import ctypes
+
+        if not ctypes.windll.kernel32.SetDllDirectoryW(None):
+            raise ctypes.WinError()
     if not pty.spawn(exe, cmdline=" -NoLogo -NoProfile", cwd=os.getcwd()):
         raise OSError("Failed to start console")
     return pty
@@ -72,6 +79,11 @@ def open_console(cols, rows):
 def serve():
     if sys.platform != "win32" or len(sys.argv) != 3:
         raise ValueError("Windows terminal worker only")
+    import msvcrt
+
+    # The transport contains arbitrary size bytes, including LF, CR and Ctrl-Z.
+    for stream in (sys.stdin, sys.stdout):
+        msvcrt.setmode(stream.fileno(), os.O_BINARY)
     job = contain()
     pty = open_console(int(sys.argv[1]), int(sys.argv[2]))
 
@@ -80,16 +92,20 @@ def serve():
             consume(pty, sys.stdin.buffer)
         except EOFError:
             os._exit(0)
-        finally:
-            # A broken parent pipe or malformed frame must release the whole job.
-            os._exit(1)
+        except ValueError:
+            os._exit(21)
+        except BaseException:
+            os._exit(22)
 
     threading.Thread(target=writer, daemon=True).start()
     stream = sys.stdout.buffer
     stream.write(READY)
     stream.flush()
     while job:
-        chunk = pty.read(blocking=True)
+        try:
+            chunk = pty.read(blocking=True)
+        except BaseException:
+            os._exit(23)
         if chunk:
             stream.write(chunk.encode("utf-8"))
             stream.flush()
