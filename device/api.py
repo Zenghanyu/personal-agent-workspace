@@ -18,6 +18,8 @@ from .config import Settings
 from .deliveries import Deliveries
 from .deliveries import router as delivery_router
 from .identity import Store
+from .push import PushRelay
+from .push import router as push_router
 from .reviews import router as review_router
 from .screen import router as screen_router
 from .sessions import Catalog
@@ -42,11 +44,13 @@ def create_app(home: Path, settings: Settings):
     async def lifespan(app):
         await app.state.engine.start()
         cleanup = asyncio.create_task(app.state.terminals.watch_revocations())
+        delivery = asyncio.create_task(app.state.push.run())
         try:
             yield
         finally:
             cleanup.cancel()
-            await asyncio.gather(cleanup, return_exceptions=True)
+            delivery.cancel()
+            await asyncio.gather(cleanup, delivery, return_exceptions=True)
             await app.state.engine.stop()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -56,6 +60,7 @@ def create_app(home: Path, settings: Settings):
     app.state.catalog = Catalog(settings)
     app.state.engine = Engine(store, settings, app.state.catalog)
     app.state.reviews = app.state.engine.reviews
+    app.state.push = PushRelay(store, settings, app.state.reviews)
     app.state.terminals = Terminals(store, settings)
     app.state.deliveries = Deliveries(settings.directory)
     app.state.uploads = Uploads(store, app.state.deliveries)
@@ -64,6 +69,7 @@ def create_app(home: Path, settings: Settings):
     app.include_router(web_router)
     app.include_router(screen_router)
     app.include_router(review_router)
+    app.include_router(push_router)
     app.include_router(upload_router)
     app.include_router(delivery_router)
     app.include_router(terminal_router)
@@ -122,6 +128,7 @@ def create_app(home: Path, settings: Settings):
             freeBytes=disk.free,
             uptime=time.time() - psutil.boot_time(),
             projects=sorted(settings.projects),
+            **app.state.push.status(client),
         )
 
     return app

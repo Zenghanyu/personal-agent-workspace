@@ -11,7 +11,7 @@ import uvicorn
 
 from .access import capabilities
 from .api import create_app
-from .config import Settings, tailnet_ip
+from .config import PushSettings, Settings, tailnet_ip
 from .identity import Store, certificate
 
 
@@ -40,6 +40,13 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    push = commands.add_parser("push", help="Configure Apple push delivery on this node")
+    push.add_argument("operation", choices=["enable", "disable", "status"])
+    push.add_argument("--key", type=Path)
+    push.add_argument("--key-id")
+    push.add_argument("--team-id")
+    push.add_argument("--topic", default="app.personalagent.workspace")
+    push.add_argument("--environment", choices=["development", "production"])
     web = commands.add_parser("web", help="Manage explicit loopback web previews")
     web.add_argument("operation", choices=["add", "discover", "remove", "list"])
     web.add_argument("name", nargs="?")
@@ -87,7 +94,30 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
-    if args.action == "web":
+    if args.action == "push":
+        if args.operation == "status":
+            print(settings.push.environment if settings.push else "disabled")
+            return
+        value = None
+        if args.operation == "enable":
+            from .push import Provider
+
+            if not all([args.key, args.key_id, args.team_id, args.environment]):
+                parser.error("Supply --key, --key-id, --team-id and --environment")
+            try:
+                value = PushSettings(
+                    key=args.key.expanduser().absolute(),
+                    key_id=args.key_id,
+                    team_id=args.team_id,
+                    topic=args.topic,
+                    environment=args.environment,
+                )
+                Provider(value)
+            except (ValueError, OSError, ImportError, TypeError):
+                parser.error("Check the private signing key, team, topic and optional push dependencies")
+        settings.replace(home, push=value)
+        print("Restart this Workspace node for the push setting to take effect.")
+    elif args.action == "web":
         previews = dict(settings.previews)
         projects = set(settings.web_projects)
         if args.operation == "list":

@@ -173,7 +173,9 @@ final class WorkspaceNotifications: NSObject, ObservableObject, UIApplicationDel
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken data: Data) {
         registering = false
         registrationProblem = nil
-        pushToken = data.map { String(format: "%02x", $0) }.joined()
+        let updated = data.map { String(format: "%02x", $0) }.joined()
+        if updated != pushToken { registered.removeAll() }
+        pushToken = updated
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -190,11 +192,12 @@ final class WorkspaceNotifications: NSObject, ObservableObject, UIApplicationDel
             UIApplication.shared.registerForRemoteNotifications()
         }
         for node in nodes {
-            guard !Task.isCancelled, let environment = node.environment else { continue }
+            if Task.isCancelled { return }
+            guard let environment = node.environment else { continue }
             let client = node.device.client
             do {
                 if active && subscriptions.contains(client), environment == Self.environment {
-                    guard let pushToken, !registered.contains(client) || !node.subscribed else { continue }
+                    guard let pushToken else { continue }
                     struct Receipt: Decodable { let registered: Bool }
                     let reply: Receipt = try await Node(node.device).post("notifications",
                         ["token": pushToken, "environment": environment])
@@ -273,7 +276,13 @@ struct NoticeObserver: ViewModifier {
                 }
             }
             .task(id: subscription) {
-                if phase == .active { await notifications.synchronizePush(subscription.nodes) }
+                guard phase == .active && subscription.ready else { return }
+                repeat {
+                    await notifications.synchronizePush(subscription.nodes)
+                    if subscription.optIn.isEmpty && notifications.failed.isEmpty { return }
+                    let delay = notifications.failed.isEmpty ? 12 * 3600 : 60
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                } while !Task.isCancelled
             }
     }
 }

@@ -6,6 +6,7 @@ struct WorkspaceNotice: Equatable, Sendable {
     let title: String
     let source: String
     let expires: Double?
+    private let desktop: Bool
 
     init(_ request: RequestSummary) {
         route = request.id
@@ -13,6 +14,7 @@ struct WorkspaceNotice: Equatable, Sendable {
         else { title = request.question ? "助手有问题想问你" : "助手需要你的授权" }
         source = request.context
         expires = request.expires
+        desktop = request.desktop
     }
 
     init(route: RequestRoute, title: String, source: String) {
@@ -20,6 +22,7 @@ struct WorkspaceNotice: Equatable, Sendable {
         self.title = title
         self.source = source
         expires = nil
+        desktop = false
     }
 
     var isRequest: Bool { route.kind == .review || route.kind == .job }
@@ -27,6 +30,8 @@ struct WorkspaceNotice: Equatable, Sendable {
     func reminderDelay(now: Double) -> TimeInterval? {
         guard isRequest else { return nil }
         let remaining = (expires ?? (now + 120)) - now
+        // A foreground-only desktop bridge hands the request back after 15 seconds without a poll.
+        if desktop { return remaining > 15 ? 5 : nil }
         return remaining > 30 ? min(45, remaining / 2) : nil
     }
 

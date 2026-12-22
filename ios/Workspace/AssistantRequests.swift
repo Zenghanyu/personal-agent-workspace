@@ -31,6 +31,7 @@ struct RequestSummary: Identifiable, Equatable, Sendable {
     let device, project, agent, caption: String
     let question: Bool
     let expires: Double?
+    var desktop = false
     var context: String { "\(device) · \(project) · \(agent)" }
     var symbol: String { question ? "questionmark.bubble.fill" : "hand.raised.fill" }
     var tint: Color { question ? .indigo : .orange }
@@ -42,7 +43,8 @@ extension Fleet {
             let item = entry.review
             return RequestSummary(id: .init(client: entry.device.client, kind: .review, id: item.id),
                 device: entry.device.name, project: item.project, agent: item.tool,
-                caption: item.permission ? "需要你授权" : "等你回答", question: !item.permission, expires: item.expires)
+                caption: item.permission ? "需要你授权" : "等你回答", question: !item.permission, expires: item.expires,
+                desktop: item.job == nil)
         }
         return reviews + waitingJobs.map { job in
             RequestSummary(id: .init(client: job.device.client, kind: .job, id: job.item.id),

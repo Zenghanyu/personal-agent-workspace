@@ -124,6 +124,9 @@ class Reviews:
                 CREATE TABLE IF NOT EXISTS review_presence(
                     owner TEXT PRIMARY KEY,last_poll REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS review_push_presence(
+                    owner TEXT PRIMARY KEY,refreshed REAL NOT NULL
+                );
             """)
 
     def route(self, owner, project):
@@ -153,11 +156,14 @@ class Reviews:
             )
 
     def present(self, owner):
+        now = time.time()
         with self.db() as db:
             return bool(
                 db.execute(
-                    "SELECT 1 FROM review_presence WHERE owner=? AND last_poll BETWEEN ? AND ?",
-                    (owner, time.time() - 15, time.time() + 1),
+                    """SELECT 1 FROM review_presence WHERE owner=? AND last_poll BETWEEN ? AND ?
+                       UNION ALL
+                       SELECT 1 FROM review_push_presence WHERE owner=? AND refreshed BETWEEN ? AND ?""",
+                    (owner, now - 15, now + 1, owner, now - 15, now + 1),
                 ).fetchone()
             )
 

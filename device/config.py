@@ -14,6 +14,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+class PushSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: Path
+    key_id: str = Field(pattern=r"^[A-Z0-9]{10}$")
+    team_id: str = Field(pattern=r"^[A-Z0-9]{10}$")
+    topic: str = Field(
+        default="app.personalagent.workspace",
+        max_length=155,
+        pattern=r"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$",
+    )
+    environment: Literal["development", "production"]
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -30,6 +43,7 @@ class Settings(BaseModel):
     capture: Path | None = None
     terminal: bool = False
     resume: bool = False
+    push: PushSettings | None = None
 
     @field_validator("address")
     @classmethod
