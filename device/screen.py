@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import os
+import sys
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -42,8 +43,20 @@ async def helper(executable, *arguments):
     keys = ("HOME", "USER", "LANG", "TMPDIR", "LOGNAME")
     environment = {key: os.environ[key] for key in keys if key in os.environ}
     environment["PATH"] = "/usr/bin:/bin"
+    command = [str(executable)]
+    if sys.platform == "win32":
+        from .windows_screen import WORKER
+
+        if executable != WORKER:
+            raise OSError("Unrecognized screen helper")
+        command = [sys.executable, "-I", str(WORKER)]
+        environment = {
+            k: os.environ[k]
+            for k in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA")
+            if k in os.environ
+        }
     proc = await asyncio.create_subprocess_exec(
-        str(executable),
+        *command,
         *arguments,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -95,7 +108,8 @@ async def read_frames(pipe, queue):
     first = True
     while True:
         # A static screen may stay unchanged indefinitely after the first frame.
-        async with asyncio.timeout(12 if first else None):
+        initial_timeout = 45 if sys.platform == "win32" else 12
+        async with asyncio.timeout(initial_timeout if first else None):
             length = int.from_bytes(await pipe.readexactly(4), "big")
         if not 4 <= length <= MAX_FRAME:
             raise ValueError("frame_length")

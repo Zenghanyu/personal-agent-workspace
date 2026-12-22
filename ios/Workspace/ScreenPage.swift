@@ -21,8 +21,13 @@ struct ScreenPage: View {
                 Button("重试") { Task { await refresh() } }
             } else if let index {
                 if !index.permitted {
-                    ContentUnavailableView("需要在 Mac 上授权", systemImage: "lock.display",
-                        description: Text("请在 Mac 上运行 WorkspaceCapture request，并允许屏幕录制。手机不能代为授权。"))
+                    if device.platform == "Windows" {
+                        ContentUnavailableView("Windows 桌面不可用", systemImage: "lock.display",
+                            description: Text("请解锁电脑，并在已登录的桌面中运行 Workspace 节点。"))
+                    } else {
+                        ContentUnavailableView("需要在 Mac 上授权", systemImage: "lock.display",
+                            description: Text("请在 Mac 上运行 WorkspaceCapture request，并允许屏幕录制。手机不能代为授权。"))
+                    }
                     Button("重新检查") { Task { await refresh() } }
                 } else if index.displays.isEmpty {
                     Text("没有可用显示器").foregroundStyle(.secondary)
@@ -96,7 +101,10 @@ private struct Viewer: View {
             } else if let image = feed.frame {
                 ZoomFrame(image: image)
                     .accessibilityLabel("来自 \(device.name) 的只读屏幕。可双击或双指缩放。")
-            } else { ProgressView("正在连接显示器…").tint(.white) }
+            } else {
+                ProgressView(device.platform == "Windows" ? "请在 Windows 电脑上允许本次观看" : "正在连接显示器…")
+                    .tint(.white)
+            }
         }
         .safeAreaInset(edge: .top) {
             if !expanded {

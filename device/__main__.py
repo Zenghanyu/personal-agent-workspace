@@ -32,7 +32,13 @@ def main():
         help="Listen on loopback, advertise the address of a private TCP relay on your VPS",
     )
     init.add_argument("--terminal", action="store_true")
-    init.add_argument(
+    screen = init.add_mutually_exclusive_group()
+    screen.add_argument(
+        "--windows-screen",
+        action="store_true",
+        help="Ask for local consent before each Windows screen stream",
+    )
+    screen.add_argument(
         "--capture", type=Path, help="Path to the local WorkspaceCapture executable (macOS only)"
     )
     init.add_argument("--resume", action="store_true")
@@ -99,6 +105,12 @@ def main():
             or not os.access(args.capture, os.X_OK)
         ):
             parser.error("Use an executable macOS capture helper")
+        if args.windows_screen:
+            from .windows_screen import WORKER, supported
+
+            if not supported():
+                parser.error("Windows screen sharing requires Windows, pywin32 and Pillow")
+            args.capture = WORKER
         projects = {path.resolve().name: path.resolve(strict=True) for path in args.project}
         if len(projects) != len(args.project) or not all(path.is_dir() for path in projects.values()):
             parser.error("Use distinct project directory names")

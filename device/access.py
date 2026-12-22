@@ -31,6 +31,11 @@ def capabilities(settings):
         grants.add("screen")
         if settings.role == "primary" and settings.skydive is not None:
             grants.add("skydive")
+    if sys.platform == "win32" and settings.capture:
+        from .windows_screen import WORKER, supported
+
+        if settings.capture == WORKER and supported():
+            grants.add("screen")
     if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
         grants.update({"files", "upload"})
     return grants

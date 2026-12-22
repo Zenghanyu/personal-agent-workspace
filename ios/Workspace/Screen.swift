@@ -105,7 +105,9 @@ final class ScreenFeed: ObservableObject {
         } catch {
             guard !Task.isCancelled else { return }
             stop()
-            errorMessage = "观看已结束。请确认 Mac 在线、屏幕录制权限生效，且没有其他设备正在观看。"
+            errorMessage = device.platform == "Windows"
+                ? "观看已结束。请确认电脑在线且已解锁，并在电脑上允许本次观看。每次最多 10 分钟。"
+                : "观看已结束。请确认 Mac 在线、屏幕录制权限生效，且没有其他设备正在观看。"
         }
     }
 }

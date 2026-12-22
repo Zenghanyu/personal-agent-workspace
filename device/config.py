@@ -126,11 +126,11 @@ class Settings(BaseModel):
 
     @classmethod
     def load(cls, home: Path):
-        return cls.model_validate_json((home / "config.json").read_text())
+        return cls.model_validate_json((home / "config.json").read_text(encoding="utf-8"))
 
     def initialize(self, home: Path):
         ensure_private(home)
-        with (home / "config.json").open("x") as file:
+        with (home / "config.json").open("x", encoding="utf-8") as file:
             json.dump(self.model_dump(mode="json"), file, indent=2, ensure_ascii=False)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
 
