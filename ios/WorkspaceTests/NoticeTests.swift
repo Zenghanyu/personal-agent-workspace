@@ -5,6 +5,26 @@ import UserNotifications
 final class NoticeTests: XCTestCase {
     private let client = String(repeating: "d", count: 24)
 
+    #if targetEnvironment(simulator)
+    @MainActor func testPrepareIndependentPolls() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Poll QA" else {
+            throw XCTSkip("Only for the disposable two-node review test")
+        }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        for label in ["Slow", "Fast"] {
+            let invite = try disposableInvite("WorkspacePoll\(label).json")
+            guard invite.name == "Poll \(label) QA", invite.grants == ["review"],
+                  try invite.address.checkedURL().host == "127.0.0.1" else { throw NodeError.invite }
+            try await fleet.pair(invite)
+        }
+        XCTAssertEqual(fleet.online.count, 2)
+        // This test host exits immediately. The separate UI runner must see both pairings on launch.
+        XCTAssertTrue(UserDefaults.standard.synchronize())
+        XCTAssertEqual(Fleet().devices, fleet.devices)
+    }
+    #endif
+
     private func job(_ state: String, prompt: String = "continue", thread: String = "original",
                      error: String? = nil, updated: Double = 2) -> WorkItem {
         WorkItem(id: "job", thread: thread, prompt: prompt, action: "resume", mode: "assisted", state: state,

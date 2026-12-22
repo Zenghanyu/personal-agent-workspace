@@ -2,6 +2,20 @@ import XCTest
 @testable import Workspace
 
 final class ReplyTests: XCTestCase {
+    @MainActor func testConnectionFailureReasonsPreserveReadRecovery() {
+        let stopped = NodeError.connection(.cannotConnectToHost)
+        let slow = NodeError.connection(.timedOut)
+        XCTAssertTrue(stopped.localizedDescription.contains("原服务"))
+        XCTAssertTrue(slow.localizedDescription.contains("超时"))
+        XCTAssertTrue(ReadRecovery.retryable(stopped))
+        XCTAssertTrue(ReadRecovery.retryable(slow))
+        XCTAssertTrue(ReadRecovery.retryable(NodeError.connection(.notConnectedToInternet)))
+        for code in [URLError.Code.serverCertificateUntrusted, .serverCertificateNotYetValid,
+                     .serverCertificateHasUnknownRoot, .secureConnectionFailed, .userCancelledAuthentication] {
+            XCTAssertFalse(ReadRecovery.retryable(NodeError.connection(code)))
+        }
+    }
+
     @MainActor func testConversationReadRecoveryAndDelayLimit() async throws {
         var delays = [Int]()
         var notice = [Bool]()

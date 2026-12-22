@@ -156,70 +156,83 @@ final class Fleet: ObservableObject {
         }
     }
 
+    // Opening a notice can verify the device before the next scheduled refresh.
+    // Respect any revoked grants immediately, including in persisted pairing metadata.
+    private func accept(_ status: DeviceStatus, for device: Device) async throws {
+        try Task.checkCancellation()
+        guard status.id == device.id, status.version == 1,
+              let index = devices.firstIndex(where: { $0.client == device.client && $0.id == device.id })
+        else { throw NodeError.identity }
+        let previous = devices[index]
+        online[device.id] = status
+        closeInaccessibleConversation(on: device, grants: status.grants)
+        consecutiveErrors[device.client] = 0
+        if unavailable.contains(device.client) { unavailable.remove(device.client) }
+        errors.removeValue(forKey: device.id)
+        if status.grants != previous.grants {
+            var updated = devices
+            updated[index].grants = status.grants
+            let removed = Set(previous.grants).subtracting(status.grants)
+            if !removed.isDisjoint(with: ["sessions", "resume", "chat"]) {
+                changeRules(for: device) { $0.revoked(removed, client: device.client) }
+            }
+            save(updated)
+            reviewGeneration[device.client, default: 0] += 1
+            reviewItems[device.id] = reviewItems[device.id]?.filter { $0.canRead(status.grants) }
+            history[device.id] = history[device.id]?.filter { $0.readable(with: status.grants) }
+            if !removed.isDisjoint(with: ["sessions", "resume", "replies"]) {
+                catalogs.removeValue(forKey: device.id)
+            }
+        }
+        if !canPollReviews(device) { reviewItems.removeValue(forKey: device.id) }
+        if status.grants.contains("files") {
+            if previous.hasTaskFileGrants && !status.hasTaskFileGrants {
+                await invalidateFiles(previous)
+                guard devices.contains(where: { $0.client == device.client && $0.grants.contains("files") })
+                else { throw NodeError.forbidden }
+            }
+            blockedFiles.remove(device.client)
+        } else if previous.grants.contains("files") || deliveries[device.client] != nil {
+            await invalidateFiles(previous)
+        }
+    }
+
     func refresh(_ device: Device, waitForFiles: Bool = true) async {
-        guard refreshing.insert(device.id).inserted else { return }
-        defer { refreshing.remove(device.id) }
+        guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }),
+              refreshing.insert(device.client).inserted else { return }
+        defer { refreshing.remove(device.client) }
         do {
             let node = try Node(device)
             let status = try await node.status()
-            guard status.id == device.id, status.version == 1 else { throw NodeError.identity }
-            guard let index = devices.firstIndex(where: { $0.client == device.client }) else { return }
-            online[device.id] = status
-            closeInaccessibleConversation(on: device, grants: status.grants)
-            consecutiveErrors[device.client] = 0
-            if unavailable.contains(device.client) { unavailable.remove(device.client) }
-            errors.removeValue(forKey: device.id)
-            if status.grants != devices[index].grants {
-                var updated = devices
-                updated[index].grants = status.grants
-                let removed = Set(devices[index].grants).subtracting(status.grants)
-                if !removed.isDisjoint(with: ["sessions","resume","chat"]) {
-                    changeRules(for: device) { $0.revoked(removed, client: device.client) }
-                }
-                save(updated)
-                reviewGeneration[device.client, default: 0] += 1
-                reviewItems[device.id] = reviewItems[device.id]?.filter {
-                    status.grants.contains($0.job == nil ? "review" : "resume")
-                }
-                history[device.id] = history[device.id]?.filter { status.grants.contains($0.action) }
-            }
-            if status.grants.contains("files") {
-                if device.hasTaskFileGrants && !status.hasTaskFileGrants {
-                    await invalidateFiles(device)
-                    guard devices.contains(where: { $0.client == device.client }) else { return }
-                }
-                blockedFiles.remove(device.client)
-            } else if device.grants.contains("files") || deliveries[device.client] != nil {
-                await invalidateFiles(device)
-            }
-            if Set(status.grants).isDisjoint(with: ["resume", "review"]) {
-                reviewItems.removeValue(forKey: device.id)
-            }
+            try await accept(status, for: device)
             if status.grants.contains("sessions") {
                 let list: SessionCatalog? = try? await node.get("sessions")
-                guard devices.contains(where: { $0.client == device.client }) else { return }
+                guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }),
+                      online[device.id]?.grants.contains("sessions") == true else { return }
                 catalogs[device.id] = list
             } else {
                 catalogs.removeValue(forKey: device.id)
             }
-            if let jobs = try? await node.jobs(), devices.contains(where: { $0.client == device.client }) {
+            if let jobs = try? await node.jobs(), !Task.isCancelled,
+               devices.contains(where: { $0.client == device.client }), let current = online[device.id] {
                 if let past = history[device.id],
                    jobs.contains(where: { job in
                        job.publishedFiles && !past.contains { $0.id == job.id && $0.publishedFiles }
                    }) { nextFileCheck[device.client] = nil }
                 let previous = history[device.id] ?? []
-                history[device.id] = jobs.filter { $0.readable(with: status.grants) }.map { item in
+                history[device.id] = jobs.filter { $0.readable(with: current.grants) }.map { item in
                     if let known = previous.first(where: { $0.id == item.id }), !item.canFollow(known) { return known }
                     return item
                 }
             }
-            if let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
+            if !Task.isCancelled, let live = devices.first(where: { $0.client == device.client }), canReadFiles(live) {
                 if waitForFiles { await synchronizeFiles(live) }
                 else { Task { await synchronizeFiles(live) } }
             }
         } catch {
             guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
             online.removeValue(forKey: device.id)
+            reviewGeneration[device.client, default: 0] += 1
             reviewItems.removeValue(forKey: device.id)
             if let failures = consecutiveErrors[device.client] {
                 consecutiveErrors[device.client] = failures + 1
@@ -236,16 +249,22 @@ final class Fleet: ObservableObject {
         }
     }
 
-    func refreshReviews(for device: Device) async {
+    func canPollReviews(_ device: Device) -> Bool {
         guard let status = online[device.id],
-              !Set(status.grants).isDisjoint(with: ["resume", "review"]) else { return }
+              devices.contains(where: { $0.id == device.id && $0.client == device.client }) else { return false }
+        return status.grants.contains("review") ||
+            (status.grants.contains("sessions") && status.grants.contains("resume"))
+    }
+
+    func refreshReviews(for device: Device) async {
+        guard !Task.isCancelled, canPollReviews(device) else { return }
         let generation = (reviewGeneration[device.client] ?? 0) + 1
         reviewGeneration[device.client] = generation
         let latest = try? await Node(device).reviews()
         guard !Task.isCancelled, generation == reviewGeneration[device.client],
-              devices.contains(where: { $0.client == device.client }),
-              online[device.id] != nil else { return }
-        if latest != reviewItems[device.id] { reviewItems[device.id] = latest }
+              canPollReviews(device), let current = online[device.id] else { return }
+        let readable = latest?.filter { $0.canRead(current.grants) }
+        if readable != reviewItems[device.id] { reviewItems[device.id] = readable }
     }
 
     func clearReview(_ entry: LocatedReview) {
@@ -255,12 +274,7 @@ final class Fleet: ObservableObject {
 
     func verifyConnection(to device: Device) async throws {
         let status = try await Node(device).status()
-        try Task.checkCancellation()
-        guard status.id == device.id, status.version == 1,
-              devices.contains(where: { $0.client == device.client }) else { throw NodeError.identity }
-        online[device.id] = status
-        closeInaccessibleConversation(on: device, grants: status.grants)
-        errors.removeValue(forKey: device.id)
+        try await accept(status, for: device)
     }
 
     func refreshReviews() async {
@@ -271,22 +285,23 @@ final class Fleet: ObservableObject {
         }
     }
 
-    func observeReviews() async {
-        while !Task.isCancelled {
-            await refreshReviews()
+    // Foreground project callbacks rely on a poll within 15 seconds. A stalled
+    // sibling or a large session catalog must not hold up this heartbeat.
+    func observeReviews(client: String) async {
+        while !Task.isCancelled, let device = devices.first(where: { $0.client == client }), canPollReviews(device) {
+            await refreshReviews(for: device)
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
     }
 
-    func observe() async {
-        for device in devices where canReadFiles(device) {
-            guard !Task.isCancelled else { return }
-            nextFileCheck[device.client] = nil
+    func observe(client: String) async {
+        if let device = devices.first(where: { $0.client == client }), canReadFiles(device) {
+            nextFileCheck[client] = nil
             await restoreFiles(device)
         }
-        while !Task.isCancelled {
-            await refresh(waitForFiles: false)
-            let delay = jobs.contains { $0.item.active } ? 4 : 15
+        while !Task.isCancelled, let device = devices.first(where: { $0.client == client }) {
+            await refresh(device, waitForFiles: false)
+            let delay = online[device.id] != nil && history[device.id]?.contains(where: \.active) == true ? 4 : 15
             do { try await Task.sleep(for: .seconds(delay)) } catch { break }
         }
     }
@@ -356,6 +371,31 @@ struct DeviceMark: View {
                     .frame(width: 11, height: 11).overlay(Circle().stroke(.background, lineWidth: 2))
             }
             .accessibilityHidden(true)
+    }
+}
+
+struct DeviceReconnect: View {
+    let device: Device
+    @EnvironmentObject private var fleet: Fleet
+    @State private var checking = false
+
+    var body: some View {
+        if let error = fleet.errors[device.id] {
+            Text(error).font(.callout).foregroundStyle(.secondary)
+            Button {
+                guard !checking else { return }
+                checking = true
+                Task {
+                    defer { checking = false }
+                    await fleet.refresh(device, waitForFiles: false)
+                }
+            } label: {
+                if checking { ProgressView().accessibilityLabel("正在核对设备") }
+                else { Label("重新连接", systemImage: "arrow.clockwise") }
+            }
+            .disabled(checking)
+            .accessibilityIdentifier("retryDeviceConnection")
+        }
     }
 }
 
@@ -463,9 +503,9 @@ struct DevicePage: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                if let error = fleet.errors[device.id] { Text(error).font(.callout).foregroundStyle(.orange) }
                 LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
                     .textSelection(.enabled)
+                DeviceReconnect(device: device)
             }
             if let status = fleet.online[device.id] {
                 Section("实时资源") {
@@ -486,7 +526,7 @@ struct DevicePage: View {
                     }
                 }
             }
-            Section("设备权限") {
+            Section(fleet.online[device.id] == nil ? "上次连接时的权限" : "设备权限") {
                 ForEach(fleet.online[device.id]?.grants ?? device.grants, id: \.self) {
                     Label(Device.capabilities[$0] ?? $0, systemImage: "checkmark.shield")
                 }

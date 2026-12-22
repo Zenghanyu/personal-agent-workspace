@@ -26,14 +26,15 @@ struct WorkspacePage: View {
                                     DeviceMark(device: device)
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(device.name).font(.headline).foregroundStyle(.primary)
-                                        Text(device.label + (fleet.online[device.id] != nil ? " · 在线" : " · 离线"))
+                                        Text(device.label + (fleet.online[device.id] != nil ? " · 在线" :
+                                            fleet.errors[device.id] == nil ? " · 正在连接" : " · 离线"))
                                             .foregroundStyle(.secondary).font(.subheadline)
                                     }
                                     Spacer()
                                     Image(systemName: "chevron.up.chevron.down")
                                 }.padding(.vertical, 5)
                             }
-                            if let error = fleet.errors[device.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                            DeviceReconnect(device: device).id(device.client)
                         }
                         DeviceTools(device: device, project: $project)
                     }.refreshable { await fleet.refresh() }

@@ -17,6 +17,19 @@ struct WorkspaceApp: App {
             .tint(.indigo)
             .sheet(isPresented: $fleet.pairing) { PairDevice() }
             .modifier(NoticeObserver())
+            .background {
+                // Scope both loops to the pairing, not the selected tab or the entire fleet.
+                // Removing one pairing cancels just its work. Leaving the foreground cancels all.
+                if phase == .active {
+                    ForEach(fleet.devices, id: \.client) { device in
+                        Color.clear
+                            .task { await fleet.observe(client: device.client) }
+                            .task(id: fleet.canPollReviews(device)) {
+                                await fleet.observeReviews(client: device.client)
+                            }
+                    }
+                }
+            }
             .environmentObject(notifications)
             .environmentObject(fleet)
             .onOpenURL { url in
@@ -32,12 +45,6 @@ struct WorkspaceApp: App {
                 if phase == .active && !fleet.barkVisibleRoutes.isEmpty {
                     await fleet.markBarkVisible(fleet.barkVisibleRoutes)
                 }
-            }
-            .task(id: phase) {
-                if phase == .active { await fleet.observe() }
-            }
-            .task(id: phase) {
-                if phase == .active { await fleet.observeReviews() }
             }
         }
     }

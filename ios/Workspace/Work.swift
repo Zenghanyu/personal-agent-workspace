@@ -173,7 +173,7 @@ struct Conversation: Codable, Hashable {
 enum ReadRecovery {
     static func retryable(_ error: Error) -> Bool {
         switch error {
-        case NodeError.offline: true
+        case NodeError.offline, NodeError.cannotConnect, NodeError.timedOut: true
         case NodeError.response(let code, _): [408, 502, 503, 504].contains(code)
         default: false
         }

@@ -4,8 +4,18 @@ import Security
 
 enum NodeError: LocalizedError {
     case invite, duplicate, identity, expired, unauthorized, forbidden, offline, reply, integrity
-    case grantsChanged
+    case grantsChanged, cannotConnect, timedOut
     case response(Int, String)
+
+    static func connection(_ code: URLError.Code) -> NodeError {
+        switch code {
+        case .cancelled, .userCancelledAuthentication, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed: .identity
+        case .cannotConnectToHost: .cannotConnect
+        case .timedOut: .timedOut
+        default: .offline
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +26,8 @@ enum NodeError: LocalizedError {
         case .unauthorized: "授权已撤销，请重新配对。"
         case .forbidden: "此次配对没有授予该权限。"
         case .grantsChanged: "设备返回的权限和配对码不一致。请核对权限后生成新码。"
+        case .cannotConnect: "连不上这台设备的 Workspace 服务。请确认原服务已启动，地址和端口与配对时一致。"
+        case .timedOut: "设备响应超时。请检查设备是否休眠、两端是否仍在同一个 Tailscale 网络。"
         case .offline: "连接失败。请在 iPhone 设置中允许 Workspace 联网，并确认两端已连接同一个 Tailscale 网络，设备服务正在运行。"
         case .reply: "设备返回的内容不完整。"
         case .integrity: "文件校验失败，请重新下载。"
@@ -245,11 +257,7 @@ final class Node: Sendable {
             return data
         } catch let error as URLError {
             if Task.isCancelled { throw CancellationError() }
-            switch error.code {
-            case .cancelled, .userCancelledAuthentication, .serverCertificateUntrusted, .serverCertificateHasBadDate,
-                 .serverCertificateHasUnknownRoot, .secureConnectionFailed: throw NodeError.identity
-            default: throw NodeError.offline
-            }
+            throw NodeError.connection(error.code)
         }
     }
 

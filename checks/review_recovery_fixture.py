@@ -11,6 +11,7 @@ import uvicorn
 from fastapi.responses import JSONResponse
 
 from device.api import create_app
+from device.bark import provider_file
 from device.config import Settings
 from device.identity import Store
 from device.reviews import Prompt
@@ -27,6 +28,7 @@ async def main():
         settings.name == "Workspace Alert QA"
         and settings.address == "127.0.0.1"
         and not settings.via_host
+        and not provider_file(home).exists()
         and settings.projects == {"Workspace": home / "Workspace"}
         and not any(
             (
@@ -44,7 +46,7 @@ async def main():
     owner = clients[0]["id"]
     app = create_app(home, settings)
     queue = app.state.reviews
-    if app.state.push.bark.status(clients[0])["bark"]["active"]:
+    if app.state.push.bark.secret:
         parser.error("Disable all external notification delivery on the test node")
     queue.unroute(owner, "Workspace")
     queue.route(owner, "Workspace")

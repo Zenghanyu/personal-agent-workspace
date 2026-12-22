@@ -3,6 +3,108 @@ import XCTest
 #if targetEnvironment(simulator)
 final class NoticeUITests: XCTestCase {
     @MainActor
+    func testLeavingForegroundAndRemovingOnlyOnePoller() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Poll QA" else {
+            throw XCTSkip("Requires the disposable foreground lease fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let banner = app.buttons["reviewBanner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertTrue(banner.label.contains("Poll Slow QA"))
+        banner.tap()
+        XCTAssertTrue(app.staticTexts["切到后台后交回电脑"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        // The test node has no background delivery. Allow its 15-second presence lease to expire.
+        try await Task.sleep(for: .seconds(18))
+        app.activate()
+        XCTAssertTrue(app.staticTexts["请求已取消，不能再提交。"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["允许本次操作"].exists)
+        app.buttons["backToChat"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 9))
+        banner.tap()
+        XCTAssertTrue(app.staticTexts["解除模拟配对时关闭请求"].waitForExistence(timeout: 5))
+        app.buttons["backToChat"].tap()
+        let bar = app.tabBars.firstMatch
+        bar.buttons["设备"].tap()
+        let primary = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Poll Slow QA")).firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 4))
+        primary.tap()
+        guard app.staticTexts["连接地址, 127.0.0.1:17477"].waitForExistence(timeout: 5) else {
+            return XCTFail("Expected a disposable loopback node")
+        }
+        let remove = app.buttons["解除配对"]
+        if !remove.exists || !remove.isHittable { app.swipeUp() }
+        remove.tap()
+        app.buttons["撤销权限并移除"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["设备"].waitForExistence(timeout: 6))
+        XCTAssertFalse(primary.exists)
+        bar.buttons["助手"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 9))
+        XCTAssertTrue(banner.label.contains("Poll Fast QA"))
+        banner.tap()
+        XCTAssertTrue(app.staticTexts["保留的副设备"].waitForExistence(timeout: 5))
+        app.buttons["拒绝"].tap()
+        XCTAssertTrue(app.buttons["backToChat"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testReconnectOriginalPrimaryAfterHandlingAnotherRequest() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Poll QA" else {
+            throw XCTSkip("Requires the disposable primary restart fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 8))
+        let banner = app.buttons["reviewBanner"]
+        let retry = app.buttons["retryDeviceConnection"]
+        bar.buttons["工作台"].tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "原服务")).firstMatch.exists)
+        bar.buttons["助手"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        XCTAssertTrue(banner.label.contains("Poll Fast QA"))
+        banner.tap()
+        XCTAssertTrue(app.staticTexts["副设备可以继续工作"].waitForExistence(timeout: 5))
+        app.buttons["拒绝"].tap()
+        XCTAssertTrue(app.buttons["backToChat"].waitForNonExistence(timeout: 4))
+        bar.buttons["工作台"].tap()
+        // A scheduled refresh may have already reconnected on slower simulators.
+        if retry.exists { retry.tap() }
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 6))
+        bar.buttons["助手"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 9))
+        XCTAssertTrue(banner.label.contains("Poll Slow QA"))
+        banner.tap()
+        XCTAssertTrue(app.staticTexts["主设备重新上线"].waitForExistence(timeout: 5))
+        app.buttons["拒绝"].tap()
+        XCTAssertTrue(app.buttons["backToChat"].waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testSlowDeviceDoesNotDelayOtherApprovals() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Poll QA" else {
+            throw XCTSkip("Requires two disposable review nodes")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let banner = app.buttons["reviewBanner"]
+        for (index, title) in ["第一条模拟请求", "第二条模拟请求"].enumerated() {
+            XCTAssertTrue(banner.waitForExistence(timeout: index == 0 ? 12 : 23))
+            XCTAssertTrue(banner.label.contains("Poll Fast QA") && banner.label.contains("Workspace"))
+            banner.tap()
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 4))
+            app.buttons["拒绝"].tap()
+            XCTAssertTrue(app.buttons["backToChat"].waitForNonExistence(timeout: 5))
+        }
+        XCTAssertFalse(banner.exists)
+    }
+
+    @MainActor
     func testRecoverLostAnswerAndApprovalReceipts() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Alerts QA" else {
             throw XCTSkip("Requires the disposable review recovery service")

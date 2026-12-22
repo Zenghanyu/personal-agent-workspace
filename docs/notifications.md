@@ -9,6 +9,12 @@
 
 通知不携带命令、问题正文、回答、配对密钥或模型密钥。通知点开后不执行任何操作。离线、过期、已被处理或已撤销的请求无法再次授权。通知可能因为系统专注模式、网络状况或投递延迟而晚到，实际状态以原设备为准。
 
+## 多台设备同时在线
+
+从 iPhone 第 22 版起，前台会分别查询各台设备的待办。上一轮查询结束约 3 秒后，手机再向同一台设备查询。设备状态和任务记录按各自的进度刷新，有活动任务时约 4 秒一次，空闲时约 15 秒一次。慢设备不会让另一台电脑停等。
+
+如果某台电脑只使用前台转发，超过 15 秒没有收到手机查询时，它会把尚未回答的请求交回本机。回到 App 时会重新核对原请求，已经交回的请求不能再批准。配置后台投递时的处理见下文。
+
 ## 后台提醒可选 Bark
 
 使用个人签名也可以通过 [Bark · 给你的手机发推送](https://apps.apple.com/cn/app/id1403753865) 收到后台通知。支持官方默认服务器。只在你信任的节点上启用。它会知道这台手机的 Bark 推送 Key，获得 Key 的人可以向这台手机发通知。
@@ -96,6 +102,20 @@ python -m checks.notification_fixture --home TEST_NODE_DIRECTORY --simulator SIM
 ```
 
 这组测试检查真实系统本地横幅、点开回答、草稿保留、单次确认、模拟器主屏幕点击注入的远程提醒、从两条待办中定位指定请求以及拒绝回传。夹具不会执行卡片上显示的命令。模拟器注入未经过 Apple 的提供方服务器，真机验收需要合法的签名和开发或分发环境。
+
+### 验证多设备刷新和重连
+
+使用名为 `Workspace Poll QA` 的空白 iPhone 模拟器。每个场景都需要新的测试节点和空白 App 数据。只在一次性模拟器上操作，第三个场景会撤销模拟主设备的测试配对。
+
+1. 运行 `python -m checks.poll_fixture --invites INVITES`，按下表选择可选参数。使用新的私有目录接收邀请。服务只监听本机回环地址的 17477、17478 端口，项目为空目录，两台模拟节点都只允许处理审批。
+2. 等待 `Loopback pairings ready`，把目录中的 `WorkspacePollSlow.json` 和 `WorkspacePollFast.json` 移到这个模拟器的 Workspace 数据容器 `Library/Caches`。先运行 `NoticeTests/testPrepareIndependentPolls`。测试进程退出后，模拟器可能还需几秒钟写入配对。确认数据容器的 `Library/Preferences/app.personalagent.workspace.plist` 中 `workspace.pairedDevices.v1` 已包含两台测试设备，再运行下表对应的 `NoticeUITests` 方法。每次只运行选定的场景。
+3. 核对测试未跳过，且服务进程成功退出。脚本用节点记录验证请求去向和处理次数。退出后会清理临时节点目录。
+
+| 参数 | 界面测试 | 验证内容 |
+| --- | --- | --- |
+| 无 | `testSlowDeviceDoesNotDelayOtherApprovals` | 主设备同时卡住任务和审批查询，副设备跨过 15 秒时限仍可分别取走两条拒绝决定。 |
+| `--reconnect` | `testReconnectOriginalPrimaryAfterHandlingAnotherRequest` | 停止主设备服务，先在助手处理副设备请求，再重启主设备，使用原配对处理它的新请求。 |
+| `--lifecycle` | `testLeavingForegroundAndRemovingOnlyOnePoller` | 关闭后台投递，离开 App 18 秒，核对请求交回桌面。回到前台后移除主设备，验证该设备的新待办关闭、副设备仍能工作。 |
 
 ### 模拟回执丢失
 
