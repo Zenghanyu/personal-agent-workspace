@@ -284,7 +284,9 @@ final class Fleet: ObservableObject {
             for device in targets where online[device.id] != nil && device.grants.contains("sessions") {
                 group.addTask {
                     let list: SessionCatalog
-                    do { list = try await Node(device).get("sessions") }
+                    do {
+                        list = try await Node(device).get("sessions", query: [URLQueryItem(name: "fresh", value: "true")])
+                    }
                     catch { throw WorkFailure(code: "session_scan_pending") }
                     return (device, list)
                 }

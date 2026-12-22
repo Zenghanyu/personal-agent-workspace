@@ -31,7 +31,7 @@
 - [助手通知、Bark 后台提醒与 Apple 推送配置](docs/notifications.md)
 - [关机前将成品暂存到 VPS](docs/vps-cache.md)
 - [搜索项目、自动接续会话，或等原会话空闲再执行](docs/search.md)
-- [只读查看电脑上 Agent 的最近回复](docs/session-replies.md)
+- [查看电脑上 Agent 的最近回复，回到助手接续原会话](docs/session-replies.md)
 - [进程、服务、容器和指定日志的只读监测](docs/diagnostics.md)
 
 ## 开发预览

@@ -3,6 +3,24 @@ import XCTest
 
 final class SessionSelectionTests: XCTestCase {
     #if targetEnvironment(simulator)
+    @MainActor func testPrepareReplyHandoff() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Handoff QA" else {
+            throw XCTSkip("Only prepare a dedicated simulator")
+        }
+        let invite = try disposableInvite("WorkspaceHandoff.json")
+        let fleet = Fleet()
+        let grants = Set(invite.grants ?? [])
+        guard fleet.devices.isEmpty, invite.name == "Studio QA",
+              grants == ["sessions", "replies", "resume"] || grants == ["sessions", "replies"]
+        else { throw NodeError.invite }
+        try await fleet.pair(invite)
+        XCTAssertEqual(fleet.sessions.map(\.session.state), ["busy", "idle"])
+        XCTAssertEqual(fleet.sessions.last?.canResume, grants.contains("resume"))
+        XCTAssertNil(fleet.recentHandoff)
+        UserDefaults.standard.set(AssistantIdentity.original, forKey: AssistantIdentity.key)
+        UserDefaults.standard.set(Autonomy.autonomous.rawValue, forKey: "mode")
+    }
+
     @MainActor func testPrepareTwoNodeHandoff() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
             throw XCTSkip("Only prepare a dedicated simulator")
@@ -57,6 +75,31 @@ final class SessionSelectionTests: XCTestCase {
     private func select(_ prompt: String, online: Set<String> = ["m","n","v"]) -> SessionSelection {
         SessionSelection(prompt, devices: [mac,mini,vps], sessions: rows, online: online,
                          projects: ["m":["web", "web-api"], "n":["web-api", "天气", "empty"]])
+    }
+
+    func testHandoffIsBoundToTheOriginalPairingAndSession() {
+        let original = item(mac, "web", "a")
+        XCTAssertTrue(original.canResume)
+        XCTAssertTrue(item(mac, "web", "a", updated: 124).matchesSource(original))
+        let other = Device(id: mac.id, name: mac.name, role: mac.role, platform: mac.platform,
+                           client: "another", address: mac.address, grants: mac.grants)
+        let moved = Device(id: mac.id, name: mac.name, role: mac.role, platform: mac.platform,
+                           client: mac.client, address: NodeAddress(endpoint: mac.address.endpoint,
+                           pin: String(repeating: "2", count: 64)), grants: mac.grants)
+        for different in [item(mac, "web", "b"), item(mac, "api", "a"), item(mac, "web", "a", tool: "Codex CLI"),
+                          item(other, "web", "a"), item(moved, "web", "a"), item(mini, "web", "a")] {
+            XCTAssertFalse(different.matchesSource(original))
+        }
+        for grant in ["sessions", "resume"] {
+            var restricted = mac
+            restricted.grants.removeAll { $0 == grant }
+            XCTAssertFalse(LocatedSession(device: restricted, session: original.session).canResume)
+        }
+        for state in ["unknown", "busy"] {
+            let stale = AgentSession(ref: original.id, tool: "OMP", project: "web", state: state,
+                                     updated: 124, resumable: true)
+            XCTAssertFalse(LocatedSession(device: mac, session: stale).canResume)
+        }
     }
 
     func testCasualChatDoesNotRequestRouting() {

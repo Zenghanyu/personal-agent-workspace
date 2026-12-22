@@ -46,10 +46,12 @@ struct SessionList: View {
                                             .foregroundStyle(item.resumable && connected ? Color.indigo : .secondary)
                                     }
                                     Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
-                                    Text(Date(timeIntervalSince1970: item.updated), style: .relative)
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    HStack {
+                                        Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                                        Text("· \(item.ref.prefix(6))").monospaced()
+                                    }.font(.caption).foregroundStyle(.secondary)
                                 }.padding(.vertical, 4).contentShape(Rectangle())
-                            }.buttonStyle(.plain).disabled(!item.resumable || !connected)
+                            }.buttonStyle(.plain).disabled(!work.canResume || !connected)
                             if SessionReplies.allowed(on: work.device) {
                                 Button { reading = work } label: {
                                     Image(systemName: "text.bubble").frame(width: 42, height: 44)
@@ -82,7 +84,13 @@ struct SessionList: View {
             }
         }
         .searchable(text: $search, prompt: "项目、工具或设备")
-        .sheet(item: $reading) { SessionRepliesPage(source: $0) }
+        .onChange(of: fleet.request) { if fleet.request != nil { reading = nil } }
+        .sheet(item: $reading) { source in
+            SessionRepliesPage(source: source) { ready in
+                reading = nil
+                select(ready)
+            }
+        }
         .refreshable { await fleet.refresh() }
     }
 }

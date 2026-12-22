@@ -21,6 +21,7 @@ struct AssistantPage: View {
     @State private var searching = false
     @State private var showNotifications = false
     @State private var choosing = false
+    @State private var reading: LocatedSession?
     @State private var planHost: Device?
     @State private var waitOffer: SessionWait?
     @State private var waitReview: PlanLaunch?
@@ -116,6 +117,7 @@ struct AssistantPage: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("新对话", systemImage: "square.and.pencil") {
                             draft = ""
+                            askNext = false
                             pending = nil
                             fleet.conversation = Conversation()
                         }.disabled(busy)
@@ -132,7 +134,6 @@ struct AssistantPage: View {
                 reconnecting = false
                 if old.thread != new.thread || old.deviceID != nil && old.deviceID != new.deviceID {
                     messages = []
-                    askNext = false
                     if let pending, pending.submission.thread != new.thread ||
                         !fleet.devices.contains(where: { $0.id == new.deviceID && $0.client == pending.client }) {
                         self.pending = nil
@@ -148,6 +149,7 @@ struct AssistantPage: View {
             }
             .onChange(of: fleet.request) {
                 if fleet.request != nil {
+                    reading = nil
                     composing = false
                     editingName = false
                     searching = false
@@ -184,6 +186,7 @@ struct AssistantPage: View {
                     NotificationSettings().toolbar { Button("关闭") { showNotifications = false } }
                 }
             }
+            .sheet(item: $reading) { SessionRepliesPage(source: $0) }
             .sheet(isPresented: $choosing) {
                 NavigationStack {
                     SessionList(select: { work in
@@ -292,7 +295,7 @@ struct AssistantPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label(session.session.tool, systemImage: "terminal.fill").foregroundStyle(.indigo)
                 Text(session.session.project).font(.largeTitle.bold())
-                Text("\(session.device.name) · \(session.session.label)")
+                Text("\(session.device.name) · \(session.session.label) · \(session.id.prefix(6))")
                     .foregroundStyle(.secondary)
                 Text("下一条消息会发送到这个会话。").font(.callout).foregroundStyle(.secondary)
             }.padding(.top, 30)
@@ -304,9 +307,14 @@ struct AssistantPage: View {
                 if fleet.host == nil {
                     Button("添加智能体主机") { fleet.pairing = true }.buttonStyle(.borderedProminent)
                 }
-                if let action = fleet.sessions.first(where: { $0.session.resumable && fleet.online[$0.device.id] != nil }) {
+                if let action = fleet.recentHandoff {
                     Button {
-                        fleet.open(action)
+                        guard let latest = fleet.recentHandoff, latest.id == action.id,
+                              latest.device.client == action.device.client, latest.session == action.session else {
+                            failure = WorkFailure(code: "session_changed").localizedDescription
+                            return
+                        }
+                        fleet.open(latest)
                         composing = true
                     } label: {
                         VStack(alignment: .leading, spacing: 10) {
@@ -317,7 +325,7 @@ struct AssistantPage: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
                             .background(.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
-                    }
+                    }.accessibilityIdentifier("recentHandoff")
                 }
                 if !fleet.jobs.isEmpty {
                     Text("最近任务").font(.headline).padding(.top, 12)
@@ -347,6 +355,17 @@ struct AssistantPage: View {
                         .truncationMode(.middle)
                 }.disabled(busy || pending != nil)
                 Spacer()
+                if let session, SessionReplies.allowed(on: session.device) {
+                    Button {
+                        composing = false
+                        reading = session
+                    } label: {
+                        Image(systemName: "text.bubble").frame(minWidth: 40, minHeight: 36)
+                    }
+                    .disabled(fleet.online[session.device.id] == nil)
+                    .accessibilityLabel("查看原会话最近回复")
+                    .accessibilityIdentifier("readOriginalSession")
+                }
                 Menu {
                     if let host = fleet.coordinator {
                         Button("安排多 Agent 协作", systemImage: "arrow.triangle.branch") {

@@ -44,6 +44,78 @@ final class CoordinationUITests: XCTestCase {
         tap("协作")
     }
 
+    private func readOlderReply() {
+        let read = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "recentReplies-"))
+            .element(boundBy: 1)
+        XCTAssertTrue(read.waitForExistence(timeout: 12))
+        read.tap()
+        wait("sessionReply0", "Only original reply", timeout: 15)
+        XCTAssertEqual(item("sessionReply0").label, "Only original reply")
+        XCTAssertFalse(item("sessionReply1").exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "excluded")).firstMatch.exists)
+    }
+
+    func testReadOnlyReplyHasNoHandoff() throws {
+        try open(simulator: "Workspace Handoff QA")
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        tap("会话")
+        readOlderReply()
+        XCTAssertFalse(item("continueOriginalSession").exists)
+        tap("刷新")
+        wait("sessionReply0", "Only original reply", timeout: 8)
+        XCTAssertFalse(item("continueOriginalSession").exists)
+        tap("关闭")
+        XCTAssertTrue(item("sessionReply0").waitForNonExistence(timeout: 5))
+    }
+
+    func testReplyHandoffKeepsDraftAndApproval() throws {
+        try replyHandoff(change: false)
+    }
+
+    func testChangedReplyNeedsAnotherSelection() throws {
+        try replyHandoff(change: true)
+    }
+
+    private func replyHandoff(change: Bool) throws {
+        try open(simulator: "Workspace Handoff QA")
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        tap("executionMode")
+        tap("仅下一条先确认")
+        enter("prompt", "Only my draft")
+        if change {
+            tap("选择会话")
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.22)).tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+            app.tabBars.firstMatch.buttons["动态"].tap()
+            tap("会话")
+        }
+        readOlderReply()
+        tap("continueOriginalSession")
+        if change {
+            let warning = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "电脑上的会话已经更新"))
+            XCTAssertTrue(warning.firstMatch.waitForExistence(timeout: 8))
+            wait("sessionReply0", "Updated reply", timeout: 8)
+            tap("continueOriginalSession")
+        }
+        XCTAssertTrue(app.buttons["readOriginalSession"].waitForExistence(timeout: 8))
+        XCTAssertEqual(item("prompt").value as? String, "Only my draft")
+        XCTAssertTrue(app.buttons["executionMode"].label.contains("下一条先确认"))
+        XCTAssertTrue(app.buttons["Studio QA · Demo · OMP"].exists)
+        XCTAssertFalse(app.buttons["确认执行"].exists)
+        tap("readOriginalSession")
+        wait("sessionReply0", change ? "Updated reply" : "Only original reply", timeout: 8)
+        XCTAssertFalse(item("continueOriginalSession").exists)
+        tap("关闭")
+        XCTAssertEqual(item("prompt").value as? String, "Only my draft")
+        tap("发送")
+        XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["executionMode"].label.contains("下一条先确认"))
+        tap("取消任务")
+        XCTAssertTrue(app.buttons["确认执行"].waitForNonExistence(timeout: 8))
+    }
+
     func testReadRepliesWithoutResume() throws {
         try open(simulator: "Workspace Replies QA")
         app.tabBars.firstMatch.buttons["动态"].tap()

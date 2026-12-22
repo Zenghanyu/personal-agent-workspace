@@ -397,6 +397,12 @@ extension Fleet {
         selection = 0
     }
 
+    var recentHandoff: LocatedSession? {
+        // Apply the same recency and permission checks as an unqualified "继续".
+        guard let scope = try? selection(for: "继续"), let first = scope.choices.first else { return nil }
+        return try? scope.target(for: first.id, current: sessions, online: Set(online.keys))
+    }
+
     private func selection(for prompt: String, pinned: LocatedSession? = nil) throws -> SessionSelection {
         let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
         let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys),
