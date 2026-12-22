@@ -120,6 +120,7 @@ final class Fleet: ObservableObject {
             catch NodeError.unauthorized { /* Already revoked on the computer. */ }
         }
         try device.credential.remove()
+        defaults.removeObject(forKey: DesktopConnection.key(for: device))
         changeRules(for: device) { $0.forget(device.client) }
         setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)

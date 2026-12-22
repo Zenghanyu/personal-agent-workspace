@@ -55,6 +55,7 @@ struct Invitation: Decodable, Sendable {
         _ = try invite.address.checkedURL()
         if let grants = invite.grants {
             guard Set(grants).count == grants.count,
+                  !grants.contains("skydive") || grants.contains("screen"),
                   grants.allSatisfy({ Device.capabilities[$0] != nil })
             else { throw NodeError.invite }
         }
@@ -66,6 +67,7 @@ struct Device: Codable, Identifiable, Hashable, Sendable {
     static let capabilities = [
         "chat": "智能体对话", "sessions": "发现会话", "resume": "接续工作", "terminal": "交互终端",
         "screen": "观看屏幕", "files": "浏览与下载", "upload": "上传文件", "preview": "网页预览",
+        "skydive": "在观看画面时请求 Skydive 操作主电脑",
         "monitor": "只读查看进程、已配置服务与日志",
         "review": "处理电脑端 Agent 的授权和提问"
     ]
@@ -267,6 +269,7 @@ final class Node: Sendable {
         let registration: Enrollment = try await Node(invite.address).post("pair", ["code": invite.code, "name": name])
         let node = try Node(invite.address, token: registration.token)
         do {
+            if registration.grants.contains("skydive") && invite.grants == nil { throw NodeError.grantsChanged }
             if let grants = invite.grants, Set(registration.grants) != Set(grants) {
                 throw NodeError.grantsChanged
             }

@@ -2,11 +2,20 @@ import SwiftUI
 
 struct ScreenPage: View {
     let device: Device
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var assistant = DesktopConnection()
     @State private var index: ScreenIndex?
     @State private var failure: String?
 
     var body: some View {
         List {
+            if let result = assistant.result, result.requiresCheck {
+                Section("请检查上次 Skydive 协助") {
+                    Text(result.summary).foregroundStyle(.orange).font(.callout)
+                    Button("再次核实退出") { Task { await assistant.reconcile(device) } }
+                    Button("我已在 Mac 上核对") { assistant.clear() }
+                }
+            }
             if let failure {
                 Text(failure).foregroundStyle(.secondary)
                 Button("重试") { Task { await refresh() } }
@@ -21,7 +30,7 @@ struct ScreenPage: View {
                     Section {
                         ForEach(Array(index.displays.enumerated()), id: \.element.id) { number, item in
                             NavigationLink {
-                                Viewer(device: device, display: item)
+                                Viewer(device: device, display: item, assistant: assistant)
                             } label: {
                                 HStack(spacing: 14) {
                                     Image(systemName: "display").foregroundStyle(.tint).font(.title2)
@@ -40,6 +49,7 @@ struct ScreenPage: View {
         }
         .navigationTitle("实时屏幕").navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
+        .task(id: phase) { if phase == .active { await assistant.reconcile(device) } }
         .refreshable { await refresh() }
     }
 
@@ -54,12 +64,21 @@ private struct Viewer: View {
     let device: Device
     let display: ScreenIndex.Display
     @StateObject private var feed = ScreenFeed()
+    @ObservedObject var assistant: DesktopConnection
+    @State private var showingAssistant = false
+    @State private var approved: DesktopRequest?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @AppStorage("screenProfile") private var profile: ScreenProfile = .balanced
     @State private var revision = 0
     @State private var expanded = false
     @State private var suspended = false
+
+    private var canAssist: Bool {
+        device.role == "primary" && Set(device.grants).isSuperset(of: ["screen","skydive"])
+            && phase == .active && !suspended && feed.frame != nil && feed.errorMessage == nil
+            && assistant.result?.requiresCheck != true
+    }
 
     var body: some View {
         ZStack {
@@ -79,19 +98,30 @@ private struct Viewer: View {
                     .accessibilityLabel("来自 \(device.name) 的只读屏幕。可双击或双指缩放。")
             } else { ProgressView("正在连接显示器…").tint(.white) }
         }
-        .foregroundStyle(.white)
         .safeAreaInset(edge: .top) {
             if !expanded {
                 HStack {
                     Image(systemName: "eye").foregroundStyle(.white.opacity(0.7))
                     Text(device.name).font(.headline).lineLimit(1)
                     Spacer()
-                    Label("只读", systemImage: "lock.fill").font(.caption)
+                    if assistant.running {
+                        Label("Skydive 协助中", systemImage: "hand.raised.fill").foregroundStyle(.orange).font(.caption)
+                    } else if canAssist {
+                        Button("Skydive", systemImage: "cursorarrow.click") { showingAssistant = true }
+                            .accessibilityIdentifier("openDesktopHelper")
+                    } else { Label("只读", systemImage: "lock.fill").font(.caption) }
                 }.padding(.horizontal).padding(.vertical, 10).background(.black)
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if !expanded {
+            if assistant.running {
+                DesktopLiveBar(link: assistant)
+            } else if !expanded {
+                if let result = assistant.result {
+                    DesktopResultView(event: result, check: {
+                        Task { await assistant.reconcile(device) }
+                    }, clear: { assistant.clear() })
+                }
                 HStack(spacing: 18) {
                     Menu {
                         Picker("画质", selection: $profile) {
@@ -113,20 +143,38 @@ private struct Viewer: View {
                     .background(.black.opacity(0.68), in: Circle()).padding()
             }
         }
+        .foregroundStyle(.white)
         .tint(.white)
         .toolbar(.hidden, for: .tabBar, .navigationBar)
         .statusBarHidden(expanded)
-        .onChange(of: phase) {
-            if phase != .active { suspended = true; expanded = false; feed.stop() }
+        .sheet(isPresented: $showingAssistant, onDismiss: {
+            if let approved, canAssist { assistant.start(approved, device: device) }
+            approved = nil
+        }) {
+            DesktopComposer(device: device) { request in approved = request }
         }
+        .onChange(of: phase) {
+            if phase != .active { suspended = true; expanded = false; stopViewing() }
+        }
+        .onChange(of: canAssist) { if !canAssist { assistant.disconnect(); approved = nil; showingAssistant = false } }
         .onChange(of: profile) { feed.stop(); revision += 1 }
+        .task(id: phase == .active && !assistant.running) {
+            if phase == .active && !assistant.running { await assistant.reconcile(device) }
+        }
         .task(id: revision) {
             guard !suspended && phase == .active else { return }
             if revision > 0 { try? await Task.sleep(for: .milliseconds(400)) }
             guard !Task.isCancelled, !suspended else { return }
             await feed.watch(display, device: device, profile: profile)
         }
-        .onDisappear { feed.stop() }
+        .onDisappear { stopViewing() }
+    }
+
+    private func stopViewing() {
+        approved = nil
+        showingAssistant = false
+        assistant.disconnect()
+        feed.stop()
     }
 }
 

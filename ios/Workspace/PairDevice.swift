@@ -50,6 +50,10 @@ struct PairDevice: View {
                                 Label("此手机可以批准电脑端 Agent 发来的操作。每次批准都可能立即执行。", systemImage: "hand.raised")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
+                            if grants.contains("skydive") {
+                                Label("此手机可在观看时指示 Skydive 操作 Mac，包括已登录的应用。仅授权给可信手机。", systemImage: "cursorarrow.click")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
                         } else {
                             Label("旧版配对码未列出权限，可能包含完整终端操作。请先在电脑上核实。", systemImage: "exclamationmark.shield")
                                 .font(.footnote).foregroundStyle(.orange)
