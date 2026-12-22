@@ -18,6 +18,7 @@ on:
       - 'device/identity.py'
       - 'device/catalog.py'
       - 'device/sessions.py'
+      - 'device/test_sessions.py'
       - 'device/interactive.py'
       - 'device/test_interactive.py'
       - 'device/execution.py'
@@ -61,6 +62,10 @@ jobs:
           python -m unittest -v device.test_windows_node device.test_windows_protocol
           desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet desktop.test_recovery
           device.test_session_replies
+          device.test_sessions.SessionTests.test_torn_newest_event_never_exposes_a_previous_idle_turn
+          device.test_sessions.SessionTests.test_torn_harness_frame_does_not_uncover_an_old_end_event
+          device.test_sessions.SessionTests.test_harness_active_segment_beats_stale_json_copy_even_if_never_reopened
+          device.test_tasks.TaskTests.test_torn_tail_never_starts_even_with_matching_timestamp
           device.test_interactive.PreviewTests
           device.test_reviews.ReviewTests.test_no_revival_or_stale_read_after_grant_changes
           device.test_reviews.ReviewTests.test_withdrawal_does_not_cancel_unrelated_reviews

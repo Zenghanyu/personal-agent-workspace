@@ -230,7 +230,7 @@ def segment_rows(session):
             (MAX_EVENT, record[0]),
         ):
             if codec == 1 and isinstance(raw, bytes):
-                raw = catalog.decode_zstd(raw, MAX_EVENT)
+                raw = catalog.decode_zstd(raw, MAX_EVENT, complete=True)
             elif codec != 0 or not isinstance(raw, str):
                 break
             total += len(raw)

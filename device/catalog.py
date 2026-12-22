@@ -13,6 +13,7 @@ from pathlib import Path
 
 TOOLS = ("Codex App", "Codex CLI", "Claude Code", "OMP", "DeepSeek Harness")
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+MAX_FRAMES = 12
 
 
 def compressed(path, *, tail=False):
@@ -28,7 +29,7 @@ def compressed(path, *, tail=False):
 def compressed_events(data, *, tail):
     if tail:
         offset = len(data)
-        for _ in range(12):
+        for _ in range(MAX_FRAMES):
             previous = data.rfind(ZSTD_MAGIC, 0, offset)
             if previous < 0:
                 break
@@ -37,33 +38,56 @@ def compressed_events(data, *, tail):
             return b""
         data = data[offset:]
     limit = 4 * 1024 * 1024 if tail else 128 * 1024
-    output = decode_zstd(data, limit)
+    output = decode_zstd(data, limit, complete=tail)
     if tail and (len(output) > limit or not output.endswith(b"\n")):
         return b""
     return output
 
 
-def decode_zstd(data, limit):
+def decode_zstd(data, limit, *, complete=False):
     try:
         try:
             from compression import zstd
         except ImportError:
             import zstandard as zstd
 
-            stream = zstd.ZstdDecompressor(max_window_size=1 << 24).stream_reader(
-                io.BytesIO(data), read_across_frames=True
-            )
+            decoder = zstd.ZstdDecompressor(max_window_size=1 << 24)
+            with decoder.stream_reader(io.BytesIO(data), read_across_frames=True) as stream:
+                output = stream.read(limit + 1)
+            if complete and len(output) <= limit:
+                # The streaming reader silently accepts an unfinished last frame.
+                # Verify EOF only after bounding expansion across the same bytes.
+                rest = data
+                for _ in range(MAX_FRAMES):
+                    if not rest:
+                        break
+                    frame = decoder.decompressobj()
+                    frame.decompress(rest)
+                    if not frame.eof:
+                        return b""
+                    rest = frame.unused_data
+                if rest:
+                    return b""
+            return output
         else:
-            stream = zstd.ZstdFile(
-                io.BytesIO(data), "rb", options={zstd.DecompressionParameter.window_log_max: 24}
-            )
-        with stream:
-            output = stream.read(limit + 1)
+            output = bytearray()
+            for _ in range(MAX_FRAMES):
+                if not data or len(output) > limit:
+                    break
+                frame = zstd.ZstdDecompressor(options={zstd.DecompressionParameter.window_log_max: 24})
+                output += frame.decompress(data, limit + 1 - len(output))
+                if not frame.eof:
+                    if complete:
+                        return b""
+                    break
+                data = frame.unused_data
+            if complete and data:
+                return b""
     except (ImportError, EOFError):
         return b""
     except zstd.ZstdError:
         return b""
-    return output
+    return bytes(output)
 
 
 def header(path):
@@ -126,10 +150,18 @@ def records(roots):
                 with closing(
                     sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
                 ) as conn:
+                    conn.execute("PRAGMA trusted_schema=OFF")
                     fields = {row[1] for row in conn.execute("PRAGMA table_xinfo(sessions)")}
-                    activity = (
-                        "max(last_opened_at, created_at)" if "last_opened_at" in fields else "created_at"
-                    )
+                    activity = "coalesce(created_at, 0)"
+                    if "last_opened_at" in fields:
+                        activity = f"max(coalesce(last_opened_at, 0), {activity})"
+                    events = {row[1] for row in conn.execute("PRAGMA table_xinfo(events)")}
+                    if "head_segment_id" in fields and {"segment_id", "time", "seq"} <= events:
+                        # Compare the active segment with archival JSONL *before*
+                        # deduplicating the two formats. Ignore sibling segments.
+                        activity = f"""max({activity}, coalesce(
+                            (SELECT e.time FROM events AS e WHERE e.segment_id=sessions.head_segment_id
+                             ORDER BY e.seq DESC LIMIT 1), 0))"""
                     rows = conn.execute(f"""SELECT session_id, cwd, {activity}
                                             FROM sessions WHERE parent_session IS NULL""")
                     for identifier, cwd, timestamp in rows:

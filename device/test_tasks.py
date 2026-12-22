@@ -415,6 +415,27 @@ class TaskTests(unittest.TestCase):
         )
         self.assertEqual(self.client.post("/api/tasks", json=request(project="other")).status_code, 403)
 
+    def test_torn_tail_never_starts_even_with_matching_timestamp(self):
+        path = self.source / "writing.jsonl"
+        path.write_text(
+            json.dumps(dict(type="session", id="omp-writing", cwd=str(self.root)))
+            + '\n{"type":"message","message":{"role":"assistant","stopReason":"stop"}}\n'
+        )
+        os.utime(path, (time.time() - 60,) * 2)
+        with patch("device.sessions.agent_command", return_value=sys.executable):
+            (entry,) = self.client.get("/api/sessions").json()["sessions"]
+            self.assertTrue(entry["resumable"])
+            original = path.stat()
+            with path.open("ab") as output:
+                output.write(b'{"type":"message","message":')
+            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+            task = request(ref=entry["ref"], project="test", sessionUpdated=entry["updated"])
+            with patch("device.tasks.Engine.schedule") as start:
+                refused = self.client.post("/api/tasks", json=task)
+                self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "read_only"))
+                self.assertEqual(self.client.get("/api/tasks").json(), [])
+                start.assert_not_called()
+
     def test_direct_handoff_rechecks_even_a_warm_catalog_and_preserves_retries(self):
         path = self.source / "handoff.jsonl"
         path.write_text(

@@ -199,6 +199,76 @@ class SessionTests(unittest.TestCase):
         )
         self.assertEqual(current.state, "busy")
 
+    def test_torn_newest_event_never_exposes_a_previous_idle_turn(self):
+        self.create_sessions()
+        entries = list(scan(self.settings, self.roots).values())
+        self.assertCountEqual([s.tool for s in entries], COMMANDS)
+        originals = {s.path: s.path.read_bytes() for s in entries}
+        for data in (b'{"type":', b'{"type":"turn/end"}', b'not-json\n', b'[]\n'):
+            for path, original in originals.items():
+                path.write_bytes(original + data)
+                os.utime(path, (time.time() - 60,) * 2)
+            with patch("device.sessions.agent_command", return_value="fixture"):
+                sessions = list(scan(self.settings, self.roots).values())
+            self.assertCountEqual([s.tool for s in sessions], COMMANDS)
+            for session in sessions:
+                with self.subTest(tool=session.tool, data=data):
+                    self.assertEqual(session.state, "unknown")
+                    self.assertFalse(session.public(True)["resumable"])
+                    self.assertFalse(session.public(True)["canWaitForIdle"])
+        for path, original in originals.items():
+            path.write_bytes(original)
+            os.utime(path, (time.time() - 60,) * 2)
+        self.assertEqual({s.state for s in scan(self.settings, self.roots).values()}, {"idle"})
+
+    def test_torn_harness_frame_does_not_uncover_an_old_end_event(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            import zstandard as zstd
+
+        path = self.roots["DeepSeek Harness"] / "session.v5.jsonl.zstd"
+        head = dict(type="session", id="session-1", cwd=str(self.project))
+        idle = zstd.compress((json.dumps(head) + '\n{"type":"turn/end"}\n').encode())
+        new = zstd.compress(b'{"type":"turn/start"}\n')
+        for suffix in [new[:2], new[:8], new[:-1], new]:
+            path.write_bytes(idle + suffix)
+            os.utime(path, (time.time() - 60,) * 2)
+            with self.subTest(length=len(suffix)):
+                (entry,) = scan(self.settings, self.roots).values()
+                self.assertEqual(entry.state, "busy" if suffix == new else "unknown")
+
+    def test_harness_active_segment_beats_stale_json_copy_even_if_never_reopened(self):
+        root = self.roots["DeepSeek Harness"] / ".segments"
+        root.mkdir()
+        path = root / "sessions.sqlite"
+        db = sqlite3.connect(path)
+        try:
+            db.executescript("""
+                CREATE TABLE sessions(session_id, cwd, created_at, parent_session, last_opened_at, head_segment_id);
+                CREATE TABLE events(segment_id, seq, type, time);
+                INSERT INTO events VALUES (2,1,'turn/end',2000),(2,2,'turn/start',4000),(3,1,'turn/end',6000);
+            """)
+            db.execute("INSERT INTO sessions VALUES ('dsh-id',?,1000,NULL,NULL,2)", (str(self.project),))
+            db.commit()
+            old = self.write(
+                "DeepSeek Harness", "session",
+                dict(type="session", id="dsh-id", cwd=str(self.project)), dict(type="turn/end")
+            )
+            os.utime(old, (3, 3))
+            for opened in (None, 1200):
+                db.execute("UPDATE sessions SET last_opened_at=?", (opened,))
+                db.commit()
+                with self.subTest(opened=opened):
+                    (entry,) = scan(self.settings, self.roots).values()
+                    self.assertEqual((entry.path, entry.state, entry.updated), (path, "busy", 4))
+            db.execute("INSERT INTO events VALUES (2,3,'turn/end',5000)")
+            db.commit()
+            (entry,) = scan(self.settings, self.roots).values()
+            self.assertEqual((entry.path, entry.state, entry.updated), (path, "idle", 5))
+        finally:
+            db.close()
+
     def test_replacing_a_parent_with_a_symlink_does_not_retarget_discovery(self):
         parent = self.root / "workspace"
         (parent / "app").mkdir(parents=True)

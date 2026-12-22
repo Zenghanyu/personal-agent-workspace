@@ -62,13 +62,18 @@ def tail(path):
         with path.open("rb") as file:
             file.seek(max(0, os.fstat(file.fileno()).st_size - 192 * 1024))
             data = file.read(192 * 1024)
-    for line in reversed(data.splitlines()[-128:]):
+    # The writer may have stopped mid-append for longer than the busy grace
+    # period. Never look through a torn row to a previous turn's completion.
+    if not data.endswith(b"\n"):
+        return
+    for line in reversed(data.rsplit(b"\n", 129)[:-1][-128:]):
         try:
             row = json.loads(line)
         except (ValueError, RecursionError):
-            continue
-        if isinstance(row, dict):
-            yield row
+            return
+        if not isinstance(row, dict) or not isinstance(row.get("type"), str):
+            return
+        yield row
 
 
 def latest_state(tool, rows):
