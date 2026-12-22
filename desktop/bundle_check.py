@@ -19,6 +19,20 @@ def require(success, stage):
         raise RuntimeError("Workspace package check failed at " + stage)
 
 
+def wait_for_marker(stream, marker):
+    # Emulate the cursor-position report a real terminal sends to ConPTY.
+    # A report request may straddle two WebSocket messages.
+    probe = b"\x1b[6n"
+    output = b""
+    deadline = time.monotonic() + 15
+    while marker not in output:
+        data = stream.recv(timeout=max(0, deadline - time.monotonic()))
+        probe_window = output[-(len(probe) - 1) :] + data
+        for _ in range(probe_window.count(probe)):
+            stream.send(b"\x1b[1;1R")
+        output = (output + data)[-65536:]
+
+
 def terminal_roundtrip(client, tls):
     response = client.post("/api/terminals", json=dict(title="QA", rows=24, cols=90))
     require(response.status_code == 200, "terminal start")
@@ -33,13 +47,17 @@ def terminal_roundtrip(client, tls):
                 if os.name == "nt"
                 else b"printf 'PAW_%s\\n' CHECK_OK\r"
             )
-            stream.recv(timeout=15)
+            if os.name == "nt":
+                wait_for_marker(stream, b"PS ")
+            else:
+                stream.recv(timeout=15)
             stream.send(command)
-            output = b""
-            deadline = time.monotonic() + 15
-            while b"PAW_CHECK_OK" not in output:
-                require(time.monotonic() < deadline, "terminal echo")
-                output = (output + stream.recv(timeout=15))[-65536:]
+            wait_for_marker(stream, b"PAW_CHECK_OK")
+    except Exception:
+        statuses = client.get("/api/terminals").raise_for_status().json()
+        alive = any(row["id"] == response.json()["id"] and row["alive"] for row in statuses)
+        print("Temporary shell alive after WebSocket failure:", alive, flush=True)
+        raise
     finally:
         require(client.delete(path).status_code == 204, "terminal cleanup")
 

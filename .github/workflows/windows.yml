@@ -50,7 +50,7 @@ jobs:
       - name: Check the local node using disposable pairings and synthetic frames
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
-          desktop.test_node desktop.test_window desktop.test_bundled
+          desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet
           device.test_session_replies
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate

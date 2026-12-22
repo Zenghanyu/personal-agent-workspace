@@ -1,10 +1,11 @@
+import asyncio
 import io
 import struct
 import unittest
 from unittest.mock import Mock
 
 from device.windows_pty import MAX_INPUT, consume, validate
-from device.windows_terminal import HISTORY, Scrollback
+from device.windows_terminal import HISTORY, MAX_PENDING, OutputBuffer, Scrollback
 
 
 def s_header(cols, rows):
@@ -18,6 +19,31 @@ def d_frame(payload):
 class OneByte(io.BytesIO):
     def read(self, n=-1):
         return super().read(1) if n is None or n < 0 or n > 1 else super().read(n)
+
+
+class BufferTests(unittest.IsolatedAsyncioTestCase):
+    async def test_burst_and_final_drain(self):
+        buf = OutputBuffer()
+        data = "测试\r\n".encode() * 300
+        for byte in data:
+            self.assertTrue(buf.append(bytes([byte])))
+        self.assertTrue(buf.append(b"x" * (MAX_PENDING - len(data))))
+        self.assertFalse(buf.append(b"overflow"))
+        buf.close(discard=False)
+        result = bytearray()
+        while chunk := await buf.get():
+            self.assertLessEqual(len(chunk), 32768)
+            result.extend(chunk)
+        self.assertEqual(result, data + b"x" * (MAX_PENDING - len(data)))
+
+    async def test_disconnect_unblocks_reader_and_discards_pending(self):
+        buf = OutputBuffer()
+        waiting = asyncio.create_task(buf.get())
+        await asyncio.sleep(0)
+        buf.append(b"private")
+        buf.close()
+        self.assertIsNone(await asyncio.wait_for(waiting, 1))
+        self.assertFalse(buf.append(b"late"))
 
 
 class ProtocolTests(unittest.TestCase):

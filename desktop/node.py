@@ -32,8 +32,12 @@ class SetupError(Exception):
 def local_address():
     try:
         ip = ipaddress.IPv4Address(tailnet_ip())
+    except FileNotFoundError as exc:
+        raise SetupError("未找到 Tailscale。请确认已安装到应用程序或默认程序目录。") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise SetupError("读取 Tailscale 状态超时。请检查本机连接后重试。") from exc
     except Exception as exc:
-        raise SetupError("未检测到 Tailscale。请确认已安装、登录并连接，然后重试。") from exc
+        raise SetupError("未取得 Tailscale 地址。请确认已登录并连接，然后重试。") from exc
     if ip not in ipaddress.IPv4Network("100.64.0.0/10"):
         raise SetupError("没有可用的 Tailscale 私网地址。")
     return str(ip)

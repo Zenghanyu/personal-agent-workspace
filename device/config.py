@@ -6,6 +6,7 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -158,8 +159,44 @@ def ensure_private(home: Path):
         raise PermissionError(f"Expected a private directory (0700): {home}")
 
 
+def tailscale_cli(system, env):
+    """Resolve an executable without involving the shell or the working directory."""
+    windows = system == "win32"
+    binary = "tailscale.exe" if windows else "tailscale"
+    candidates = []
+    if windows:
+        for key in ("PROGRAMW6432", "PROGRAMFILES"):
+            if env.get(key):
+                candidates.append(Path(env[key]) / "Tailscale" / binary)
+    for entry in env.get("PATH", os.defpath).split(os.pathsep):
+        folder = Path(entry)
+        if folder.is_absolute():
+            candidates.append(folder / binary)
+    if system == "darwin":
+        candidates.append(Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale"))
+    for path in candidates:
+        if path.is_absolute() and path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    raise FileNotFoundError("Tailscale command unavailable")
+
+
 def tailnet_ip():
+    keys = (
+        "HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR", "XDG_RUNTIME_DIR",
+        "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA",
+        "APPDATA", "PROGRAMFILES", "PROGRAMW6432", "PROGRAMDATA",
+    )
+    env = {key: os.environ[key] for key in keys if key in os.environ}
+    if sys.platform == "darwin":
+        env["TAILSCALE_BE_CLI"] = "1"
     result = subprocess.run(
-        ["tailscale", "ip", "-4"], check=True, timeout=10, text=True, capture_output=True
+        [tailscale_cli(sys.platform, env), "ip", "-4"],
+        env=env,
+        check=True,
+        timeout=10,
+        text=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     return str(ipaddress.IPv4Address(result.stdout.strip()))

@@ -4,12 +4,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from desktop.bundle_check import wait_for_marker
 from desktop.bundled import main, worker
 
 
 class EntryTests(unittest.TestCase):
+    def test_cursor_query_and_prompt_across_frames(self):
+        stream = Mock()
+        stream.recv.side_effect = [b"\x1b[", b"6", b"n", b"P", b"S "]
+        wait_for_marker(stream, b"PS ")
+        stream.send.assert_called_once_with(b"\x1b[1;1R")
+
     def test_known_child_commands_only(self):
         root = Path(tempfile.gettempdir()).resolve() / "Workspace QA"
         script = root / "device"

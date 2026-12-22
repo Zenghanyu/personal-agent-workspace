@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from .windows_pty import MAX_INPUT, READY, validate
 
 HISTORY = 64 * 1024
+MAX_PENDING = 16 * 32768
 WORKER = Path(__file__).resolve().with_name("windows_pty.py")
 
 
@@ -131,6 +132,38 @@ async def launch(cwd, cols, rows):
     )
 
 
+class OutputBuffer:
+    """A single viewer, bounded by bytes even during many tiny ConPTY writes."""
+
+    def __init__(self):
+        self.ready = asyncio.Event()
+        self.pending = bytearray()
+        self.closed = False
+
+    def append(self, data):
+        if self.closed or len(self.pending) + len(data) > MAX_PENDING:
+            return False
+        self.pending.extend(data)
+        self.ready.set()
+        return True
+
+    def close(self, discard=True):
+        self.closed = True
+        if discard:
+            self.pending.clear()
+        self.ready.set()
+
+    async def get(self):
+        while not self.pending and not self.closed:
+            self.ready.clear()
+            await self.ready.wait()
+        if not self.pending:
+            return None
+        chunk = bytes(self.pending[:32768])
+        del self.pending[: len(chunk)]
+        return chunk
+
+
 class Console:
     def __init__(self, proc):
         self.proc = proc
@@ -161,12 +194,8 @@ class Console:
         try:
             while data := await self.proc.stdout.read(32768):
                 self.log.append(data)
-                if self.viewer is not None:
-                    if self.viewer.full():
-                        # Disconnect a stalled client rather than silently lose data mid-stream.
-                        self.detach(self.viewer)
-                    else:
-                        self.viewer.put_nowait(data)
+                if self.viewer is not None and not self.viewer.append(data):
+                    self.detach(self.viewer)
         except OSError:
             pass
         finally:
@@ -177,18 +206,15 @@ class Console:
     def attach(self):
         if not self.alive or self.viewer is not None:
             raise OSError("terminal_unavailable")
-        self.viewer = asyncio.Queue(maxsize=16)
+        self.viewer = OutputBuffer()
         if self.log.text:
-            self.viewer.put_nowait(self.log.text.replace("\n", "\r\n").encode())
+            self.viewer.append(self.log.text.replace("\n", "\r\n").encode())
         return self.viewer
 
     def detach(self, queue, discard=True):
         if self.viewer is queue:
             self.viewer = None
-            if discard or queue.full():
-                while not queue.empty():
-                    queue.get_nowait()
-            queue.put_nowait(None)
+            queue.close(discard)
 
     async def send(self, queue, data):
         if self.viewer is not queue or not self.alive:
