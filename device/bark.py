@@ -251,8 +251,10 @@ class Bark:
                     )
 
     @staticmethod
-    async def post(client, key, title, body, url, identifier):
+    async def post(client, key, title, body, url, identifier, *, ttl=0):
         # The key must never appear in a request URL or a log line.
+        # A short-lived entry lets the user find a banner silenced by Focus.
+        history = {"isArchive": "1", "ttl": str(min(ttl, CODE_TTL))} if ttl > 0 else {"isArchive": "0"}
         try:
             response = await client.post(
                 DESTINATION,
@@ -263,7 +265,7 @@ class Bark:
                     "group": "Workspace",
                     "id": identifier,
                     "url": url,
-                    "isArchive": "0",
+                    **history,
                 },
             )
             if response.status_code == 429 or response.status_code >= 500:
@@ -286,6 +288,7 @@ class Bark:
                     f"验证码 {code}，5 分钟内有效。点按返回，仅绑定自己刚发起的请求。",
                     f"paw-workspace://verify/{ticket['ticket']}/{code}",
                     "workspace-" + ticket["ticket"],
+                    ttl=CODE_TTL,
                 )
             if result != "sent":
                 raise HTTPException(502, "bark_unreachable" if result == "retry" else "bark_rejected")
@@ -313,6 +316,7 @@ class Bark:
             "点按打开助手，核对设备和项目后处理。",
             url_for(alert),
             fingerprint(alert.route),
+            ttl=max(1, min(CODE_TTL, int(alert.expires - time.time()))),
         )
 
 

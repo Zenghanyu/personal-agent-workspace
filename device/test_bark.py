@@ -60,6 +60,7 @@ class BarkTests(unittest.TestCase):
         self.assertEqual(args[1], self.key)
         self.assertTrue(args[4].startswith("paw-workspace://verify/" + pending["ticket"] + "/"))
         code = args[4].split("/")[-1]
+        self.assertEqual(self.outbound.await_args.kwargs["ttl"], 300)
         self.assertEqual(len(code), 6)
         self.assertNotIn("code", pending)
         return dict(ticket=pending["ticket"], code=code)
@@ -181,6 +182,7 @@ class BarkTests(unittest.TestCase):
             self.assertNotIn(self.owner, str(args[2:]))
             self.assertNotIn(self.key, repr(alert))
             self.assertIn("等你回答" if expected == question else "需要你授权", args[2])
+            self.assertTrue(0 < self.outbound.await_args.kwargs["ttl"] <= 90)
             self.relay.finish(alert, "sent")
         self.assertIsNone(self.relay.next_alert())
         self.assertEqual(self.outbound.await_count, 2)
@@ -264,6 +266,24 @@ class BarkTests(unittest.TestCase):
         body = json.loads(request.content)
         self.assertEqual(body["device_key"], self.key)
         self.assertEqual(body["isArchive"], "0")
+
+    def test_missed_banner_is_recoverable_only_for_bounded_time(self):
+        requests = []
+
+        def respond(request):
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, json={"code": 200})
+
+        async def exercise():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+                for ttl in (60, 86400, 0):
+                    await Bark.post(
+                        http, self.key, "title", "text", "paw-workspace://example", "id", ttl=ttl
+                    )
+
+        asyncio.run(exercise())
+        self.assertEqual([x.get("ttl") for x in requests], ["60", "300", None])
+        self.assertEqual([x["isArchive"] for x in requests], ["1", "1", "0"])
 
     @unittest.skipUnless(os.name == "posix", "POSIX mode")
     def test_private_file_protection(self):

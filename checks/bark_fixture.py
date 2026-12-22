@@ -45,8 +45,9 @@ async def main():
         db.execute("DELETE FROM bark_requests WHERE owner=?", (owner,))
     outbox = asyncio.Queue()
 
-    async def simulated_post(http, key, title, body, url, identifier):
+    async def simulated_post(http, key, title, body, url, identifier, *, ttl):
         assert key == "simulatedDeviceKey"
+        assert 0 < ttl <= 300
         assert owner not in url and "Workspace Alert QA" not in body and "private" not in body
         await outbox.put(url)
         if url.startswith("paw-workspace://verify/"):
