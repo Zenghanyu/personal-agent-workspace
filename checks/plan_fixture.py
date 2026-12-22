@@ -127,6 +127,18 @@ def main():
     node.state.plan_worker.trusted.trust(CachePeer.describe(folder / "host", config))
     outages = queue.SimpleQueue()
 
+    @cloud.middleware("http")
+    async def update_reviewed_session(request, call_next):
+        # Change the same idle session after the phone checks its local snapshot,
+        # before it can register the first step on the loopback worker.
+        if request.method == "POST" and request.url.path == "/api/plans":
+            outline = await request.json()
+            if outline.get("title", "").startswith("QA stale "):
+                with source.open("a") as transcript:
+                    transcript.write(json.dumps(rows[2]) + "\n")
+                os.utime(source, (time.time() - 10,) * 2)
+        return await call_next(request)
+
     @node.middleware("http")
     async def simulate_missed_status(request, call_next):
         # Fault injection is confined to one status read on the loopback worker.

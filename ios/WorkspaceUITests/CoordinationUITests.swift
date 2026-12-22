@@ -405,6 +405,28 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertFalse(item("openStep0").exists)
     }
 
+    func testUpdatedSessionStopsPlanDuringRegistration() throws {
+        try open()
+        activity()
+        tap("newPlan")
+        enter("planPrompt", "OMP check then OpenClaw draft")
+        tap("suggestPlan")
+        XCTAssertTrue(item("draftStep1").waitForExistence(timeout: 8))
+        let title = "QA stale " + UUID().uuidString.prefix(6)
+        enter("planTitle", title)
+        tap("reviewPlan")
+        XCTAssertTrue(item("checkPlanSession").waitForExistence(timeout: 6))
+        tap("startPlan")
+        XCTAssertTrue(app.staticTexts["电脑上的会话已经更新，请核对最新状态后再继续。"].waitForExistence(timeout: 10))
+        tap("返回核对")
+        XCTAssertTrue(item("draftStep0").waitForExistence(timeout: 5))
+        XCTAssertTrue(item("draftStep0").label.contains("OMP"))
+        XCTAssertTrue(item("draftStep1").label.contains("OpenClaw"))
+        tap("取消")
+        tap("openPlan-" + title, timeout: 28)
+        wait("planStage", "已取消")
+    }
+
     func testDetachedPlanAcrossRelaunch() throws {
         try open()
         app.tabBars.firstMatch.buttons["助手"].tap()

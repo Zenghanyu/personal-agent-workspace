@@ -18,6 +18,7 @@ struct PlanTarget: Identifiable, Sendable {
     let session: AgentSession?
     let offersFiles: Bool
     var supportsTriggers = false
+    var checksPlanSession = false
 
     var id: String { device.planIdentity + ":" + (session?.ref ?? "chat") }
     var tool: String { session?.tool ?? "OpenClaw" }
@@ -84,6 +85,7 @@ extension Fleet {
             .map { PlanTarget(device: $0.device, session: $0.session, offersFiles: supportsTaskFiles(on: $0.device)) }
         return (chats + coding).map { option in
             var target = option
+            target.checksPlanSession = online[target.device.id]?.planSessionVersionCheck == true
             target.supportsTriggers = online[host.id]?.planTriggers == true &&
                 online[target.device.id]?.planTriggers == true
             return target

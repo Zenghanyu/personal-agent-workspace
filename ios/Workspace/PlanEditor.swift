@@ -267,6 +267,7 @@ struct PlanEditor: View {
                   (plan.previous == nil && plan.items.count > 1) || target.supportsTriggers,
                   target.tool == item.target.tool, target.project == item.target.project,
                   item.waitForIdle || target.session == item.target.session,
+                  !item.immediateResume || target.checksPlanSession == item.target.checksPlanSession,
                   target.device.address == item.target.device.address,
                   !item.task.collect || (target.offersFiles && receivesFiles) else { return false }
             return !item.task.wouldStart || !approval(target, false).asks

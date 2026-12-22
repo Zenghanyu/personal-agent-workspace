@@ -32,6 +32,7 @@ struct PlanLaunch: Identifiable, Sendable {
         let token: String
         let after: [String]
         let waitForIdle: Bool
+        let immediateResume: Bool
         var id: String { task.id }
 
         var metadata: Step {
@@ -89,13 +90,17 @@ struct PlanLaunch: Identifiable, Sendable {
             let token = SymmetricKey(size: .bits256).withUnsafeBytes { data in
                 data.map { String(format: "%02x", $0) }.joined()
             }
+            // A deferred step may intentionally continue a later turn of this session.
+            let immediate = target.session != nil && step.after.isEmpty && !step.waitForIdle &&
+                startAt == nil && previous == nil
             let task = Submission(id: key, thread: key, prompt: step.text,
                                   ref: target.session?.ref, mode: rule.mode, automatic: rule.automatic,
                                   project: target.project, collect: collectFiles && target.offersFiles,
-                                  omitMemory: omitMemory && target.session == nil)
+                                  omitMemory: omitMemory && target.session == nil,
+                                  sessionUpdated: immediate && target.checksPlanSession ? target.session?.updated : nil)
             return Item(target: target, task: task, token: token,
                         after: steps.map(\.id).filter(step.after.contains).compactMap { ids[$0] },
-                        waitForIdle: step.waitForIdle)
+                        waitForIdle: step.waitForIdle, immediateResume: immediate)
         }
     }
 

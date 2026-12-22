@@ -72,6 +72,7 @@ final class CoordinationTests: XCTestCase {
         XCTAssertEqual(options.map(\.tool), ["OpenClaw","OMP"])
         XCTAssertTrue(options.allSatisfy(\.available))
         XCTAssertTrue(options.allSatisfy(\.supportsTriggers))
+        XCTAssertEqual(options.map(\.checksPlanSession), [false, true])
         XCTAssertEqual(options.map(\.canWait), [false, true])
     }
     #endif
@@ -95,6 +96,40 @@ final class CoordinationTests: XCTestCase {
     private func draft() -> [PlanDraftStep] {
         let first = PlanDraftStep(prompt: "private task", target: targets[1].id, ask: true)
         return [first, PlanDraftStep(prompt: "write a guide", target: targets[0].id, after: [first.id])]
+    }
+
+    func testOnlyImmediateResumesPinTheVersionOnTheExecutingDevice() throws {
+        var capable = targets
+        for i in capable.indices {
+            capable[i].checksPlanSession = true
+            capable[i].supportsTriggers = true
+        }
+        func make(_ steps: [PlanDraftStep], at: Int? = nil, after: PlanPrerequisite? = nil) throws -> PlanLaunch {
+            try PlanLaunch(host: host, title: "QA", hours: 1, steps: steps, targets: capable,
+                           collectFiles: false, omitMemory: false, startAt: at, previous: after) { target, ask in
+                ApprovalPlan(mode: .autonomous, requestConfirmation: ask, action: target.action, allowed: true)
+            }
+        }
+        var steps = draft()
+        steps.append(PlanDraftStep(prompt: "later", target: steps[0].target, after: [steps[1].id]))
+        let plan = try make(steps)
+        XCTAssertEqual(plan.items.map(\.immediateResume), [true, false, false])
+        XCTAssertEqual(plan.items.map(\.task.sessionUpdated), [34, nil, nil])
+        let outline = String(decoding: try JSONEncoder().encode(plan.outline), as: UTF8.self)
+        XCTAssertFalse(outline.contains("sessionUpdated"))
+        func fields(_ launch: PlanLaunch) throws -> [String: Any] {
+            let assignment = launch.assignment(launch.items[0], expires: 4000)
+            let data = try JSONEncoder().encode(assignment)
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return try XCTUnwrap(payload["task"] as? [String: Any])
+        }
+        XCTAssertEqual(try fields(plan)["sessionUpdated"] as? Double, 34)
+        XCTAssertNil(try fields(launch())["sessionUpdated"])
+        XCTAssertNil(try fields(make(steps, at: Int(Date.now.timeIntervalSince1970) + 600))["sessionUpdated"])
+        let gate = PlanPrerequisite(id: UUID().uuidString.lowercased(), title: "Earlier")
+        XCTAssertNil(try fields(make(steps, after: gate))["sessionUpdated"])
+        steps[0].waitForIdle = true
+        XCTAssertNil(try fields(make(steps))["sessionUpdated"])
     }
 
     private func launch(_ steps: [PlanDraftStep]? = nil, startAt: Int? = nil) throws -> PlanLaunch {

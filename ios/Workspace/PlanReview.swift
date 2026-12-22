@@ -165,6 +165,15 @@ struct PlanReview: View {
                         if item.waitForIdle {
                             Label("等待此会话空闲，不会改派", systemImage: "hourglass")
                                 .font(.subheadline).foregroundStyle(.secondary)
+                        } else if item.immediateResume {
+                            if item.task.sessionUpdated != nil {
+                                Label("执行前核对会话。若有更新，此步骤会停止。", systemImage: "clock.badge.checkmark")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("checkPlanSession")
+                            } else {
+                                Label("这台设备无法核对会话版本，建议先更新电脑端。", systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
                         }
                         Label(item.task.wouldStart ? "允许直接执行" : "执行前向我确认",
                               systemImage: item.task.wouldStart ? "checkmark.shield" : "hand.raised")
