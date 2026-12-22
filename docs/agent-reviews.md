@@ -19,6 +19,21 @@
 
 权限范围覆盖整轮或后续会话时，不能用单次按钮代为授予。密码类问题、原始 HTML 表单、过长或缺少具体内容的操作不转交手机。请勿在回答中填写账号口令或令牌。内容过滤仅用于减少误传，不能识别所有敏感数据。使用可信电脑和手机。
 
+## 仅为一个项目开启电脑端转发
+
+在配置了指定项目的 Mac 或 Linux 节点上，先确认可信手机有 `review` 权限。旧配对请使用 `python -m device set-grants CLIENT_ID --grants 完整权限列表`，在保留所需权限的同时加上 `review`。仅授权手机不自动启用任何项目，必须再选择项目。
+
+```sh
+python -m device clients
+python -m device.bridge install --project PROJECT --client CLIENT_ID
+# 需要停用时
+python -m device.bridge remove --project PROJECT --client CLIENT_ID
+```
+
+自定义数据目录时给两个模块分别传入 `--home`，路径指向同一个节点。安装程序在所选项目新建 `.codex/hooks.json` 和 `.claude/settings.local.json`。请让 Git 忽略这两个本机文件。已有文件或软链接会停止安装，避免覆盖。回调从节点专用目录运行固定版本，更新回调需要先移除再安装，并按工具要求重新审阅。Codex 需要在可信项目里通过 `/hooks` 审阅并信任命令。独立窗口是否支持此回调由客户端决定。
+
+只有目标手机最近 15 秒内成功轮询过待处理列表，项目回调才会向它转发，最长等待 90 秒。没有轮询、连接中断、事件缺少关键信息或超出项目范围时，保留电脑原本的处理路径。该规则仅用于独立启动的电脑会话。手机发起的任务按上面的五分钟超时处理。
+
 ## 自测
 
 `python -m unittest discover -s device -v` 使用无凭据的临时项目验证五个来源、会话状态、等候中的撤权、重复回答、超时和任务取消。实机或模拟器联调时不得给真实项目发送测试批准。

@@ -5,9 +5,11 @@ import asyncio
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
+from . import catalog
 from .config import Settings
 from .identity import Store
 from .reviews import Choice, Prompt, Question, Reviews
@@ -83,7 +85,27 @@ def response(event, prompt, answer, params):
     return {"hookSpecificOutput": decision}
 
 
-async def handle(store, settings, owner, tool, data, timeout=300):
+def codex_source(data):
+    transcript = data.get("transcript_path")
+    if isinstance(transcript, str):
+        path = Path(transcript)
+        try:
+            if (
+                path.is_absolute()
+                and path.suffix == ".jsonl"
+                and not path.is_symlink()
+                and path.is_file()
+                and path.resolve().is_relative_to(catalog.roots()["Codex"].resolve())
+            ):
+                record = catalog.describe("Codex", path)
+                if record and data.get("session_id") == record[1]:
+                    return record[0]
+        except (ValueError, OSError, RuntimeError):
+            pass
+    return "Codex CLI"
+
+
+async def handle(store, settings, owner, tool, data, timeout=300, *, only_project=None, online=False):
     if tool not in TOOLS or not isinstance(data, dict):
         return {}
     event = data.get("hook_event_name")
@@ -95,14 +117,21 @@ async def handle(store, settings, owner, tool, data, timeout=300):
     if not isinstance(action, str) or not isinstance(params, dict):
         return {}
     project = authorized_project(settings, data.get("cwd"))
-    if not project:
+    if not project or (only_project is not None and project != only_project):
         return {}
+    queue = Reviews(store, settings)
+    if online and not queue.present(owner):
+        return {}
+    if tool == "Codex CLI":
+        tool = codex_source(data)
     identifier = data.get("session_id")
     if not isinstance(identifier, str) or not identifier:
         return {}
     ref = hashlib.sha256(f"{settings.id}:{tool}:{identifier}".encode()).hexdigest()[:32]
     prompt = claude_questions(params) if question else permission(action, params)
-    reply = await Reviews(store, settings).ask(owner, project, tool, prompt, ref=ref, timeout=timeout)
+    reply = await queue.ask(owner, project, tool, prompt, ref=ref, timeout=timeout, online=online)
+    if reply is None:
+        return {}
     return response(event, prompt, reply, params)
 
 
@@ -111,6 +140,8 @@ def main():
     parser = argparse.ArgumentParser(description="Local agent event to a trusted Workspace phone.")
     parser.add_argument("--home", type=Path, default=Path.home() / ".paw")
     parser.add_argument("--client", required=True)
+    parser.add_argument("--project")
+    parser.add_argument("--when-online", action="store_true")
     parser.add_argument("--tool", choices=TOOLS, required=True)
     parser.add_argument("--timeout", type=int, default=300, choices=range(5, 601), metavar="SECONDS")
     args = parser.parse_args()
@@ -121,10 +152,26 @@ def main():
             settings = Settings.load(args.home)
             result = asyncio.run(
                 handle(
-                    Store(args.home), settings, args.client, args.tool, json.loads(data), args.timeout
+                    Store(args.home),
+                    settings,
+                    args.client,
+                    args.tool,
+                    json.loads(data),
+                    args.timeout,
+                    only_project=args.project,
+                    online=args.when_online,
                 )
             )
-    except (KeyError, ValueError, TypeError, AttributeError, RuntimeError, RecursionError, OSError):
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        RuntimeError,
+        RecursionError,
+        OSError,
+        sqlite3.Error,
+    ):
         # No decision for unrelated or unsupported events. Preserve the local approval path.
         pass
     print(json.dumps(result, ensure_ascii=False))

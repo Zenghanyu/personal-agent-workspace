@@ -118,7 +118,48 @@ class Reviews:
                     updated REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS review_owner ON reviews(owner,updated DESC);
+                CREATE TABLE IF NOT EXISTS review_routes(
+                    project TEXT PRIMARY KEY,owner TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS review_presence(
+                    owner TEXT PRIMARY KEY,last_poll REAL NOT NULL
+                );
             """)
+
+    def route(self, owner, project):
+        if project not in self.settings.projects:
+            raise ValueError("unknown_project")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (owner,)
+            ).fetchone()
+            if not row or "review" not in json.loads(row[0]):
+                raise PermissionError("review_grant_required")
+            current = db.execute(
+                "SELECT owner FROM review_routes WHERE project=?", (project,)
+            ).fetchone()
+            if current and current[0] != owner:
+                raise ValueError("project_already_connected")
+            db.execute("INSERT OR IGNORE INTO review_routes VALUES(?,?)", (project, owner))
+
+    def unroute(self, owner, project):
+        with self.db() as db:
+            db.execute("DELETE FROM review_routes WHERE project=? AND owner=?", (project, owner))
+            db.execute(
+                """UPDATE reviews SET state='cancelled',updated=?,payload=NULL,reply=NULL
+                      WHERE project=? AND owner=? AND grant_name='review' AND state IN ('sent','pending')""",
+                (time.time(), project, owner),
+            )
+
+    def present(self, owner):
+        with self.db() as db:
+            return bool(
+                db.execute(
+                    "SELECT 1 FROM review_presence WHERE owner=? AND last_poll BETWEEN ? AND ?",
+                    (owner, time.time() - 15, time.time() + 1),
+                ).fetchone()
+            )
 
     def authorized(self, db, owner, grant, project, job):
         row = db.execute(
@@ -135,7 +176,11 @@ class Reviews:
                     (owner, job, project),
                 ).fetchone()
             )
-        return True
+        return bool(
+            db.execute(
+                "SELECT 1 FROM review_routes WHERE project=? AND owner=?", (project, owner)
+            ).fetchone()
+        )
 
     def create(self, owner, project, tool, prompt: Prompt, *, job=None, ref=None, timeout=300):
         now = time.time()
@@ -205,6 +250,8 @@ class Reviews:
     def items(self, client, history=False):
         now = time.time()
         with self.db() as db:
+            if "review" in client["grants"]:
+                db.execute("INSERT OR REPLACE INTO review_presence VALUES(?,?)", (client["id"], now))
             rows = db.execute(
                 """SELECT * FROM reviews WHERE owner=? AND
               ((state IN ('pending','sent') AND expires>? AND heartbeat>=?) OR
@@ -280,13 +327,15 @@ class Reviews:
                 db.execute("UPDATE reviews SET heartbeat=? WHERE id=?", (now, identifier))
         return None
 
-    async def ask(self, owner, project, tool, prompt, *, job=None, ref=None, timeout=300):
+    async def ask(self, owner, project, tool, prompt, *, job=None, ref=None, timeout=300, online=False):
         identifier = self.create(owner, project, tool, prompt, job=job, ref=ref, timeout=timeout)
         try:
             while True:
                 answer = self.poll(identifier)
                 if answer is not None:
                     return answer
+                if online and not self.present(owner):
+                    return None
                 await asyncio.sleep(0.25)
         finally:
             self.cancel(identifier)

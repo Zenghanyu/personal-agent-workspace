@@ -11,6 +11,7 @@ from pathlib import Path
 
 from device.config import Settings
 from device.identity import Store
+from device.reviews import Reviews
 
 
 def main():
@@ -42,6 +43,10 @@ def main():
         time.sleep(0.25)
     else:
         raise TimeoutError("Simulator did not pair")
+
+    queue = Reviews(store, settings)
+    project = next(iter(settings.projects))
+    queue.route(matching[0], project)
 
     def hook(tool, event, action, params):
         data = dict(
@@ -87,6 +92,7 @@ def main():
         ),
     )
     assert result["updatedInput"]["answers"] == {"选择平台": "iOS"}
+    queue.unroute(matching[0], project)
     print("Three phone decisions reached their original hooks.")
 
 
