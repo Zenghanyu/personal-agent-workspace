@@ -109,6 +109,10 @@ struct Conversation: Codable, Hashable {
     var thread = UUID().uuidString.lowercased()
     var deviceID: String?
     var ref: String?
+
+    func canRead(with grants: [String]) -> Bool {
+        ref == nil ? grants.contains("chat") : grants.contains("sessions") && grants.contains("resume")
+    }
 }
 
 struct PendingTurn {

@@ -57,6 +57,17 @@ final class PairTests: XCTestCase {
         XCTAssertThrowsError(try parse())
     }
 
+    func testCurrentThreadDependsOnItsOwnAction() {
+        let chat = Conversation(deviceID: "local")
+        let work = Conversation(deviceID: "local", ref: "example")
+        XCTAssertTrue(chat.canRead(with: ["chat"]))
+        XCTAssertFalse(chat.canRead(with: ["sessions", "resume"]))
+        XCTAssertTrue(work.canRead(with: ["sessions", "resume"]))
+        for partial in [["chat"], ["sessions", "replies"], ["resume"], ["files"]] {
+            XCTAssertFalse(work.canRead(with: partial))
+        }
+    }
+
     func testReplyConsentAndResponseBinding() throws {
         var device = Device(id: "Mac", name: "Test", role: "primary", platform: "macOS", client: "test",
                             address: NodeAddress(endpoint: "https://127.0.0.1:17443", pin: pin), grants: [])
@@ -172,11 +183,25 @@ final class PairTests: XCTestCase {
         XCTAssertEqual(result.result, "plain")
         await restored.refresh()
         XCTAssertEqual(restored.history[first.id]?.first?.id, waiting.id)
+        restored.open(try XCTUnwrap(restored.jobs.first))
+        XCTAssertEqual(restored.conversation.thread, waiting.thread)
         try await step("withdraw")
         await restored.refresh()
         XCTAssertEqual(restored.online[first.id]?.projects, [])
         XCTAssertTrue(restored.sessions.isEmpty)
         XCTAssertTrue(restored.jobs.isEmpty)
+        XCTAssertNil(restored.conversation.deviceID)
+        XCTAssertNotEqual(Fleet(defaults: defaults).conversation.thread, waiting.thread)
+        let jobs = try await node.jobs(thread: waiting.thread)
+        XCTAssertTrue(jobs.isEmpty)
+        do {
+            _ = try await node.job(waiting.id)
+            XCTFail("Withdrawn access returned the old task result")
+        } catch NodeError.forbidden {}
+        do {
+            _ = try await node.submit(request)
+            XCTFail("Replaying a request after withdrawal returned the old result")
+        } catch NodeError.forbidden {}
         do {
             let _: SessionCatalog = try await node.get("sessions")
             XCTFail("Stale device was allowed to discover sessions")

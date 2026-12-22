@@ -58,7 +58,7 @@ final class Fleet: ObservableObject {
         }
         if let data = defaults.data(forKey: "workspace.currentThread"),
            let last = try? JSONDecoder().decode(Conversation.self, from: data),
-           devices.contains(where: { $0.id == last.deviceID }) {
+           devices.contains(where: { $0.id == last.deviceID && last.canRead(with: $0.grants) }) {
             conversation = last
         }
     }
@@ -89,6 +89,11 @@ final class Fleet: ObservableObject {
     private func save(_ value: [Device]) {
         devices = value
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.key)
+    }
+
+    private func closeInaccessibleConversation(on device: Device, grants: [String]) {
+        guard conversation.deviceID == device.id, !conversation.canRead(with: grants) else { return }
+        conversation = Conversation()
     }
 
     func categorize(_ device: Device, group: String, tags: String) {
@@ -158,6 +163,7 @@ final class Fleet: ObservableObject {
             guard status.id == device.id, status.version == 1 else { throw NodeError.identity }
             guard let index = devices.firstIndex(where: { $0.client == device.client }) else { return }
             online[device.id] = status
+            closeInaccessibleConversation(on: device, grants: status.grants)
             consecutiveErrors[device.client] = 0
             if unavailable.contains(device.client) { unavailable.remove(device.client) }
             errors.removeValue(forKey: device.id)
@@ -216,6 +222,7 @@ final class Fleet: ObservableObject {
             errors[device.id] = error.localizedDescription
             nextFileCheck[device.client] = nil
             if case NodeError.unauthorized = error {
+                closeInaccessibleConversation(on: device, grants: [])
                 catalogs.removeValue(forKey: device.id)
                 history.removeValue(forKey: device.id)
                 await invalidateFiles(device)
@@ -246,6 +253,7 @@ final class Fleet: ObservableObject {
         guard status.id == device.id, status.version == 1,
               devices.contains(where: { $0.client == device.client }) else { throw NodeError.identity }
         online[device.id] = status
+        closeInaccessibleConversation(on: device, grants: status.grants)
         errors.removeValue(forKey: device.id)
     }
 

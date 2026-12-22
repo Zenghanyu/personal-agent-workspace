@@ -111,6 +111,36 @@ class Channel:
                 return event["result"]
 
 
+class AnswerPreview:
+    """Only the current public message is eligible. Deltas never determine the final result."""
+
+    def __init__(self, progress):
+        self.progress = progress
+        self.reset()
+
+    def reset(self, key=None):
+        self.key = key
+        self.text = ""
+
+    def append(self, key, delta):
+        if (
+            not self.progress
+            or self.key is None
+            or type(key) is not type(self.key)
+            or key != self.key
+            or not isinstance(delta, str)
+            or not delta
+        ):
+            return
+        self.text = (self.text + delta)[-8192:]
+        self.progress(self.text)
+
+    def finish(self, text):
+        if self.progress and isinstance(text, str) and text and text[-8192:] != self.text:
+            self.progress(text[-8192:])
+        self.reset()
+
+
 def reply(text, tokens=None):
     if not isinstance(text, str) or not text.strip():
         raise ExecutionError("empty_reply")
@@ -144,6 +174,7 @@ async def codex(peer, session, prompt, ask, progress, activity=None):
     message = ""
     tokens = None
     operations = {}
+    preview = AnswerPreview(progress)
 
     async def answer(identifier, method, params):
         result = await codex_request(ask, method, params, operations.get(params.get("itemId"), {}))
@@ -173,19 +204,24 @@ async def codex(peer, session, prompt, ask, progress, activity=None):
                         activity("plan", step.get("step"))
             elif method == "item/started":
                 item = params["item"]
-                if item["type"] in ("commandExecution", "fileChange"):
+                if item["type"] == "agentMessage":
+                    if isinstance(item.get("id"), str) and item["id"]:
+                        preview.reset(item["id"])
+                elif item["type"] in ("commandExecution", "fileChange"):
                     operations[item["id"]] = item
                     if activity:
                         activity("command" if item["type"] == "commandExecution" else "edit")
                 elif activity and item["type"] in ("mcpToolCall", "webSearch", "dynamicToolCall"):
                     activity("search" if item["type"] == "webSearch" else "tool")
+            elif method == "item/agentMessage/delta":
+                if params.get("threadId") == session.identifier and params.get("turnId") == turn_id:
+                    preview.append(params.get("itemId"), params.get("delta"))
             elif method == "item/completed":
                 item = params["item"]
                 operations.pop(item.get("id"), None)
                 if item["type"] == "agentMessage":
                     message = item.get("text", "")
-                    if progress:
-                        progress(message)
+                    preview.finish(message)
             elif method == "thread/tokenUsage/updated":
                 tokens = ((params.get("tokenUsage") or {}).get("last") or {}).get("totalTokens")
             elif method == "turn/completed" and params["turn"]["id"] == turn_id:
@@ -204,6 +240,38 @@ async def codex(peer, session, prompt, ask, progress, activity=None):
         raise
 
 
+class ClaudePreview(AnswerPreview):
+    def __init__(self, progress):
+        super().__init__(progress)
+        self.assistant = False
+
+    def consume(self, event):
+        if not isinstance(event, dict):
+            return
+        kind, index = event.get("type"), event.get("index")
+        if kind in ("message_start", "message_stop"):
+            message = event.get("message")
+            self.assistant = (
+                kind == "message_start"
+                and isinstance(message, dict)
+                and message.get("role") == "assistant"
+            )
+            self.reset()
+        elif self.assistant and type(index) is int and index >= 0:
+            if kind == "content_block_start":
+                block = event.get("content_block")
+                self.reset()
+                if isinstance(block, dict) and block.get("type") == "text":
+                    self.reset(index)
+                    self.append(index, block.get("text"))
+            elif kind == "content_block_delta":
+                delta = event.get("delta")
+                if isinstance(delta, dict) and delta.get("type") == "text_delta":
+                    self.append(index, delta.get("text"))
+            elif kind == "content_block_stop" and index == self.key:
+                self.reset()
+
+
 async def claude(peer, session, prompt, ask, progress, activity=None):
     async def answer(control):
         result = await claude_request(ask, control["request"])
@@ -212,6 +280,7 @@ async def claude(peer, session, prompt, ask, progress, activity=None):
             response=dict(subtype="success", request_id=control["request_id"], response=result),
         )
 
+    preview = ClaudePreview(progress)
     await peer.send(
         dict(
             type="user",
@@ -229,10 +298,13 @@ async def claude(peer, session, prompt, ask, progress, activity=None):
             peer.start(event["request_id"], lambda e=event: answer(e))
         elif kind == "control_cancel_request":
             peer.withdraw(event["request_id"])
-        elif kind == "assistant" and progress:
+        elif kind == "stream_event" and event.get("parent_tool_use_id") is None:
+            if event.get("session_id") == session.identifier:
+                preview.consume(event.get("event"))
+        elif kind == "assistant" and event.get("parent_tool_use_id") is None:
             for block in event.get("message", {}).get("content", []):
                 if isinstance(block, dict) and block.get("type") == "text":
-                    progress(block.get("text", ""))
+                    preview.finish(block.get("text"))
                 elif activity and isinstance(block, dict) and block.get("type") == "tool_use":
                     activity(
                         {
@@ -271,6 +343,7 @@ async def omp(peer, session, prompt, ask, progress, activity=None):
     text = ""
     tokens = None
     waiting = False
+    preview = AnswerPreview(progress)
     while True:
         event = await peer.read()
         kind = event.get("type")
@@ -283,6 +356,26 @@ async def omp(peer, session, prompt, ask, progress, activity=None):
             raise ExecutionError("tool_failed")
         elif kind == "tool_execution_start" and activity:
             activity("tool")
+        elif kind == "message_start":
+            message = event.get("message")
+            key = event.get("messageId")
+            preview.reset()
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "assistant"
+                and isinstance(key, str)
+                and key
+            ):
+                preview.reset(key)
+        elif kind == "message_update":
+            message, delta = event.get("message"), event.get("assistantMessageEvent")
+            if (
+                isinstance(message, dict)
+                and message.get("role") == "assistant"
+                and isinstance(delta, dict)
+                and delta.get("type") == "text_delta"
+            ):
+                preview.append(event.get("messageId"), delta.get("delta"))
         elif kind == "message_end" and event.get("message", {}).get("role") == "assistant":
             message = event["message"]
             content = "".join(
@@ -292,8 +385,7 @@ async def omp(peer, session, prompt, ask, progress, activity=None):
             )
             if content:
                 text = content
-                if progress:
-                    progress(content)
+            preview.finish(content)
             tokens = (message.get("usage") or {}).get("totalTokens")
         elif kind == "prompt_result" and event.get("id") == code:
             if event.get("status") != "completed":
@@ -386,6 +478,7 @@ def adapter(session):
             "stream-json",
             "--output-format",
             "stream-json",
+            "--include-partial-messages",
             "--permission-prompt-tool",
             "stdio",
             "--resume",

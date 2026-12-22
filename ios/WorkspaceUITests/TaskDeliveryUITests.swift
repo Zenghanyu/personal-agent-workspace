@@ -70,10 +70,18 @@ final class TaskDeliveryUITests: XCTestCase {
         let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.typeText("Continue OMP QA and deliver report")
+        field.typeText("Continue OMP QA stream report")
         app.buttons["发送"].tap()
         let file = app.buttons["taskDelivery"].firstMatch
+        let preview = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                           "replyText", "正在生成报告")).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 8))
+        XCTAssertFalse(file.exists)
+        XCTAssertFalse(app.staticTexts["private"].exists)
+        XCTAssertTrue(app.buttons["取消任务"].exists)
         XCTAssertTrue(file.waitForExistence(timeout: 14))
+        XCTAssertFalse(preview.exists)
+        XCTAssertTrue(app.staticTexts["replyText"].firstMatch.label == "result")
         XCTAssertTrue(file.label.contains("项目报告.txt"))
         XCTAssertTrue(file.label.contains("QA · OMP"))
         file.tap()

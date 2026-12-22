@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import sqlite3
-import time
 from typing import Literal
 from uuid import UUID
 
@@ -193,14 +192,41 @@ class Engine:
             raise execution.ExecutionError("not_granted")
         if action not in capabilities(self.settings) or not self.jobs.allowed(owner, action):
             raise execution.ExecutionError("not_granted")
-        last = 0.0
+        # Store the first visible fragment immediately. If the agent then pauses
+        # for a tool or user decision, flush the latest text even without another token.
+        loop = asyncio.get_running_loop()
+        due = 0.0
+        timer = None
+        latest = ""
+
+        def flush():
+            nonlocal timer, due
+            timer = None
+            due = loop.time() + 0.7
+            try:
+                self.jobs.progress(owner, job["id"], latest)
+            except sqlite3.Error:
+                log.warning("Could not save an intermediate reply")
 
         def progress(text):
-            nonlocal last
-            now = time.monotonic()
-            if text and now - last >= 0.7:
-                self.jobs.progress(owner, job["id"], text)
-                last = now
+            nonlocal latest, timer
+            if not isinstance(text, str) or not text or latest == text[-8192:]:
+                return
+            latest = text[-8192:]
+            if timer is None:
+                if loop.time() >= due:
+                    flush()
+                else:
+                    timer = loop.call_at(due, flush)
+
+        try:
+            return await self.perform(job, progress)
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    async def perform(self, job, progress):
+        owner, action = job["owner"], job["action"]
 
         def activity(kind, detail=None):
             self.jobs.step(owner, job["id"], kind, detail)

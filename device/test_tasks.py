@@ -225,6 +225,44 @@ class TaskTests(unittest.TestCase):
         _, self.client.headers["Authorization"] = self.login("sessions")
         self.assertEqual(self.client.post("/api/tasks", json=request()).status_code, 403)
 
+    def test_last_fragment_is_flushed_while_waiting_and_cleared_on_cancel(self):
+        async def pause(settings, owner, thread, prompt, progress, *args):
+            for message in ("开", "开始", "开始处理", "开始处理"):
+                progress(message)
+            await asyncio.sleep(20)
+
+        self.chat.side_effect = pause
+        jobs = self.app.state.engine.jobs
+        with patch.object(jobs, "progress", wraps=jobs.progress) as saved:
+            path = "/api/tasks/" + self.submit()["id"]
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                current = self.client.get(path).json()
+                if current["result"] == "开始处理":
+                    break
+                time.sleep(0.03)
+            self.assertEqual(current["state"], "running")
+            self.assertEqual(current["result"], "开始处理")
+            self.assertEqual([call.args[-1] for call in saved.call_args_list], ["开", "开始处理"])
+            stopped = self.client.post(path + "/cancel", json={}).json()
+            self.assertEqual(stopped["state"], "cancelled")
+            self.assertIsNone(stopped["result"])
+
+    def test_pending_fragment_never_replaces_or_rewrites_a_final_answer(self):
+        async def finish(settings, owner, thread, prompt, progress, *args):
+            progress("draft")
+            progress("stale")
+            return "final", 0
+
+        self.chat.side_effect = finish
+        jobs = self.app.state.engine.jobs
+        with patch.object(jobs, "progress", wraps=jobs.progress) as saved:
+            job = self.wait(self.submit())
+            self.assertEqual(job["result"], "final")
+            time.sleep(0.85)
+            saved.assert_called_once_with(self.owner, job["id"], "draft")
+            self.assertEqual(self.client.get("/api/tasks/" + job["id"]).json(), job)
+
     def test_cancel_on_revoke(self):
         async def slow(*args):
             await asyncio.sleep(60)

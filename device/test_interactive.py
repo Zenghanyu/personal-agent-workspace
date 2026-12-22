@@ -8,6 +8,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
@@ -109,6 +110,154 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         tool = dict(title="bash", rawInput={"command": "git status"})
         self.assertEqual((await acp_request(ask, params, tool))["outcome"]["optionId"], "allow_once")
         self.assertEqual((await acp_request(ask, {}, tool))["outcome"]["outcome"], "cancelled")
+
+
+class PreviewTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.session = SimpleNamespace(identifier="qa", cwd=Path.cwd(), tool="Claude Code")
+        self.shown = []
+        self.peer = SimpleNamespace(send=AsyncMock())
+
+    async def test_codex_preview_is_bound_to_current_thread_turn_and_message(self):
+        self.peer.call = AsyncMock(
+            side_effect=[
+                {},
+                {"thread": {"id": "qa", "cwd": str(self.session.cwd)}},
+                {"turn": {"id": "t"}},
+            ]
+        )
+
+        def delta(value="private", **changes):
+            params = dict(threadId="qa", turnId="t", itemId="answer", delta=value)
+            return dict(method="item/agentMessage/delta", params=params | changes)
+
+        self.peer.read = AsyncMock(
+            side_effect=[
+                delta(),
+                dict(method="item/started", params=dict(item=dict(id="answer", type="agentMessage"))),
+                delta(threadId="other"),
+                delta(turnId="other"),
+                delta(itemId="different"),
+                delta(threadId=None),
+                {**delta(), "method": "item/reasoning/textDelta"},
+                {**delta(), "method": "item/commandExecution/outputDelta"},
+                delta("hello"),
+                delta(" world"),
+                dict(
+                    method="item/completed",
+                    params=dict(item=dict(id="answer", type="agentMessage", text="final")),
+                ),
+                delta(),
+                dict(method="turn/completed", params=dict(turn=dict(id="t", status="completed"))),
+            ]
+        )
+        result = await interactive.codex(self.peer, self.session, "fixture", None, self.shown.append)
+        self.assertEqual(self.shown, ["hello", "hello world", "final"])
+        self.assertEqual(result, ("final", None))
+
+    async def test_claude_text_delta_needs_an_assistant_text_block_and_no_parent_tool(self):
+        _, args = interactive.adapter(self.session)
+        self.assertIn("--include-partial-messages", args)
+
+        def stream(kind, **fields):
+            return dict(
+                type="stream_event",
+                session_id="qa",
+                parent_tool_use_id=None,
+                event=dict(type=kind, **fields),
+            )
+
+        def block(kind):
+            return stream("content_block_start", index=1, content_block=dict(type=kind))
+
+        def delta(text="private", kind="text_delta", index=1):
+            return stream("content_block_delta", index=index, delta=dict(type=kind, text=text))
+
+        self.peer.read = AsyncMock(
+            side_effect=[
+                stream("message_start", message=dict(role="user")),
+                block("text"),
+                delta(),
+                stream("message_start", message=dict(role="assistant")),
+                block("thinking"),
+                delta(),
+                block("tool_use"),
+                delta(),
+                block("text"),
+                delta(kind="thinking_delta"),
+                delta(kind="input_json_delta"),
+                delta(index=0),
+                delta(index=True),
+                {**delta(), "parent_tool_use_id": "child"},
+                delta("可见"),
+                delta("答复"),
+                stream("content_block_stop", index=1),
+                delta(),
+                dict(
+                    type="assistant",
+                    parent_tool_use_id="child",
+                    message=dict(content=[dict(type="text", text="private")]),
+                ),
+                stream("message_stop"),
+                block("text"),
+                delta(),
+                dict(type="result", subtype="success", result="final"),
+            ]
+        )
+        result = await interactive.claude(self.peer, self.session, "fixture", None, self.shown.append)
+        self.assertEqual(self.shown, ["可见", "可见答复"])
+        self.assertEqual(result, ("final", None))
+
+    async def test_omp_does_not_copy_snapshot_thoughts_or_tool_arguments(self):
+        def delta(value="private", kind="text_delta", key="answer", role="assistant"):
+            message = dict(role=role, content=[dict(type="text", text="private")])
+            return dict(
+                type="message_update",
+                messageId=key,
+                message=message,
+                assistantMessageEvent=dict(type=kind, delta=value, partial=message),
+            )
+
+        start = dict(type="message_start", messageId="answer", message=dict(role="assistant"))
+        end = dict(
+            type="message_end",
+            messageId="answer",
+            message=dict(
+                role="assistant",
+                content=[dict(type="thinking", text="private"), dict(type="text", text="完成")],
+            ),
+        )
+        self.peer.read = AsyncMock(
+            side_effect=[
+                delta(),
+                start,
+                delta(kind="thinking_delta"),
+                delta(kind="toolcall_delta"),
+                delta(role="user"),
+                delta(key="stale"),
+                delta("生成"),
+                delta("中"),
+                end,
+                delta(),
+                start,
+                delta("完"),
+                delta("成"),
+                end,
+                dict(type="prompt_result", id="request", status="completed"),
+            ]
+        )
+        with patch("device.interactive.uuid.uuid4", return_value="request"):
+            result = await interactive.omp(self.peer, self.session, "fixture", None, self.shown.append)
+        self.assertEqual(self.shown, ["生成", "生成中", "完成", "完", "完成"])
+        self.assertEqual(result, ("完成", None))
+
+    def test_preview_keeps_only_latest_visible_window(self):
+        preview = interactive.AnswerPreview(self.shown.append)
+        preview.reset("only")
+        preview.append("only", "x" * 9000)
+        preview.append("only", "尾")
+        preview.finish("x" * 9000 + "尾")
+        self.assertEqual(self.shown, ["x" * 8192, "x" * 8191 + "尾"])
 
 
 # A tiny interactive app-server checks that the task worker, API and running process

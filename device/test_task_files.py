@@ -60,6 +60,13 @@ if slot and "empty" not in message:
         (slot / "second.txt").write_bytes(b"123456")
     if "pause" in message:
         time.sleep(30)
+    if "stream report" in message:
+        preview = dict(messageId="preview", message=dict(role="assistant"))
+        print(json.dumps(dict(type="message_start", **preview)), flush=True)
+        for kind, part in [("thinking_delta","private"),("text_delta","正在"),("text_delta","生成报告")]:
+            print(json.dumps(dict(type="message_update", **preview,
+                                  assistantMessageEvent=dict(type=kind,delta=part))), flush=True)
+        time.sleep(6)
     if "slow" in message:
         time.sleep(8)
 print(json.dumps(dict(type="message_end",message=dict(role="assistant",

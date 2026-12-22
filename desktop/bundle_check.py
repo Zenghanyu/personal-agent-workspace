@@ -62,6 +62,9 @@ def check_resume(client, node, enabled):
     node.change_permissions(record, node.available(), set(record["grants"]) - {"resume"})
     (session,) = client.get("/api/sessions").raise_for_status().json()["sessions"]
     require(not session["resumable"], "withdraw resume")
+    require(client.get(path).status_code == 403, "withdraw task access")
+    require(not client.get("/api/tasks").raise_for_status().json(), "withdraw history")
+    require(client.post("/api/tasks", json=body).status_code == 403, "withdraw replay")
 
 
 def upload_part(client, path, offset, data):
