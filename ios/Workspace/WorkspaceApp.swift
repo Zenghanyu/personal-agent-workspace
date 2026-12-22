@@ -33,6 +33,7 @@ struct Message: Identifiable {
     let id = UUID()
     let text: String
     let outgoing: Bool
+    var sourcePrompt: String? = nil
 }
 
 struct DirectChat: View {
@@ -44,6 +45,7 @@ struct DirectChat: View {
     @State private var failure: String?
     @FocusState private var composing: Bool
     @State private var settings = false
+    @State private var repeatingPrompt: String?
 
     var body: some View {
         NavigationStack {
@@ -62,12 +64,18 @@ struct DirectChat: View {
                             }.padding(.top, 90)
                         }
                         ForEach(messages) { message in
-                            Text(message.text).textSelection(.enabled).padding(14)
-                                .background(message.outgoing ? Color.indigo.opacity(0.15) : Color(.secondarySystemBackground),
-                                            in: RoundedRectangle(cornerRadius: 18))
-                                .frame(maxWidth: .infinity, alignment: message.outgoing ? .trailing : .leading)
+                            if message.outgoing {
+                                PromptBubble(text: message.text)
+                            } else if let source = message.sourcePrompt {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: message.text).textSelection(.enabled).lineSpacing(4)
+                                    ReplyFooter(reply: message.text, canRegenerate: !busy) {
+                                        repeatingPrompt = source
+                                    }
+                                }
+                            }
                         }
-                        if busy { ProgressView("正在等待回复") }
+                        if busy { ThinkingLine() }
                         if let failure { Text(failure).foregroundStyle(.red) }
                         Color.clear.frame(height: 1).id("end")
                     }.padding()
@@ -90,6 +98,13 @@ struct DirectChat: View {
                 Button("新对话", systemImage: "square.and.pencil") { reset() }.disabled(busy || messages.isEmpty)
                 Button("网关设置", systemImage: "server.rack") { settings = true }.disabled(busy)
             }
+            .confirmationDialog("向直连网关重新发送这条消息？",
+                                isPresented: Binding(get: { repeatingPrompt != nil },
+                                                     set: { if !$0 { repeatingPrompt = nil } }),
+                                titleVisibility: .visible, presenting: repeatingPrompt) { source in
+                Button("重新生成") { Task { await send(again: source) } }
+                Button("取消", role: .cancel) {}
+            } message: { _ in Text("网关可能再次调用工具，原回复会保留。") }
             .sheet(isPresented: $settings) {
                 Connection(endpoint: address) { newAddress in
                     if newAddress != address { reset() }
@@ -109,19 +124,19 @@ struct DirectChat: View {
         draft = ""
     }
 
-    @MainActor private func send() async {
-        guard !busy, !prompt.isEmpty else { return }
+    @MainActor private func send(again original: String? = nil) async {
+        let text = original ?? prompt
+        guard !busy, !text.isEmpty else { return }
         composing = false
         busy = true
         defer { busy = false }
         failure = nil
         if thread.isEmpty { thread = UUID().uuidString }
-        let text = prompt
         messages.append(Message(text: text, outgoing: true))
-        draft = ""
+        if original == nil { draft = "" }
         do {
             let reply = try await Gateway(address).send(text, thread: thread)
-            messages.append(Message(text: reply, outgoing: false))
+            messages.append(Message(text: reply, outgoing: false, sourcePrompt: text))
         } catch {
             failure = error.localizedDescription + "。请先核对任务状态再重试。"
         }

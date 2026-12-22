@@ -2,6 +2,31 @@ import XCTest
 
 final class NavigationTests: XCTestCase {
     @MainActor
+    func testWelcomeAndCapabilitiesWithoutNetwork() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-workspace.assistantName", "", "-workspace.pairedDevices.v1", "<5b5d>"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["firstGreeting"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Link"].exists)
+        let intro = app.buttons["intro.terminal"]
+        XCTAssertTrue(intro.exists)
+        intro.tap()
+        XCTAssertTrue(intro.label.contains("已授权的项目"))
+        intro.tap()
+        XCTAssertFalse(intro.label.contains("已授权的项目"))
+        app.buttons["nameAssistant"].tap()
+        let input = app.textFields["assistantName"]
+        XCTAssertTrue(input.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["saveAssistantName"].isEnabled)
+        input.tap()
+        input.typeText("Orbit")
+        XCTAssertTrue(app.buttons["saveAssistantName"].isEnabled)
+        app.buttons["取消"].tap()
+        XCTAssertTrue(app.navigationBars["Link"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor
     func testAssistantKeyboardDismissal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -15,7 +40,7 @@ final class NavigationTests: XCTestCase {
         app.launchArguments = ["-workspace.pairedDevices.v1", "<" + data.map { String(format: "%02x", $0) }.joined() + ">"]
         app.launch()
         checkTapOutside(app, fieldID: "prompt")
-        app.navigationBars["助手"].buttons["个人设置"].tap()
+        app.navigationBars.firstMatch.buttons["个人设置"].tap()
         XCTAssertTrue(app.navigationBars["个人设置"].waitForExistence(timeout: 4))
     }
 
@@ -24,7 +49,7 @@ final class NavigationTests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
-        let preferences = app.navigationBars["助手"].buttons["个人设置"]
+        let preferences = app.navigationBars.firstMatch.buttons["个人设置"]
         XCTAssertTrue(preferences.waitForExistence(timeout: 8))
         preferences.tap()
         app.buttons["直连 OpenClaw 网关"].tap()
@@ -55,6 +80,7 @@ final class NavigationTests: XCTestCase {
     func testNavigationAndInvalidInvitation() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-workspace.assistantName", "Link"]
         app.launch()
         let bar = app.tabBars.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 12))
@@ -63,9 +89,9 @@ final class NavigationTests: XCTestCase {
             let button = bar.buttons[destination]
             XCTAssertTrue(button.waitForExistence(timeout: 4))
             button.tap()
-            XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.navigationBars[destination == "助手" ? "Link" : destination].waitForExistence(timeout: 5))
         }
-        app.navigationBars["助手"].buttons["个人设置"].tap()
+        app.navigationBars.firstMatch.buttons["个人设置"].tap()
         let settings = app.navigationBars["个人设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 4))
         settings.buttons["完成"].tap()

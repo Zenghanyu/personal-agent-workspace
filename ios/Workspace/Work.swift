@@ -29,6 +29,7 @@ struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
     let created, updated: Double
     let started: Double?
     let tokens: Int?
+    var steps: [TaskStep]? = nil
     var active: Bool { ["waiting", "queued", "running"].contains(state) }
     var title: String {
         switch state {
@@ -94,21 +95,43 @@ struct Conversation: Codable, Hashable {
     var ref: String?
 }
 
+struct PendingTurn {
+    let submission: Submission
+    let client: String
+    let regeneration: Bool
+}
+
+extension WorkItem {
+    // Bypass natural-language routing on a second take. It must stay with the
+    // original device and thread even if the most recent session has changed.
+    func regenerate(in conversation: Conversation, mode: Autonomy, automaticChat: Bool) -> Submission? {
+        guard state == "completed", conversation.deviceID != nil, conversation.thread == thread,
+              conversation.ref == ref, !prompt.isEmpty,
+              (action == "chat" && ref == nil) || (action == "resume" && ref != nil) else { return nil }
+        let approval = action == "resume" || self.mode == "assisted"
+        return Submission(thread: thread, prompt: prompt, ref: ref, mode: approval ? .assisted : mode,
+                          automatic: automaticChat && action == "chat" && !approval ? ["chat"] : [],
+                          project: project)
+    }
+}
+
 struct Submission: Encodable, Sendable {
     var id = UUID().uuidString.lowercased()
     let thread, prompt: String
     let ref: String?
     let mode: Autonomy
     let automatic: [String]
+    var project: String? = nil
     var intent: String { ref == nil ? "chat" : "auto" }
 
     func encode(to encoder: Encoder) throws {
-        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent }
+        enum Keys: String, CodingKey { case id, thread, prompt, ref, mode, automatic, intent, project }
         var values = encoder.container(keyedBy: Keys.self)
         try values.encode(id, forKey: .id)
         try values.encode(thread, forKey: .thread)
         try values.encode(prompt, forKey: .prompt)
         try values.encodeIfPresent(ref, forKey: .ref)
+        try values.encodeIfPresent(project, forKey: .project)
         try values.encode(mode, forKey: .mode)
         try values.encode(automatic, forKey: .automatic)
         try values.encode(intent, forKey: .intent)

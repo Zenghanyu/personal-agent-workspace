@@ -22,7 +22,11 @@ struct AssistantPage: View {
     @State private var busy = false
     @State private var failure: String?
     @State private var messages: [WorkItem] = []
-    @State private var pending: Submission?
+    @State private var pending: PendingTurn?
+    @State private var sending = false
+    @State private var editingName = false
+    @AppStorage(AssistantIdentity.key) private var savedName = ""
+    private var assistantName: String { AssistantIdentity.validName(savedName) ?? AssistantIdentity.original }
     @State private var revision = 0
     @FocusState private var composing: Bool
     @AppStorage("mode") private var mode: Autonomy = .autonomous
@@ -44,16 +48,19 @@ struct AssistantPage: View {
                     conversationView
                 }
             }
-            .navigationTitle("助手").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(assistantName).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !fleet.devices.isEmpty {
-                    ToolbarItem(placement: .principal) {
-                        HStack(spacing: 3) {
-                            WorkspaceMark(size: 30)
-                            Text("助手").font(.headline)
+                ToolbarItem(placement: .principal) {
+                    Button { composing = false; editingName = true } label: {
+                        HStack(spacing: 4) {
+                            WorkspaceMark(size: 30).accessibilityHidden(true)
+                            Text(assistantName).font(.headline).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
                         }
-                        .accessibilityElement(children: .combine)
-                    }
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel("修改助手名字，" + assistantName)
+                        .accessibilityIdentifier("renameAssistant")
+                        .disabled(fleet.request != nil)
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     if fleet.request == nil {
@@ -84,18 +91,20 @@ struct AssistantPage: View {
             .onChange(of: fleet.conversation) { old, new in
                 if old.thread != new.thread {
                     messages = []
-                    if !busy { pending = nil }
+                    if pending?.submission.thread != new.thread { pending = nil }
                 }
                 failure = nil
             }
             .onChange(of: fleet.request) {
                 if fleet.request != nil {
                     composing = false
+                    editingName = false
                     openSettings = false
                     showNotifications = false
                     choosing = false
                 }
             }
+            .sheet(isPresented: $editingName) { AssistantNameEditor() }
             .sheet(isPresented: $openSettings) { Preferences() }
             .sheet(isPresented: $showNotifications) {
                 NavigationStack {
@@ -119,18 +128,18 @@ struct AssistantPage: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    if messages.isEmpty { welcome }
+                    if messages.isEmpty && pending == nil && !sending { welcome }
                     ForEach(messages) { item in
-                        MessagePair(item: item) { approve in
-                            Task { await update(item, approve: approve) }
-                        }
+                        MessagePair(item: item, device: target?.name ?? "",
+                                    canRegenerate: !busy && pending == nil && !running,
+                                    regenerate: { Task { await send(again: item) } },
+                                    update: { approve in Task { await update(item, approve: approve) } })
                     }
-                    if let pending {
-                        Text(pending.prompt).padding(14)
-                            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    if let pending, pending.submission.thread == conversation.thread,
+                       !messages.contains(where: { $0.id == pending.submission.id }) {
+                        PromptBubble(text: pending.submission.prompt)
                     }
-                    if busy { ProgressView().frame(maxWidth: .infinity) }
+                    if sending && !running { ThinkingLine(title: "发送中") }
                     if let failure {
                         VStack(alignment: .leading, spacing: 10) {
                             Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
@@ -156,25 +165,10 @@ struct AssistantPage: View {
     }
 
     @ViewBuilder private var welcome: some View {
-        if fleet.devices.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
-                WorkspaceMark(size: 108)
-                    .padding(-17)
-                Text("把工作带在身边").font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
-                Text("先连接运行 OpenClaw 的 VPS，再添加你的电脑，就能从手机继续工作。")
-                    .font(.body).foregroundStyle(.secondary).lineSpacing(4)
-                VStack(spacing: 16) {
-                    intro("server.rack", "连接助手", "用对话分派任务，离线后也能查看进度")
-                    intro("terminal", "接续会话", "找到电脑上的项目，接着上次的工作")
-                    intro("tray.and.arrow.down", "收取成果", "预览文件，保存或分享给其他人")
-                }.padding(.vertical, 12)
-                Button { fleet.pairing = true } label: {
-                    Label("添加第一台设备", systemImage: "qrcode.viewfinder")
-                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16))
-                .accessibilityIdentifier("startPairing")
-            }.padding(.top, 26).padding(.horizontal, 4)
+        if savedName.isEmpty || fleet.devices.isEmpty {
+            LinkWelcome(savedName: savedName, paired: !fleet.devices.isEmpty,
+                        rename: { composing = false; editingName = true },
+                        pair: { fleet.pairing = true })
         } else if let session {
             VStack(alignment: .leading, spacing: 12) {
                 Label(session.session.tool, systemImage: "terminal.fill").foregroundStyle(.indigo)
@@ -187,7 +181,7 @@ struct AssistantPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 Label("\(fleet.online.count) 台设备在线", systemImage: "network").font(.subheadline)
                     .foregroundStyle(.indigo)
-                Text("接下来做什么？").font(.largeTitle.bold())
+                Text("\(AssistantIdentity.greeting())，我是 \(assistantName)").font(.title.bold())
                 if fleet.host == nil {
                     Button("添加智能体主机") { fleet.pairing = true }.buttonStyle(.borderedProminent)
                 }
@@ -219,17 +213,6 @@ struct AssistantPage: View {
         }
     }
 
-    private func intro(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon).font(.title3).foregroundStyle(.indigo)
-                .frame(width: 44, height: 44).background(.indigo.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private var composer: some View {
         VStack(spacing: 12) {
             HStack {
@@ -247,7 +230,7 @@ struct AssistantPage: View {
                 }
             }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
             HStack(alignment: .bottom, spacing: 12) {
-                TextField(session == nil ? "给助手发消息" : "继续这个会话", text: $draft, axis: .vertical)
+                TextField(session == nil ? "给 \(assistantName) 发消息" : "继续这个会话", text: $draft, axis: .vertical)
                     .focused($composing).lineLimit(1...6).padding(.vertical, 9)
                     .accessibilityIdentifier("prompt")
                 Button { Task { await send() } } label: {
@@ -282,38 +265,54 @@ struct AssistantPage: View {
         }
     }
 
-    @MainActor private func send() async {
-        guard !busy else { return }
+    @MainActor private func send(again original: WorkItem? = nil) async {
+        guard !busy, !running else { return }
+        let prior = conversation
         busy = true
-        defer { busy = false }
+        sending = true
+        defer { busy = false; sending = false }
         failure = nil
         composing = false
+        var context = prior
         do {
-            let device: Device
-            let submission: Submission
-            if let pending, let target {
-                device = target
-                submission = pending
+            let turn: PendingTurn
+            if let original {
+                guard pending == nil, let target, target.id == prior.deviceID,
+                      messages.contains(original),
+                      let submission = original.regenerate(in: prior, mode: mode, automaticChat: automaticChat)
+                else { return }
+                turn = PendingTurn(submission: submission, client: target.client, regeneration: true)
+            } else if let pending {
+                // Retry transport failures with the original idempotency key.
+                turn = pending
             } else {
                 let text = prompt
                 guard !text.isEmpty else { return }
-                let prior = conversation
-                let route = try await fleet.route(text, from: prior)
+                let (device, next) = try await fleet.route(text, from: prior)
                 guard prior == conversation else { return }
-                device = route.0
-                fleet.conversation = route.1
+                context = next
+                fleet.conversation = next
                 let automatic = [automaticChat ? "chat" : nil, automaticResume ? "resume" : nil].compactMap { $0 }
-                submission = Submission(thread: route.1.thread, prompt: text, ref: route.1.ref, mode: mode, automatic: automatic)
-                pending = submission
+                let submission = Submission(thread: next.thread, prompt: text, ref: next.ref,
+                                            mode: mode, automatic: automatic)
+                turn = PendingTurn(submission: submission, client: device.client, regeneration: false)
                 if text == prompt { draft = "" }
             }
-            let item = try await Node(device).submit(submission)
+            pending = turn
+            guard let device = fleet.devices.first(where: { $0.client == turn.client && $0.id == context.deviceID }),
+                  context.thread == turn.submission.thread, context.ref == turn.submission.ref
+            else { throw WorkFailure(code: "device_missing") }
+            let item = try await Node(device).submit(turn.submission)
+            guard item.thread == context.thread, item.id == turn.submission.id else { throw NodeError.reply }
             fleet.record(item, on: device)
+            guard context == conversation else { return }
+            if !messages.contains(where: { $0.id == item.id }) { messages.append(item) }
             pending = nil
             revision += 1
         } catch {
+            guard context == conversation else { return }
             if case NodeError.response(let status, _) = error, (400..<500).contains(status) {
-                if draft.isEmpty { draft = pending?.prompt ?? "" }
+                if draft.isEmpty, let pending, !pending.regeneration { draft = pending.submission.prompt }
                 pending = nil
             }
             failure = WorkFailure.describe(error)
@@ -342,27 +341,41 @@ extension View {
     }
 }
 
+struct PromptBubble: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text).textSelection(.enabled).padding(14)
+            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 struct MessagePair: View {
     let item: WorkItem
+    let device: String
+    let canRegenerate: Bool
+    let regenerate: () -> Void
     let update: (Bool) -> Void
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text(item.prompt).textSelection(.enabled).padding(14)
-                .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Label(item.title, systemImage: item.icon).foregroundStyle(item.tint)
-                    Spacer()
-                    Text(item.summary).foregroundStyle(.secondary)
-                }.font(.caption.weight(.medium))
-                if let reply = item.result { Text(reply).textSelection(.enabled).lineSpacing(4) }
-                if let error = item.error { Text(WorkFailure(code: error).localizedDescription).foregroundStyle(.secondary) }
-                if item.active {
+        VStack(alignment: .leading, spacing: 12) {
+            PromptBubble(text: item.prompt)
+            VStack(alignment: .leading, spacing: 4) {
+                TaskTimeline(item: item, device: device) { update(false) }
+                if let reply = item.result, !reply.isEmpty {
+                    Text(verbatim: reply).textSelection(.enabled).lineSpacing(4)
+                        .accessibilityIdentifier("replyText")
+                }
+                if item.state == "completed" {
+                    ReplyFooter(reply: item.result ?? "", summary: item.summary,
+                                canRegenerate: canRegenerate, regenerate: regenerate)
+                }
+                if let error = item.error {
+                    Text(WorkFailure(code: error).localizedDescription).foregroundStyle(.secondary)
+                }
+                if item.state == "waiting" {
                     HStack {
-                        if item.state == "waiting" {
-                            Button("确认执行") { update(true) }.buttonStyle(.borderedProminent)
-                        } else { ProgressView() }
+                        Button("确认执行") { update(true) }.buttonStyle(.borderedProminent)
                         Button("取消任务", role: .destructive) { update(false) }.buttonStyle(.bordered)
                     }
                 }
