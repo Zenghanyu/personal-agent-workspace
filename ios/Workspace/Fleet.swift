@@ -10,6 +10,7 @@ final class Fleet: ObservableObject {
     @Published var displaySessions = false
     @Published private(set) var executionRules = ExecutionRules()
     @Published var activityTab = 0
+    @Published var planReceipt: PlanReceipt?
     @Published var request: RequestRoute?
     @Published var receipt: String?
     @Published var alertedDevice: Device?
@@ -132,6 +133,7 @@ final class Fleet: ObservableObject {
         reviewItems.removeValue(forKey: device.id)
         reviewGeneration.removeValue(forKey: device.client)
         if request?.client == device.client { request = nil }
+        if planReceipt?.client == device.client { planReceipt = nil }
         unavailable.remove(device.client)
         consecutiveErrors.removeValue(forKey: device.client)
         if alertedDevice?.id == device.id { alertedDevice = nil }

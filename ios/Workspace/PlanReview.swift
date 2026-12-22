@@ -1,0 +1,181 @@
+import SwiftUI
+
+struct StepEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var step: PlanDraftStep
+    let previous: [PlanDraftStep]
+    let targets: [PlanTarget]
+    let forceAsk: Bool
+    let save: (PlanDraftStep) -> Void
+    @State private var choosing = false
+    @FocusState private var focused: Bool
+
+    private var target: PlanTarget? { targets.first { $0.id == step.target && $0.available } }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("交给谁") {
+                    Button {
+                        focused = false
+                        choosing = true
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(target?.name ?? "选择设备与 Agent")
+                                if let target { Text(target.subtitle).font(.caption).foregroundStyle(.secondary) }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("choosePlanTarget")
+                }
+                Section("这一步的要求") {
+                    TextField("输入具体任务", text: $step.prompt, axis: .vertical)
+                        .focused($focused).lineLimit(3...10).accessibilityIdentifier("stepPrompt")
+                    if forceAsk { Label("执行前先确认", systemImage: "hand.raised") }
+                    else { Toggle("这一步先向我确认", isOn: $step.ask).accessibilityIdentifier("askStep") }
+                }
+                if !previous.isEmpty {
+                    Section {
+                        ForEach(Array(previous.enumerated()), id: \.element.id) { i, parent in
+                            Button {
+                                focused = false
+                                if !step.after.insert(parent.id).inserted { step.after.remove(parent.id) }
+                            } label: {
+                                HStack {
+                                    Text("\(i+1). \(parent.text)").lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.primary)
+                                    Image(systemName: step.after.contains(parent.id) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(step.after.contains(parent.id) ? Color.accentColor : .secondary)
+                                }.contentShape(Rectangle())
+                            }.accessibilityIdentifier("dependency\(i)")
+                                .accessibilityValue(step.after.contains(parent.id) ? "已选" : "未选")
+                        }
+                    } header: { Text("等哪些步骤完成") } footer: {
+                        Text("勾选的步骤全部成功后才会启动。不勾选表示可以立即并行执行。前一步的回答和文件不会自动传给这一步。")
+                            .onTapGesture { focused = false }
+                    }
+                }
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .navigationTitle("步骤 \(previous.count + 1)").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { step.issue = nil; save(step); dismiss() }
+                        .accessibilityIdentifier("saveStep")
+                        .disabled(target == nil || !(1...16000).contains(step.text.unicodeScalars.count))
+                }
+            }
+            .navigationDestination(isPresented: $choosing) {
+                PlanTargetPicker(targets: targets, choice: step.target) { target in
+                    step.target = target.id
+                    choosing = false
+                }
+            }
+        }
+    }
+}
+
+private struct PlanTargetPicker: View {
+    let targets: [PlanTarget]
+    let choice: String?
+    let select: (PlanTarget) -> Void
+    @State private var search = ""
+    private var visible: [PlanTarget] {
+        targets.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        List {
+            ForEach(visible) { target in
+                Button { select(target) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: target.device.icon).frame(width: 26).foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(target.name).foregroundStyle(.primary)
+                            Text(target.subtitle).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        if target.id == choice { Image(systemName: "checkmark") }
+                    }.padding(.vertical, 3).contentShape(Rectangle())
+                }.disabled(!target.available).accessibilityIdentifier("pickAgent-" + target.tool)
+            }
+        }.overlay {
+            if visible.isEmpty { ContentUnavailableView("没有匹配的会话", systemImage: "magnifyingglass") }
+        }.searchable(text: $search, prompt: "设备、项目或工具").navigationTitle("选择执行对象")
+    }
+}
+
+struct PlanReview: View {
+    @Environment(\.dismiss) private var dismiss
+    let plan: PlanLaunch
+    let stillAllowed: () -> Bool
+    let finish: (PlanLaunch.Outcome) -> Void
+    @State private var sending = false
+    @State private var issue: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(plan.title).font(.headline)
+                    LabeledContent("协作主机", value: plan.host.name)
+                    LabeledContent("有效期", value: "\(plan.hours) 小时")
+                }
+                ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
+                    Section {
+                        let positions = plan.items.indices.filter { item.after.contains(plan.items[$0].id) }
+                        Text(item.target.name).font(.headline)
+                        Text(item.target.subtitle).font(.caption).foregroundStyle(.secondary)
+                        Text(item.task.prompt).textSelection(.enabled)
+                        Label(positions.isEmpty ? "计划启动后即可执行" :
+                              "等待步骤 " + positions.map { String($0+1) }.joined(separator: "、"),
+                              systemImage: positions.isEmpty ? "play.circle" : "link")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Label(item.task.wouldStart ? "允许直接执行" : "执行前向我确认",
+                              systemImage: item.task.wouldStart ? "checkmark.shield" : "hand.raised")
+                            .font(.subheadline).foregroundStyle(item.task.wouldStart ? Color.secondary : .orange)
+                        if item.task.collect {
+                            Label("接收任务成品", systemImage: "tray.and.arrow.down").font(.subheadline)
+                        }
+                        if item.task.omitMemory {
+                            Label("不使用偏好笔记", systemImage: "note.text").font(.subheadline)
+                        }
+                    } header: { Text("步骤 \(index+1)") }
+                }
+                Section {
+                    Text("主机保存标题、项目名、工具、依赖与进度。各设备收到自己负责的指令，按原权限使用模型和工具。步骤间只同步状态，不会自动传送答案和文件。")
+                    Text("启动后，即使手机离线也会继续执行。取消不能撤回已经发生的操作。")
+                }.font(.footnote).foregroundStyle(.secondary)
+            }
+            .interactiveDismissDisabled(sending)
+            .navigationTitle("核对协作计划").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("返回修改") { dismiss() }.disabled(sending) }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: publish) {
+                    HStack {
+                        if sending { ProgressView().tint(.white) }
+                        Text(sending ? "正在登记步骤" : "启动 \(plan.items.count) 步协作")
+                            .fontWeight(.semibold)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 6)
+                }.buttonStyle(.borderedProminent).disabled(sending || issue != nil)
+                    .accessibilityIdentifier("startPlan").padding().background(.bar)
+            }
+            .alert("计划尚未启动", isPresented: Binding(get: { issue != nil },
+                   set: { if !$0 { dismiss() } })) {
+                Button("返回核对") { dismiss() }
+            } message: { Text(issue ?? "") }
+        }
+    }
+
+    private func publish() {
+        guard !sending else { return }
+        guard stillAllowed() else { issue = "设备、会话或权限已经变化。请重新核对每一步。"; return }
+        sending = true
+        Task { @MainActor in
+            do { finish(try await plan.publish()) }
+            catch { sending = false; issue = WorkFailure.describe(error) }
+        }
+    }
+}

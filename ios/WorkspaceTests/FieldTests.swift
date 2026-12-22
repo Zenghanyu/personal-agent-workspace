@@ -37,6 +37,39 @@ final class FieldTests: XCTestCase {
         return device
     }
 
+    /// Validate the original pairings and a synthetic routing preview only.
+    /// Never start a plan, inspect real session contents, invoke a model or change user settings.
+    func testPairedPlanReadiness() async throws {
+        _ = try ticket("Plan")
+        let primary = try await existing("primary", ["sessions", "resume"])
+        let host = try await existing("host", ["chat"])
+        let board = try Node(host)
+        let status = try await board.status()
+        let executor = try await Node(primary).status()
+        XCTAssertTrue(status.planHost == true && status.assistantSettings == true)
+        XCTAssertTrue(status.planTargets?.contains(host.cacheMarker) == true)
+        XCTAssertTrue(executor.planTargets?.contains(host.cacheMarker) == true)
+        let profile = try await board.assistantProfile()
+        try profile.validate()
+        let usage = try await board.usage(days: 7)
+        try usage.validate(days: 7)
+        let testDevice = Device(id: "test", name: "Preview", role: "primary", platform: "Darwin",
+                                client: "preview", address: primary.address, grants: ["sessions","resume"])
+        let example = AgentSession(ref: String(repeating: "d", count: 32), tool: "OMP", project: "Sample",
+                                   state: "idle", updated: 1, resumable: true)
+        let options = [PlanTarget(device: testDevice, session: example, offersFiles: false),
+                       PlanTarget(device: host, session: nil, offersFiles: false)]
+        let request = PlanPreview(prompt: "OMP review then OpenClaw outline", targets: options)
+        let reply: PlanSuggestion = try await board.post("plans/preview", request)
+        let steps = try reply.draft(among: options)
+        try PlanDraftStep.validate(steps, among: options)
+        XCTAssertEqual(steps.count, 2)
+        XCTAssertEqual(steps.map(\.target), options.map { Optional($0.id) })
+        XCTAssertEqual(steps.last?.after.first, steps.first?.id)
+        _ = try await board.plans()
+        print("Paired coordination route, preview and usage verified without dispatch")
+    }
+
     func testScreenOneFrame() async throws {
         _ = try ticket("Screen")
         let primary = try await existing("primary", ["screen"])

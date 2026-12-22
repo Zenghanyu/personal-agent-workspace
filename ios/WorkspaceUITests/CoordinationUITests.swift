@@ -1,0 +1,142 @@
+import XCTest
+
+#if targetEnvironment(simulator)
+@MainActor
+final class CoordinationUITests: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func open() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Plan QA" else {
+            throw XCTSkip("Use the dedicated loopback plan simulator")
+        }
+        continueAfterFailure = false
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
+    }
+
+    private func item(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: name).firstMatch
+    }
+
+    private func tap(_ name: String, timeout: Double = 8) {
+        let button = app.buttons[name].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: timeout),name)
+        button.tap()
+    }
+
+    private func enter(_ id: String, _ text: String) {
+        let field = item(id)
+        XCTAssertTrue(field.waitForExistence(timeout: 6), id)
+        if !field.isHittable { app.swipeUp() }
+        field.tap()
+        field.typeText(text)
+    }
+
+    private func wait(_ name: String, _ value: String, timeout: Double = 28) {
+        let field = item(name)
+        let predicate = NSPredicate(format: "label CONTAINS %@", value)
+        let check = XCTNSPredicateExpectation(predicate: predicate, object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: timeout), .completed, "\(name) should show \(value)")
+    }
+
+    private func activity() {
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        tap("协作")
+    }
+
+    func testDetachedPlanAcrossRelaunch() throws {
+        try open()
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        let text = "OMP slow check then OpenClaw draft"
+        enter("prompt",text)
+        tap("executionMode")
+        tap("composePlan")
+        tap("suggestPlan")
+        XCTAssertTrue(item("draftStep1").waitForExistence(timeout: 8))
+        XCTAssertTrue(item("draftStep0").label.contains("OMP"))
+        XCTAssertTrue(item("draftStep1").label.contains("OpenClaw"))
+        let title = "QA" + UUID().uuidString.prefix(5)
+        enter("planTitle",String(title))
+        tap("reviewPlan")
+        tap("startPlan")
+        XCTAssertTrue(item("planStage").waitForExistence(timeout: 10))
+        wait("stepState0","执行中",timeout:16)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8))
+        activity()
+        tap("openPlan-" + String(title))
+        wait("planStage","已完成")
+        wait("stepOutput0","result")
+        wait("stepOutput1","Host test complete")
+        tap("openStep0")
+        XCTAssertTrue(app.staticTexts["OMP slow check"].waitForExistence(timeout: 7))
+    }
+
+    func testPauseThenApproveInAssistantAndResume() throws {
+        try open()
+        activity()
+        tap("newPlan")
+        enter("planPrompt","OMP review then OpenClaw plan")
+        tap("suggestPlan")
+        tap("draftStep0")
+        let confirm = app.switches["askStep"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        if (confirm.value as? String) != "1" {
+            confirm.coordinate(withNormalizedOffset: CGVector(dx:0.91,dy:0.5)).tap()
+        }
+        XCTAssertEqual(confirm.value as? String,"1")
+        tap("saveStep")
+        wait("draftStep0","先确认",timeout: 5)
+        let title = "Ask" + UUID().uuidString.prefix(5)
+        enter("planTitle",String(title))
+        tap("reviewPlan")
+        tap("startPlan")
+        wait("stepState0","需要确认")
+        tap("pausePlan")
+        wait("planStage","已暂停",timeout: 9)
+        tap("openStep0")
+        XCTAssertTrue(app.staticTexts["QA"].waitForExistence(timeout: 9))
+        XCTAssertTrue(app.staticTexts["OMP review"].exists)
+        tap("确认执行")
+        tap("确认执行一次")
+        XCTAssertTrue(app.buttons["确认执行一次"].waitForNonExistence(timeout: 6))
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        if !item("planStage").waitForExistence(timeout: 3) { tap("openPlan-" + String(title)) }
+        wait("stepState0","已完成")
+        wait("stepState1","计划已暂停",timeout: 8)
+        XCTAssertFalse(item("stepOutput1").exists)
+        tap("resumePlan")
+        wait("planStage","已完成")
+        wait("stepOutput1","Host test complete")
+    }
+
+    func testManualStepsRetryAndCancel() throws {
+        try open()
+        activity()
+        tap("newPlan")
+        tap("addPlanStep")
+        tap("choosePlanTarget")
+        tap("pickAgent-OMP")
+        enter("stepPrompt","Please fail this QA test")
+        tap("saveStep")
+        tap("addPlanStep")
+        tap("choosePlanTarget")
+        tap("pickAgent-OpenClaw")
+        enter("stepPrompt","Do not start")
+        tap("saveStep")
+        wait("draftStep1","等待步骤 1",timeout:5)
+        tap("reviewPlan")
+        tap("startPlan")
+        wait("planStage","需要处理")
+        wait("stepState1","前置步骤未完成")
+        tap("retryStep0")
+        tap("申请重试")
+        wait("stepState0","需要确认")
+        tap("cancelPlan")
+        tap("取消整个计划")
+        wait("planStage","已取消")
+        XCTAssertFalse(item("openStep1").exists)
+    }
+}
+#endif

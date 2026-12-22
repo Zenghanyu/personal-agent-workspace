@@ -1,0 +1,119 @@
+"""A loopback-only coordinator and executor for the Workspace Plan QA simulator."""
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import uvicorn
+
+from device import interactive
+from device.api import create_app
+from device.bark import provider_file
+from device.cache_peers import CachePeer
+from device.config import Settings, ensure_private
+from device.identity import Store, certificate
+from device.test_task_files import SCRIPT
+
+
+def fixture(folder, kind):
+    home = folder / kind
+    host = kind == "host"
+    project = home / "QA"
+    config = Settings(
+        role="host" if host else "primary",
+        name="Plan Host QA" if host else "Plan Mac QA",
+        directory=home / "deliveries",
+        gateway=home / "no-gateway" if host else None,
+        projects={} if host else {"QA": project},
+        resume=not host,
+        port=17471 if host else 17472,
+    )
+    if not home.exists():
+        config.initialize(home)
+        if not host:
+            project.mkdir(mode=0o700)
+    else:
+        saved = Settings.load(home)
+        if saved.model_copy(update={"id": config.id}) != config:
+            raise ValueError("Use a dedicated Plan QA directory")
+        config = saved
+    grants = {"chat"} if host else {"sessions", "resume", "files"}
+    if (
+        home.is_symlink()
+        or config.directory.is_symlink()
+        or provider_file(home).exists()
+        or (not host and (project.is_symlink() or any(project.iterdir())))
+        or any(set(row["grants"]) != grants for row in Store(home).clients())
+    ):
+        raise ValueError("Unexpected QA node identity or capabilities")
+    certificate(home, config)
+    app = create_app(home, config)
+    if any(p.address != "127.0.0.1" for p in app.state.plan_worker.trusted.all().values()):
+        raise ValueError("Non-loopback peer")
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=config.port,
+            access_log=False,
+            proxy_headers=False,
+            log_level="warning",
+            ssl_keyfile=str(home / "identity.key"),
+            ssl_certfile=str(home / "identity.pem"),
+        )
+    )
+    return server, app, config
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--home", type=Path, required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    folder = args.home.resolve()
+    if folder.name != "plan-qa":
+        parser.error("Use a private plan-qa directory")
+    ensure_private(folder)
+    host, cloud, config = fixture(folder, "host")
+    worker, node, local = fixture(folder, "worker")
+    node.state.plan_worker.trusted.trust(CachePeer.describe(folder / "host", config))
+
+    async def chat(settings, owner, thread, prompt, *args):
+        assert settings.id == config.id
+        await asyncio.sleep(2)
+        return "Host test complete", 7
+
+    with TemporaryDirectory(dir=folder) as directory:
+        source = Path(directory) / "sample.jsonl"
+        source.write_text(
+            json.dumps(dict(type="session", id="test-omp", cwd=str(local.projects["QA"])))
+            + "\n"
+            + json.dumps(dict(type="message", message=dict(role="assistant", stopReason="stop")))
+            + "\n"
+        )
+        os.utime(source, (time.time() - 120,) * 2)
+        with (
+            patch("device.catalog.roots", return_value={"OMP": Path(directory)}),
+            patch.dict("device.sessions.COMMANDS", {"OMP": sys.executable}),
+            patch("device.interactive.adapter", return_value=(interactive.omp, ["-u", "-c", SCRIPT])),
+            patch("device.execution.chat", chat),
+            patch("device.bark.load_secret", return_value=None),
+        ):
+            thread = threading.Thread(target=worker.run, daemon=True)
+            thread.start()
+            try:
+                host.run()
+            finally:
+                worker.should_exit = True
+                thread.join(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

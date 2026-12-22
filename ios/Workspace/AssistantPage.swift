@@ -20,6 +20,7 @@ struct AssistantPage: View {
     @State private var searching = false
     @State private var showNotifications = false
     @State private var choosing = false
+    @State private var planHost: Device?
     @State private var busy = false
     @State private var failure: String?
     @State private var messages: [WorkItem] = []
@@ -134,6 +135,11 @@ struct AssistantPage: View {
             .sheet(isPresented: $searching) { SearchSheet() }
             .sheet(isPresented: $showingIntro) { LinkIntroduction() }
             .sheet(isPresented: $openSettings) { Preferences() }
+            .sheet(item: $planHost) { host in
+                PlanEditor(host: host, prompt: prompt, askAll: askNext) { started in
+                    if started { askNext = false }
+                }
+            }
             .sheet(isPresented: $showNotifications) {
                 NavigationStack {
                     NotificationSettings().toolbar { Button("关闭") { showNotifications = false } }
@@ -270,6 +276,12 @@ struct AssistantPage: View {
                 }.disabled(busy || pending != nil)
                 Spacer()
                 Menu {
+                    if let host = fleet.coordinator {
+                        Button("安排多 Agent 协作", systemImage: "arrow.triangle.branch") {
+                            composing = false
+                            planHost = host
+                        }.disabled(busy || pending != nil).accessibilityIdentifier("composePlan")
+                    }
                     Picker("执行模式", selection: $mode) {
                         ForEach(Autonomy.allCases) { Text($0.title).tag($0) }
                     }

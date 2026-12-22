@@ -96,6 +96,7 @@ struct ActivityPage: View {
                     Text("任务").tag(0)
                     Text("会话").tag(1)
                     Text(fleet.attentionCount > 0 ? "待处理 \(fleet.attentionCount)" : "待处理").tag(2)
+                    Text("协作").tag(3)
                 }.pickerStyle(.segmented).padding()
                 if fleet.activityTab == 0 {
                     List {
@@ -113,6 +114,8 @@ struct ActivityPage: View {
                     .refreshable { await fleet.refresh() }
                 } else if fleet.activityTab == 1 {
                     SessionList { fleet.open($0) }
+                } else if fleet.activityTab == 3 {
+                    PlanList()
                 } else {
                     ReviewInbox()
                 }
