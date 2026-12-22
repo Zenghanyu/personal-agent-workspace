@@ -173,11 +173,18 @@ struct PlanRecord: Decodable, Identifiable, Sendable {
     let id, title, phase: String
     let created, expires: Double
     let steps: [Step]
+    var startAt: Int? = nil
+    var waitingForTime: Bool {
+        phase == "linking" && startAt != nil && !steps.contains { $0.state == "pending" }
+    }
     var finished: Bool { ["completed","cancelled","expired"].contains(phase) }
     var completed: Int { steps.filter { $0.state == "completed" }.count }
     var needsAttention: Bool { !finished && steps.contains { $0.state == "waiting" || $0.canRetry } }
 
     func checked(_ expected: String? = nil) throws -> Self {
+        if let startAt, Double(startAt) <= created || Double(startAt) > expires - 300 {
+            throw NodeError.reply
+        }
         guard canonicalUUID(id), expected == nil || expected == id,
               (1...80).contains(title.unicodeScalars.count), (2...10).contains(steps.count),
               created.isFinite, expires.isFinite, expires > created,

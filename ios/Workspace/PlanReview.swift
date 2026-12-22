@@ -120,6 +120,12 @@ struct PlanReview: View {
                     Text(plan.title).font(.headline)
                     LabeledContent("协作主机", value: plan.host.name)
                     LabeledContent("有效期", value: "\(plan.hours) 小时")
+                    if let startAt = plan.startAt {
+                        LabeledContent("最早开始", value: Date(timeIntervalSince1970: Double(startAt))
+                            .formatted(date: .abbreviated, time: .shortened))
+                        Text("现在登记，到时按步骤依赖与权限执行。设备离线可能延后开始，有效期不会顺延。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
                     Section {
@@ -127,7 +133,7 @@ struct PlanReview: View {
                         Text(item.target.name).font(.headline)
                         Text(item.target.subtitle).font(.caption).foregroundStyle(.secondary)
                         Text(item.task.prompt).textSelection(.enabled)
-                        Label(positions.isEmpty ? "计划启动后即可执行" :
+                        Label(positions.isEmpty ? (plan.startAt == nil ? "计划启动后即可执行" : "到预约时间后可执行") :
                               "等待步骤 " + positions.map { String($0+1) }.joined(separator: "、"),
                               systemImage: positions.isEmpty ? "play.circle" : "link")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -156,7 +162,7 @@ struct PlanReview: View {
                 Button(action: publish) {
                     HStack {
                         if sending { ProgressView().tint(.white) }
-                        Text(sending ? "正在登记步骤" : "启动 \(plan.items.count) 步协作")
+                        Text(sending ? "正在登记步骤" : (plan.startAt == nil ? "启动 \(plan.items.count) 步协作" : "预约 \(plan.items.count) 步协作"))
                             .fontWeight(.semibold)
                     }.frame(maxWidth: .infinity).padding(.vertical, 6)
                 }.buttonStyle(.borderedProminent).disabled(sending || issue != nil)

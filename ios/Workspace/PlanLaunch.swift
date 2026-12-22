@@ -11,12 +11,14 @@ struct PlanLaunch: Identifiable, Sendable {
     struct Outline: Encodable, Sendable {
         let id, title: String
         let hours: Int
+        let startAt: Int?
         let steps: [Step]
     }
 
     struct Assignment: Encodable, Sendable {
         let plan, coordinator, token, tool: String
         let expires: Double
+        let startAt: Int?
         let task: Submission
     }
 
@@ -42,14 +44,15 @@ struct PlanLaunch: Identifiable, Sendable {
     let id = UUID().uuidString.lowercased()
     let title: String
     let hours: Int
+    let startAt: Int?
     let items: [Item]
 
     var outline: Outline {
-        Outline(id: id, title: title, hours: hours, steps: items.map(\.metadata))
+        Outline(id: id, title: title, hours: hours, startAt: startAt, steps: items.map(\.metadata))
     }
 
     init(host: Device, title: String, hours: Int, steps: [PlanDraftStep], targets: [PlanTarget],
-         collectFiles: Bool, omitMemory: Bool,
+         collectFiles: Bool, omitMemory: Bool, startAt: Int? = nil,
          approval: (PlanTarget, Bool) -> ApprovalPlan) throws {
         try PlanDraftStep.validate(steps, among: targets)
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -59,6 +62,13 @@ struct PlanLaunch: Identifiable, Sendable {
         self.host = host
         self.title = name
         self.hours = hours
+        if let startAt {
+            let delay = Double(startAt) - Date.now.timeIntervalSince1970
+            guard delay > 0, delay <= Double(hours * 3600 - 300) else {
+                throw WorkFailure(code: "invalid_start_time")
+            }
+        }
+        self.startAt = startAt
         // Editing a cancelled draft must never reuse its server-side task identifiers.
         let ids = Dictionary(uniqueKeysWithValues: steps.map { ($0.id, UUID().uuidString.lowercased()) })
         self.items = try steps.map { step in
@@ -80,12 +90,12 @@ struct PlanLaunch: Identifiable, Sendable {
 
     func assignment(_ item: Item, expires: Double) -> Assignment {
         Assignment(plan: id, coordinator: host.cacheMarker, token: item.token, tool: item.target.tool,
-                   expires: expires, task: item.task)
+                   expires: expires, startAt: startAt, task: item.task)
     }
 
     func verify(_ record: PlanRecord) throws {
         let checked = try record.checked(id)
-        guard checked.title == title, checked.steps.count == items.count,
+        guard checked.title == title, checked.steps.count == items.count, checked.startAt == startAt,
               zip(checked.steps, items).allSatisfy({ step, item in
                   step.id == item.id && step.target == item.target.device.planIdentity &&
                       step.tool == item.target.tool && step.project == item.target.project &&
@@ -100,6 +110,9 @@ struct PlanLaunch: Identifiable, Sendable {
 
     /// No retry on ambiguous activation. The original plan is recoverable in Activity.
     func publish(using transport: any PlanTransport = PairedPlanTransport()) async throws -> Outcome {
+        if let startAt, Double(startAt) <= Date.now.timeIntervalSince1970 {
+            throw WorkFailure(code: "invalid_start_time")
+        }
         let created = try await transport.create(outline, on: host)
         try verify(created)
         if created.phase != "draft" { return .submitted(created) }

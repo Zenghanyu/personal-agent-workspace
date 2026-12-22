@@ -88,7 +88,8 @@ struct PlanDetails: View {
     private var statusNote: String {
         switch plan.phase {
         case "draft": "还没有启动。未能完成登记的计划会在 30 分钟后过期。"
-        case "linking": "等所有执行设备首次联系 \(host.name) 后，计划才开始执行。"
+        case "linking": plan.waitingForTime ? "登记已完成。主机和执行设备都会检查预约时间，手机可以离线。"
+            : "等待所有执行设备首次联系 \(host.name)。未完成登记的计划会在 30 分钟后过期。"
         case "paused": "暂不启动后续步骤。已经放行的任务仍可继续。"
         case "attention": "部分步骤未能完成。核对原设备状态后，可单独重试。"
         case "cancelling": "正在等待执行设备确认取消。离线设备可能延后收到。"
@@ -124,6 +125,7 @@ struct PlanDetails: View {
 
     private func status(_ step: PlanRecord.Step) -> String {
         if step.state == "ready" && !step.blocked {
+            if plan.waitingForTime { return "等待预约时间" }
             if plan.phase == "paused" { return "计划已暂停" }
             if plan.steps.allSatisfy({ !step.after.contains($0.id) || $0.state == "completed" }) {
                 return "等待调度"

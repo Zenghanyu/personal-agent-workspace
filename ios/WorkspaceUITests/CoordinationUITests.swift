@@ -44,6 +44,39 @@ final class CoordinationUITests: XCTestCase {
         tap("协作")
     }
 
+    func testScheduledPlanWaitsAcrossRelaunchAndCancels() throws {
+        try open()
+        activity()
+        tap("newPlan", timeout: 18)
+        enter("planPrompt","OMP review then OpenClaw plan")
+        tap("suggestPlan")
+        XCTAssertTrue(item("draftStep1").waitForExistence(timeout: 8))
+        let title = "Later" + UUID().uuidString.prefix(5)
+        enter("planTitle", String(title) + "\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4))
+        let schedule = app.switches["schedulePlan"].firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 5))
+        if !schedule.isHittable { app.swipeUp() }
+        XCTAssertTrue(schedule.isEnabled)
+        schedule.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertEqual(schedule.value as? String, "1")
+        tap("reviewPlan")
+        wait("startPlan", "预约", timeout: 5)
+        tap("startPlan")
+        wait("planStage", "已预约")
+        wait("stepState0", "等待预约时间")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8))
+        activity()
+        tap("openPlan-" + String(title))
+        wait("planStage", "已预约")
+        tap("cancelPlan")
+        tap("取消整个计划")
+        wait("planStage", "已取消")
+        XCTAssertFalse(item("openStep0").exists)
+    }
+
     func testDetachedPlanAcrossRelaunch() throws {
         try open()
         app.tabBars.firstMatch.buttons["助手"].tap()

@@ -85,11 +85,42 @@ final class CoordinationTests: XCTestCase {
         return [first, PlanDraftStep(prompt: "write a guide", target: targets[0].id, after: [first.id])]
     }
 
-    private func launch(_ steps: [PlanDraftStep]? = nil) throws -> PlanLaunch {
+    private func launch(_ steps: [PlanDraftStep]? = nil, startAt: Int? = nil) throws -> PlanLaunch {
         try PlanLaunch(host: host, title: "Workspace", hours: 6, steps: steps ?? draft(), targets: targets,
-                       collectFiles: true, omitMemory: true) { target, ask in
+                       collectFiles: true, omitMemory: true, startAt: startAt) { target, ask in
             ApprovalPlan(mode: .autonomous, requestConfirmation: ask, action: target.action, allowed: true)
         }
+    }
+
+    func testScheduleBindsEveryWorkerAndRejectsAnOlderHost() async throws {
+        let now = Int(Date.now.timeIntervalSince1970)
+        let scheduled = try launch(startAt: now + 900)
+        XCTAssertEqual(scheduled.outline.startAt, now + 900)
+        for item in scheduled.items {
+            let assignment = scheduled.assignment(item, expires: Double(now + 3600))
+            XCTAssertEqual(assignment.startAt, scheduled.outline.startAt)
+        }
+        XCTAssertThrowsError(try launch(startAt: now - 1))
+        XCTAssertThrowsError(try launch(startAt: now + 6 * 3600 - 60))
+        let immediate = try launch()
+        let payload = try JSONEncoder().encode(immediate.outline)
+        XCTAssertFalse(String(decoding: payload, as: UTF8.self).contains("startAt"))
+        let older = BoardFixture(.ok)
+        do {
+            _ = try await scheduled.publish(using: older)
+            XCTFail("Missing schedule must block registration")
+        } catch NodeError.reply {}
+        let registered = await older.registered
+        XCTAssertTrue(registered.isEmpty)
+        let draft = try await older.create(scheduled.outline, on: host)
+        var record = PlanRecord(id: scheduled.id, title: scheduled.title, phase: "draft",
+                                created: Double(now), expires: Double(now + 3600),
+                                steps: draft.steps, startAt: now + 900)
+        XCTAssertNoThrow(try scheduled.verify(record))
+        record.startAt = now + 901
+        XCTAssertThrowsError(try scheduled.verify(record))
+        record.startAt = now + 3500
+        XCTAssertThrowsError(try record.checked())
     }
 
     func testDeviceBindingNoTaskBodyOrBearerInMetadata() throws {

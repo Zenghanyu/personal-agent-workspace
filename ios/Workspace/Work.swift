@@ -188,6 +188,8 @@ struct WorkFailure: LocalizedError {
         case "plan_limit": "一次可安排 2 至 10 步，同一配对最多保留 8 个进行中的计划。"
         case "plan_changed", "id_already_used": "计划状态已变化，请先刷新并核对进度。"
         case "plan_expired": "计划已到期，或设备时间与主机不一致。"
+        case "invalid_start_time": "请选择未来的开始时间，并在有效期内至少留出 5 分钟执行。"
+        case "schedule_unavailable": "所选设备暂不支持预约，请核对设备是否在线并已更新。"
         case "retry_unavailable": "这一步无法再重试，请检查最新状态。"
         case "split_needed": "请用“然后”“同时”或换行分隔至少两件事，也可以手动添加步骤。"
         case "choose_agent": "请为这一步选择执行设备和 Agent。"

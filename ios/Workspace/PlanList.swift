@@ -4,7 +4,7 @@ extension PlanRecord {
     var label: String {
         switch phase {
         case "draft": "未启动"
-        case "linking": "等待设备连接"
+        case "linking": waitingForTime ? "已预约" : "等待设备连接"
         case "running": needsAttention ? "有步骤等你处理" : "执行中"
         case "paused": "已暂停"
         case "attention": "需要处理"
@@ -41,6 +41,11 @@ struct PlanProgress: View {
             }
             ProgressView(value: Double(plan.completed), total: Double(plan.steps.count)).tint(plan.tint)
                 .accessibilityLabel("已完成 \(plan.completed) 步，共 \(plan.steps.count) 步")
+            if let startAt = plan.startAt, !plan.finished {
+                Label("最早开始 " + Date(timeIntervalSince1970: Double(startAt))
+                    .formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Text("\(plan.completed) / \(plan.steps.count) 步").monospacedDigit()
                 Spacer()

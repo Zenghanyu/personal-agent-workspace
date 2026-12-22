@@ -13,6 +13,8 @@ struct PlanEditor: View {
     @State private var prompt: String
     @State private var title = ""
     @State private var hours = 6
+    @State private var scheduled = false
+    @State private var scheduledTime = Date.now.addingTimeInterval(15 * 60)
     @State private var omitMemory = false
     @State private var steps = [PlanDraftStep]()
     @State private var editing: PlanDraftStep?
@@ -32,6 +34,12 @@ struct PlanEditor: View {
     private var targets: [PlanTarget] { fleet.planTargets(on: host) }
     private var descriptionText: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var online: Bool { fleet.coordinator?.client == host.client }
+    private var canSchedule: Bool {
+        fleet.online[host.id]?.planScheduling == true && steps.allSatisfy { step in
+            guard let target = targets.first(where: { $0.id == step.target }) else { return false }
+            return fleet.online[target.device.id]?.planScheduling == true
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -152,9 +160,23 @@ struct PlanEditor: View {
     private var options: some View {
         Section {
             TextField("计划名称（选填）", text: $title).focused($typing)
+                .onSubmit { typing = false }
                 .accessibilityIdentifier("planTitle")
             Picker("有效期", selection: $hours) {
                 ForEach([1,3,6,12,24], id: \.self) { Text("\($0) 小时").tag($0) }
+            }
+            Toggle("预约启动", isOn: $scheduled)
+                .onChange(of: scheduled) { typing = false }
+                .disabled(!canSchedule && !scheduled)
+                .accessibilityIdentifier("schedulePlan")
+            if !canSchedule {
+                Text("预约需要协作主机和所有执行设备在线，并支持预约启动。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if scheduled {
+                DatePicker("最早开始", selection: $scheduledTime, displayedComponents: [.date, .hourAndMinute])
+                Text("按手机当前时区选择。有效期从提交时算起，开始时间至少要比到期时间早 5 分钟。")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             LabeledContent("执行模式", value: askAll ? "每步先确认" : mode.title)
             if steps.contains(where: { step in targets.contains { $0.id == step.target && $0.session == nil } }) {
@@ -205,13 +227,16 @@ struct PlanEditor: View {
         let name = custom.isEmpty ? String(format: "协作计划 %02d-%02d %02d:%02d",
                                               now.month ?? 0, now.day ?? 0, now.hour ?? 0, now.minute ?? 0) : custom
         do {
+            guard !scheduled || canSchedule else { throw WorkFailure(code: "schedule_unavailable") }
+            let date = Calendar.current.dateInterval(of: .minute, for: scheduledTime)?.start ?? scheduledTime
             review = try PlanLaunch(host: host, title: name, hours: hours, steps: steps, targets: targets,
-                                    collectFiles: receivesFiles, omitMemory: omitMemory, approval: approval)
+                                    collectFiles: receivesFiles, omitMemory: omitMemory,
+                                    startAt: scheduled ? Int(date.timeIntervalSince1970) : nil, approval: approval)
         } catch { issue = WorkFailure.describe(error) }
     }
 
     private func check(_ plan: PlanLaunch) -> Bool {
-        guard online else { return false }
+        guard online, plan.startAt == nil || canSchedule else { return false }
         let current = targets
         return plan.items.allSatisfy { item in
             guard let target = current.first(where: { $0.id == item.target.id }), target.available,
