@@ -2,6 +2,72 @@ import XCTest
 @testable import Workspace
 
 final class DeliveryTests: XCTestCase {
+    func testUploadCursorRejectsUntrustedOffsets() throws {
+        let cursor = UploadCursor(id: String(repeating: "0", count: 64), offset: 1, complete: false)
+        XCTAssertThrowsError(try cursor.check(size: 0))
+        XCTAssertThrowsError(try cursor.check(size: 2, previous: cursor, added: 1))
+        XCTAssertThrowsError(try UploadCursor(id: "../bad", offset: 0, complete: false).check(size: 1))
+        XCTAssertThrowsError(try UploadCursor(id: cursor.id, offset: 1, complete: true).check(size: 2))
+    }
+
+    func testForwardBetweenTwoDevices() async throws {
+        let source = try disposableInvite("WorkspaceForwardSource.json")
+        let destination = try disposableInvite("WorkspaceForwardTarget.json")
+        guard source.address != destination.address else { throw NodeError.invite }
+        let (from, originKey, _) = try await Node.enroll(source, name: "file-smoke")
+        let origin = try Node(from.address, token: originKey)
+        let cache = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let downloads = Downloads(cache: cache)
+        defer { try? from.credential.remove(); try? FileManager.default.removeItem(at: cache) }
+        do {
+            try from.credential.save(originKey)
+            let list = try await origin.deliveries()
+            let sample = try XCTUnwrap(list.first { $0.name == "Workspace-sample.txt" })
+            let local = try await downloads.fetch(sample, device: from) { _ in }
+            try await origin.delete("pair")
+            try from.credential.remove()
+
+            let (to, destinationKey, _) = try await Node.enroll(destination, name: "file-smoke")
+            let target = try Node(to.address, token: destinationKey)
+            defer { try? to.credential.remove() }
+            do {
+                try to.credential.save(destinationKey)
+                let name = "Workspace-" + UUID().uuidString + ".txt"
+                let interrupted = Task {
+                    try await Uploads.send(local, name: name, device: to) { cursor, _ in
+                        if cursor.offset > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                    }
+                }
+                do { try await interrupted.value; XCTFail("A paused upload finished") }
+                catch is CancellationError {}
+                let unfinished = try await target.deliveries()
+                XCTAssertFalse(unfinished.contains { $0.name == name })
+                let recorder = ProgressSamples()
+                try await Uploads.send(local, name: name, device: to) { state, _ in
+                    await recorder.record(state.offset)
+                }
+                let samples = await recorder.values
+                XCTAssertEqual(samples.first, Int64(Uploads.chunkSize))
+                XCTAssertEqual(samples.last, sample.size)
+                let sent = try await target.deliveries()
+                let remote = try XCTUnwrap(sent.first { $0.name == name })
+                XCTAssertEqual(remote.sha256, sample.sha256)
+                let back = try await downloads.fetch(remote, device: to) { _ in }
+                XCTAssertTrue(try Data(contentsOf: back) == Data(contentsOf: local))
+                try await Uploads.send(local, name: name, device: to) { state, _ in
+                    XCTAssertTrue(state.complete)
+                }
+            } catch {
+                try? await target.delete("pair")
+                throw error
+            }
+            try await target.delete("pair")
+        } catch {
+            try? await origin.delete("pair")
+            throw error
+        }
+    }
+
     func testUnsafeMetadata() throws {
         let digest = String(repeating: "a", count: 64)
         func file(_ name: String, size: Int64 = 17, hash: String? = nil) -> Delivery {

@@ -17,12 +17,14 @@
 		7EEE9695F795859DB9542353 /* DeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BADC20C7ADAE8A5C7A55516 /* DeliveryTests.swift */; };
 		82672D36BDE2792CF7B23F1F /* Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 528305C5185303D49C93205E /* Shell.swift */; };
 		8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB6E4240D9A427CA664F05E1 /* Fleet.swift */; };
+		8C35ECB9AF8A9AF9755F22CA /* Upload.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F1A00619D212A3053C0D5A /* Upload.swift */; };
 		98A965D22B33AD8F93F9C464 /* HostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBF950D5B2A3555EE7A30CD /* HostTests.swift */; };
 		AE708F95EEA243800221361A /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = CF54BB56E62B0AD28D1C6C09 /* SwiftTerm */; };
 		B821247B877B3DE6F1185345 /* WorkspaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */; };
 		C07AD50B9C5C3D4E371BB75F /* SwiftTerm-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A382F204445EFF4B6A6D266A /* SwiftTerm-LICENSE.txt */; };
 		CC6D1C3BCB39BE51491E8A90 /* ShellPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C6DEE2BF48341A6F7BBD7B /* ShellPages.swift */; };
 		D2F6BC88AE3EAE4B08468FF1 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F4A3FAB29B3D6A9A6E346F3 /* NavigationTests.swift */; };
+		DD039E510EC2EE27F57467B6 /* UploadPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 045241D17B969972C7B8E85D /* UploadPage.swift */; };
 		DD3EC321457A584E1DC5E195 /* TerminalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98551F1FD4B60B9E1A43DD81 /* TerminalTests.swift */; };
 		E04503637A0424FC76CCA942 /* Gateway.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77C9DD7CBACD7AB2E3056ED5 /* Gateway.swift */; };
 		E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */; };
@@ -48,6 +50,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		045241D17B969972C7B8E85D /* UploadPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadPage.swift; sourceTree = "<group>"; };
 		0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantPage.swift; sourceTree = "<group>"; };
 		0C445106A67D5462D5F021F4 /* PairTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairTests.swift; sourceTree = "<group>"; };
 		1CA61207D6A9531D857F64FF /* Workspace.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Workspace.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -68,6 +71,7 @@
 		9577C5701A3BD530EBA02205 /* Node.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Node.swift; sourceTree = "<group>"; };
 		98551F1FD4B60B9E1A43DD81 /* TerminalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalTests.swift; sourceTree = "<group>"; };
 		A382F204445EFF4B6A6D266A /* SwiftTerm-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SwiftTerm-LICENSE.txt"; sourceTree = "<group>"; };
+		C4F1A00619D212A3053C0D5A /* Upload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Upload.swift; sourceTree = "<group>"; };
 		D1667AAECF0A553FA67CB68D /* Delivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Delivery.swift; sourceTree = "<group>"; };
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FB6E4240D9A427CA664F05E1 /* Fleet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fleet.swift; sourceTree = "<group>"; };
@@ -129,6 +133,8 @@
 				20C6DEE2BF48341A6F7BBD7B /* ShellPages.swift */,
 				A382F204445EFF4B6A6D266A /* SwiftTerm-LICENSE.txt */,
 				5C1EEDB93FC994148562DAB2 /* TerminalSurface.swift */,
+				C4F1A00619D212A3053C0D5A /* Upload.swift */,
+				045241D17B969972C7B8E85D /* UploadPage.swift */,
 				6C47A07945D756E852EE17C0 /* Work.swift */,
 				696A26CEFB35101F8055DCCB /* WorkspaceApp.swift */,
 				558649DBA03CC2164742AFFC /* WorkspacePage.swift */,
@@ -289,6 +295,8 @@
 				82672D36BDE2792CF7B23F1F /* Shell.swift in Sources */,
 				CC6D1C3BCB39BE51491E8A90 /* ShellPages.swift in Sources */,
 				5F8BC4F90C3D5AB3A69B58BE /* TerminalSurface.swift in Sources */,
+				8C35ECB9AF8A9AF9755F22CA /* Upload.swift in Sources */,
+				DD039E510EC2EE27F57467B6 /* UploadPage.swift in Sources */,
 				0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */,
 				B821247B877B3DE6F1185345 /* WorkspaceApp.swift in Sources */,
 				E5DFE7A15B5E7CDF4FA0746F /* WorkspacePage.swift in Sources */,
