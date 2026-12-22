@@ -40,6 +40,13 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    monitor = commands.add_parser("monitor", help="Configure read-only device diagnostics")
+    monitor.add_argument(
+        "operation",
+        choices=["enable", "disable", "list", "service", "user-service", "container", "log", "remove"],
+    )
+    monitor.add_argument("label", nargs="?")
+    monitor.add_argument("source", nargs="?")
     peer = commands.add_parser("cache", help="Manage allowed temporary-copy destinations")
     peer.add_argument("operation", choices=["identity", "trust", "list", "forget"])
     peer.add_argument("device", nargs="?")
@@ -101,6 +108,14 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
+    if args.action == "monitor":
+        from .monitor import configure
+
+        try:
+            configure(home, settings, args.operation, args.label, args.source)
+        except (ValueError, OSError):
+            parser.error("Check the label, local source name and monitor configuration")
+        return
     if args.action == "cache":
         from .cache_peers import CachePeer, Peers
 

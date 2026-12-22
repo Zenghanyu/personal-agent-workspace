@@ -11,6 +11,7 @@ struct SearchSheet: View {
         .onChange(of: fleet.request) { if fleet.request != nil { dismiss() } }
         .onChange(of: fleet.openedDelivery) { if fleet.openedDelivery != nil { dismiss() } }
         .onChange(of: fleet.alertedDevice) { if fleet.alertedDevice != nil { dismiss() } }
+        .onChange(of: fleet.conversation) { dismiss() }
     }
 }
 

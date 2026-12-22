@@ -27,6 +27,32 @@ class PushSettings(BaseModel):
     environment: Literal["development", "production"]
 
 
+class MonitorSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["service", "user-service", "container", "log"]
+    name: str = Field(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.@-]{0,126}$")
+
+    @model_validator(mode="after")
+    def simple_names(self):
+        if self.kind == "log" and not self.name.endswith(".log"):
+            raise ValueError("Only dedicated .log files are supported")
+        if self.kind == "container" and "@" in self.name:
+            raise ValueError("Invalid container name")
+        return self
+
+
+class MonitorSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sources: dict[str, MonitorSource] = Field(default_factory=dict, max_length=24)
+
+    @field_validator("sources")
+    @classmethod
+    def labels(cls, value):
+        if any(not re.fullmatch(r"[\w-][\w .-]{0,51}", label) for label in value):
+            raise ValueError("Supply short display names")
+        return value
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -44,6 +70,7 @@ class Settings(BaseModel):
     terminal: bool = False
     resume: bool = False
     push: PushSettings | None = None
+    monitor: MonitorSettings | None = None
 
     @field_validator("address")
     @classmethod

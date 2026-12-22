@@ -404,6 +404,11 @@ struct DevicePage: View {
             }
             if let status = fleet.online[device.id] {
                 Section("实时资源") {
+                    if status.grants.contains("monitor") {
+                        NavigationLink { MonitorPage(device: device) } label: {
+                            Label("运行状态", systemImage: "waveform.path.ecg")
+                        }
+                    }
                     meter("CPU", status.cpu)
                     meter("内存", status.memory)
                     meter("磁盘", status.disk)

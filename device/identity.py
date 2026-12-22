@@ -27,6 +27,7 @@ CAPABILITIES = {
     "terminal",
     "screen",
     "preview",
+    "monitor",
 }
 
 

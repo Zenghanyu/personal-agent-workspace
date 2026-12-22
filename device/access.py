@@ -9,6 +9,8 @@ from fastapi import Depends, HTTPException, Request
 
 def capabilities(settings):
     grants = {"sessions"}
+    if settings.monitor is not None:
+        grants.add("monitor")
     if settings.projects:
         grants.add("review")
     if settings.previews or settings.web_projects:

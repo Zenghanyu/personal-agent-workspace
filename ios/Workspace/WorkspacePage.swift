@@ -67,6 +67,11 @@ struct DeviceTools: View {
 
     var body: some View {
         Section("远程工作") {
+            if grants.contains("monitor") {
+                NavigationLink { MonitorPage(device: device) } label: {
+                    Label("运行状态", systemImage: "waveform.path.ecg")
+                }
+            }
             if grants.contains("preview") {
                 NavigationLink { ProjectSites(device: device) } label: {
                     Label("网页预览", systemImage: "safari")

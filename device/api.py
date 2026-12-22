@@ -23,6 +23,8 @@ from .deliveries import router as delivery_router
 from .forwarding import Forwarding
 from .forwarding import router as forwarding_router
 from .identity import Store
+from .monitor import Monitor
+from .monitor import router as monitor_router
 from .push import PushRelay
 from .push import router as push_router
 from .reviews import router as review_router
@@ -77,6 +79,8 @@ def create_app(home: Path, settings: Settings):
     app.state.uploads = Uploads(store, app.state.deliveries)
     app.state.viewing = asyncio.Lock()
     app.state.preview = Preview(settings)
+    app.state.monitor = Monitor(home, settings.monitor)
+    app.include_router(monitor_router)
     app.include_router(web_router)
     app.include_router(screen_router)
     app.include_router(review_router)
