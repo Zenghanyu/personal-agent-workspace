@@ -2,6 +2,21 @@ import XCTest
 @testable import Workspace
 
 final class ReviewTests: XCTestCase {
+    func testNotificationRoutesAreBoundToOneClientAndRequest() {
+        let client = String(repeating: "a", count: 24)
+        let id = UUID().uuidString.lowercased()
+        let route = RequestRoute(client: client, kind: .review, id: id)
+        XCTAssertEqual(RequestRoute(key: route.key), route)
+        XCTAssertEqual(route.userInfo, ["workspace": "workspace.\(client).review.\(id)"])
+        XCTAssertNotEqual(route, RequestRoute(client: client, kind: .job, id: id))
+        XCTAssertNotEqual(route, RequestRoute(client: String(repeating: "b", count: 24), kind: .review, id: id))
+        for invalid in ["", route.key + ".allow", "workspace.\(client).allow.\(id)",
+                        "workspace.\(client).review.not-a-uuid", "workspace.pad.job.\(id)",
+                        "workspace.\(String(repeating: "z", count: 24)).job.\(id)"] {
+            XCTAssertNil(RequestRoute(key: invalid))
+        }
+    }
+
     private func example() -> AgentReview {
         let first = AgentReview.Question(id: "0", header: "平台", text: "需要哪些系统？",
             choices: [.init(label: "iOS", description: ""), .init(label: "Mac", description: "")],

@@ -36,42 +36,12 @@ struct AssistantPage: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { scroll in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 22) {
-                        if messages.isEmpty { welcome }
-                        ForEach(messages) { item in
-                            MessagePair(item: item) { approve in
-                                Task { await update(item, approve: approve) }
-                            }
-                        }
-                        if let pending {
-                            Text(pending.prompt).padding(14)
-                                .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        if busy { ProgressView().frame(maxWidth: .infinity) }
-                        if let failure {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
-                                if pending != nil {
-                                    Button("核对并重试") { Task { await send() } }.disabled(busy)
-                                } else if !fleet.sessions.isEmpty {
-                                    Button("选择会话") { choosing = true }
-                                }
-                            }.font(.callout)
-                        }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(.horizontal, 20).padding(.top, 14)
+            Group {
+                if let request = fleet.request {
+                    AssistantRequestPanel(route: request).id(request)
+                } else {
+                    conversationView
                 }
-                .chatCanvas($composing)
-                .onChange(of: messages.last?.updated) { scroll.scrollTo("end", anchor: .bottom) }
-                .onChange(of: busy) { scroll.scrollTo("end", anchor: .bottom) }
-                .refreshable { await fleet.refresh(); revision += 1 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { ReviewBanner() }
-            .safeAreaInset(edge: .bottom) {
-                if !fleet.devices.isEmpty { composer }
             }
             .navigationTitle("助手").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -85,14 +55,23 @@ struct AssistantPage: View {
                     }
                 }
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("个人设置", systemImage: "slider.horizontal.3") { openSettings = true }
+                    if fleet.request == nil {
+                        Button("个人设置", systemImage: "slider.horizontal.3") { openSettings = true }
+                    } else {
+                        Button("返回对话", systemImage: "chevron.left") { fleet.request = nil }
+                            .accessibilityIdentifier("backToChat")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("新对话", systemImage: "square.and.pencil") {
-                        draft = ""
-                        pending = nil
-                        fleet.conversation = Conversation()
-                    }.disabled(busy)
+                    if fleet.request != nil {
+                        RequestMenu()
+                    } else {
+                        Button("新对话", systemImage: "square.and.pencil") {
+                            draft = ""
+                            pending = nil
+                            fleet.conversation = Conversation()
+                        }.disabled(busy)
+                    }
                 }
             }
             .task(id: "\(conversation.thread)-\(revision)-\(fleet.selection)") {
@@ -106,6 +85,13 @@ struct AssistantPage: View {
                 }
                 failure = nil
             }
+            .onChange(of: fleet.request) {
+                if fleet.request != nil {
+                    composing = false
+                    openSettings = false
+                    choosing = false
+                }
+            }
             .sheet(isPresented: $openSettings) { Preferences() }
             .sheet(isPresented: $choosing) {
                 NavigationStack {
@@ -117,6 +103,46 @@ struct AssistantPage: View {
                     .toolbar { Button("关闭") { choosing = false } }
                 }
             }
+        }
+    }
+
+    private var conversationView: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    if messages.isEmpty { welcome }
+                    ForEach(messages) { item in
+                        MessagePair(item: item) { approve in
+                            Task { await update(item, approve: approve) }
+                        }
+                    }
+                    if let pending {
+                        Text(pending.prompt).padding(14)
+                            .background(.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 16))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    if busy { ProgressView().frame(maxWidth: .infinity) }
+                    if let failure {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(failure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                            if pending != nil {
+                                Button("核对并重试") { Task { await send() } }.disabled(busy)
+                            } else if !fleet.sessions.isEmpty {
+                                Button("选择会话") { choosing = true }
+                            }
+                        }.font(.callout)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(.horizontal, 20).padding(.top, 14)
+            }
+            .chatCanvas($composing)
+            .onChange(of: messages.last?.updated) { scroll.scrollTo("end", anchor: .bottom) }
+            .onChange(of: busy) { scroll.scrollTo("end", anchor: .bottom) }
+            .refreshable { await fleet.refresh(); revision += 1 }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) { ReviewBanner { composing = false; fleet.request = $0 } }
+        .safeAreaInset(edge: .bottom) {
+            if !fleet.devices.isEmpty { composer }
         }
     }
 

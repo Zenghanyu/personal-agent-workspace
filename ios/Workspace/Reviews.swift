@@ -108,50 +108,17 @@ extension Fleet {
     }
 
     var pendingReviews: [LocatedReview] {
-        allReviews.filter { $0.review.state == "pending" }
+        allReviews.filter { $0.review.state == "pending" && $0.review.expires > Date().timeIntervalSince1970 }
     }
 
-    var waitingJobs: [LocatedJob] { jobs.filter { $0.item.state == "waiting" } }
+    var waitingJobs: [LocatedJob] { jobs.filter {
+        $0.item.state == "waiting" && online[$0.device.id]?.grants.contains($0.item.action) == true
+    } }
     var attentionCount: Int { pendingReviews.count + waitingJobs.count }
 
     func agentName(_ job: LocatedJob) -> String {
         if job.item.action == "chat" { return "OpenClaw" }
         return sessions.first { $0.id == job.item.ref && $0.device.id == job.device.id }?.session.tool ?? "会话接续"
-    }
-}
-
-struct ReviewBanner: View {
-    @EnvironmentObject private var fleet: Fleet
-    var body: some View {
-        if let first = fleet.pendingReviews.first {
-            summary(first.device, project: first.review.project, agent: first.review.tool,
-                    caption: first.review.caption, symbol: first.review.symbol, tint: first.review.tint)
-        } else if let job = fleet.waitingJobs.first {
-            summary(job.device, project: job.item.project ?? "助手对话", agent: fleet.agentName(job),
-                    caption: "确认执行", symbol: "hand.raised.fill", tint: .orange)
-        }
-    }
-
-    private func summary(_ device: Device, project: String, agent: String,
-                         caption: String, symbol: String, tint: Color) -> some View {
-        Button {
-            fleet.activityTab = 2
-            fleet.selection = 3
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).foregroundStyle(tint).font(.title3)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(device.name) · \(project)").font(.subheadline.bold()).lineLimit(2)
-                    Text("\(agent) · \(caption)").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Text("\(fleet.attentionCount) 条待处理").font(.caption.weight(.medium))
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(13).background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-        }
-        .buttonStyle(.plain).padding(.horizontal, 16).padding(.vertical, 4)
-        .background(.background).accessibilityIdentifier("reviewBanner")
     }
 }
 
@@ -210,7 +177,17 @@ struct ReviewInbox: View {
         .searchable(text: $query, prompt: "设备、项目或 Agent")
         .refreshable { await fleet.refresh(); await fleet.refreshReviews() }
         .sheet(item: $selected) { entry in
-            ReviewDetail(entry: entry)
+            NavigationStack {
+                Group {
+                    if let live = fleet.pendingReviews.first(where: { $0.id == entry.id }) {
+                        ReviewForm(entry: live) { _ in selected = nil }
+                    } else {
+                        ContentUnavailableView("请求已结束或设备离线", systemImage: "clock")
+                    }
+                }
+                .navigationTitle(entry.review.caption).navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("关闭") { selected = nil } }
+            }
         }
     }
 
@@ -238,10 +215,10 @@ struct ReviewInbox: View {
     }
 }
 
-private struct ReviewDetail: View {
+struct ReviewForm: View {
     let entry: LocatedReview
     @EnvironmentObject private var fleet: Fleet
-    @Environment(\.dismiss) private var dismiss
+    var submitted: (String) -> Void
     @Environment(\.scenePhase) private var phase
     @FocusState private var writing: Bool
     @State private var draft = ReviewDraft()
@@ -255,46 +232,44 @@ private struct ReviewDetail: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label(entry.device.name, systemImage: entry.device.icon).font(.headline)
-                        Label(item.project, systemImage: "folder").font(.title2.bold())
-                        Text(item.tool + (item.job == nil ? " · 电脑发起" : " · 手机任务")).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Divider()
-                    Text(verbatim: item.title).font(.title3.bold())
-                    if !item.detail.isEmpty {
-                        Text(verbatim: item.detail).font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    ForEach(item.questions) { question in
-                        questionBody(question)
-                    }
-                    if item.permission {
-                        Label("请核对设备、项目和完整操作。允许后，Agent 可能立即执行。", systemImage: "exclamationmark.shield")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let failure { Text(failure).font(.callout).foregroundStyle(.red) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label(entry.device.name, systemImage: entry.device.icon).font(.headline)
+                    Label(item.project, systemImage: "folder").font(.title2.bold())
+                    Text(item.tool + (item.job == nil ? " · 电脑发起" : " · 手机任务")).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                Text(verbatim: item.title).font(.title3.bold())
+                if !item.detail.isEmpty {
+                    Text(verbatim: item.detail).font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
                 }
-                .padding(20).background { Color(.systemBackground).onTapGesture { writing = false } }
+                ForEach(item.questions) { question in
+                    questionBody(question)
+                }
+                if item.permission {
+                    Label("请核对设备、项目和完整操作。允许后，Agent 可能立即执行。", systemImage: "exclamationmark.shield")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if let failure { Text(failure).font(.callout).foregroundStyle(.red) }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom) { controls }
-            .navigationTitle(item.caption).navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("关闭") { dismiss() }.disabled(sending) }
-            .confirmationDialog("仅允许这一次？", isPresented: $confirm, titleVisibility: .visible) {
-                Button("仅允许这一次") { submit(ReviewReply(action: "allow")) }
-                Button("返回核对", role: .cancel) {}
-            } message: {
-                Text("\(entry.device.name) · \(item.project) · \(item.tool)\n\(item.title)")
-            }
-            .interactiveDismissDisabled(sending)
-            .overlay { if phase != .active { Color(.systemBackground).ignoresSafeArea() } }
+            .padding(20).background { Color(.systemBackground).onTapGesture { writing = false } }
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background { Color(.systemBackground).onTapGesture { writing = false } }
+        .safeAreaInset(edge: .bottom) { controls }
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("仅允许这一次？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("仅允许这一次") { submit(ReviewReply(action: "allow")) }
+            Button("返回核对", role: .cancel) {}
+        } message: {
+            Text("\(entry.device.name) · \(item.project) · \(item.tool)\n\(item.title)")
+        }
+        .interactiveDismissDisabled(sending)
+        .overlay { if phase != .active { Color(.systemBackground).ignoresSafeArea() } }
     }
 
     @ViewBuilder private func questionBody(_ q: AgentReview.Question) -> some View {
@@ -326,7 +301,7 @@ private struct ReviewDetail: View {
                 TextField(q.choices.isEmpty ? "输入回答" : "或输入其他回答",
                           text: Binding(get: { draft.written[q.id] ?? "" },
                                         set: { draft.write($0, for: q) }), axis: .vertical)
-                    .focused($writing).lineLimit(1...8).padding(12)
+                    .focused($writing).accessibilityIdentifier("reviewAnswer").lineLimit(1...8).padding(12)
                     .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
             }
         }
@@ -373,8 +348,9 @@ private struct ReviewDetail: View {
             defer { sending = false }
             do {
                 try await Node(entry.device).respond(to: item, with: reply)
+                fleet.clearReview(entry)
+                submitted(reply.action)
                 await fleet.refreshReviews(for: entry.device)
-                dismiss()
             } catch {
                 failure = WorkFailure.describe(error)
                 await fleet.refreshReviews(for: entry.device)

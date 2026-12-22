@@ -194,11 +194,13 @@ extension Fleet {
     }
 
     func open(_ job: LocatedJob) {
+        request = nil
         conversation = Conversation(thread: job.item.thread, deviceID: job.device.id, ref: job.item.ref)
         selection = 0
     }
 
     func open(_ work: LocatedSession) {
+        request = nil
         conversation = Conversation(deviceID: work.device.id, ref: work.session.ref)
         selection = 0
     }

@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		01A32B8982F78C91BB938FE0 /* Node.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9577C5701A3BD530EBA02205 /* Node.swift */; };
+		02B5A76451AA29D040C3BEF4 /* AssistantRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9FBBDA5DF61EAA9369D08BE /* AssistantRequests.swift */; };
 		0CC39FA7FF16D08ACD2857C9 /* Work.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C47A07945D756E852EE17C0 /* Work.swift */; };
 		0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */; };
 		0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D38FF7BADECCBE0936BE32D /* PairDevice.swift */; };
@@ -89,6 +90,7 @@
 		C26A67E4334C1506A9BDFA44 /* WebTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebTests.swift; sourceTree = "<group>"; };
 		C4F1A00619D212A3053C0D5A /* Upload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Upload.swift; sourceTree = "<group>"; };
 		C90021B0F955EF7EFAA6015B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C9FBBDA5DF61EAA9369D08BE /* AssistantRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantRequests.swift; sourceTree = "<group>"; };
 		D1667AAECF0A553FA67CB68D /* Delivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Delivery.swift; sourceTree = "<group>"; };
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2653725A819BB705EEC77A2 /* ReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTests.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 				846AA74F05E1335C6D62A3F4 /* ActivityPage.swift */,
 				C90021B0F955EF7EFAA6015B /* Assets.xcassets */,
 				0961723DD22EB4978D3FDAD4 /* AssistantPage.swift */,
+				C9FBBDA5DF61EAA9369D08BE /* AssistantRequests.swift */,
 				D1667AAECF0A553FA67CB68D /* Delivery.swift */,
 				376063CF606BF92C21786CEE /* DeliveryPage.swift */,
 				FB6E4240D9A427CA664F05E1 /* Fleet.swift */,
@@ -318,6 +321,7 @@
 			files = (
 				0DF091E7D7F426B08BB08817 /* ActivityPage.swift in Sources */,
 				E17B9F5AEB880D820D767086 /* AssistantPage.swift in Sources */,
+				02B5A76451AA29D040C3BEF4 /* AssistantRequests.swift in Sources */,
 				5C692334F091112343F5898E /* Delivery.swift in Sources */,
 				0F1A905D847B0ED1F6679392 /* DeliveryPage.swift in Sources */,
 				8BDB816BC82AB5B8827CE9C3 /* Fleet.swift in Sources */,
@@ -434,7 +438,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
@@ -479,7 +483,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 5;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;

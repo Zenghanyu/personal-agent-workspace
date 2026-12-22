@@ -9,6 +9,8 @@ final class Fleet: ObservableObject {
     @Published var selection = 0
     @Published var displaySessions = false
     @Published var activityTab = 0
+    @Published var request: RequestRoute?
+    @Published var receipt: String?
     @Published private(set) var reviewItems: [String: [AgentReview]] = [:]
     private var reviewGeneration: [String: Int] = [:]
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
@@ -81,6 +83,7 @@ final class Fleet: ObservableObject {
         history.removeValue(forKey: device.id)
         reviewItems.removeValue(forKey: device.id)
         reviewGeneration.removeValue(forKey: device.client)
+        if request?.client == device.client { request = nil }
         if conversation.deviceID == device.id { conversation = Conversation() }
     }
 
@@ -142,6 +145,34 @@ final class Fleet: ObservableObject {
               devices.contains(where: { $0.client == device.client }),
               online[device.id] != nil else { return }
         if latest != reviewItems[device.id] { reviewItems[device.id] = latest }
+    }
+
+    func clearReview(_ entry: LocatedReview) {
+        reviewGeneration[entry.device.client, default: 0] += 1
+        reviewItems[entry.device.id]?.removeAll { $0.id == entry.review.id }
+    }
+
+    func verifyConnection(to device: Device) async throws {
+        let status = try await Node(device).status()
+        try Task.checkCancellation()
+        guard status.id == device.id, status.version == 1,
+              devices.contains(where: { $0.client == device.client }) else { throw NodeError.identity }
+        online[device.id] = status
+        errors.removeValue(forKey: device.id)
+    }
+
+    func verifyReview(_ route: RequestRoute, on device: Device) async throws {
+        guard device.client == route.client, route.kind == .review else { throw NodeError.identity }
+        let current = try await Node(device).reviews()
+        try Task.checkCancellation()
+        guard devices.contains(where: { $0.client == device.client }),
+              online[device.id] != nil else { throw NodeError.unauthorized }
+        guard current.contains(where: { $0.id == route.id && $0.state == "pending" }) else {
+            reviewItems[device.id]?.removeAll { $0.id == route.id }
+            throw WorkFailure(code: "review_closed")
+        }
+        reviewGeneration[device.client, default: 0] += 1
+        reviewItems[device.id] = current
     }
 
     func refreshReviews() async {
