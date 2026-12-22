@@ -89,6 +89,24 @@ python -m device coordinator forget DEVICE_ID
 - 失败会阻塞依赖它的步骤。无关步骤仍可继续。服务重启时不自动重跑状态不明的命令。先在原设备核实结果再决定重试，每步最多三次尝试，手动重试需要再次确认。
 - 取消通过执行设备主动轮询传递，离线期间不能保证立即停止。取消前已经发生的模型调用、文件变更和外部操作不会撤销。
 
+## 三端真机接力复测
+
+这是可选的开发者测试。[第 26 版的实测结果](iphone-checkpoint.md#第-26-版三端真机接力)包含两次可能计费的模型调用。仅在获准使用的设备和可信的测试目录运行。邀请包含一次性凭据，必须用私有管道收发，不写入日志、命令行或仓库。
+
+1. 准备同一 Tailscale 网络上的 iPhone、Mac 和已配置 OpenClaw 的 VPS。Mac 的临时目录下放置空项目 `workspace/`、只含该项目一个空闲合成 OMP 会话的 `sessions/` 和可执行的 `omp-safe`。使用下方包装脚本创建会话并接续，先核实实际使用的 OMP 可执行文件和模型。VPS 从 `~/.paw` 读取现有网关设置。
+2. 在两个节点的 Python 环境中分别运行 `python -m checks.phone_relay`，用管道向标准输入写一行 JSON。共用字段为小写 UUIDv4 `nonce` 和手机的 Tailscale IPv4 `phone`。先启动 VPS，传 `role=host` 和 Mac 的 Tailscale IPv4 `primary`。再启动 Mac，传 `role=primary`、测试目录绝对路径 `sample` 和 VPS 首行响应中的 `peer` 对象。两端均创建独立证书、数据库和端口。
+3. 按[真机专项测试](iphone-checkpoint.md#可选真机专项测试)的方式，用 USB 把两端返回的 `invite` 对象分别写到测试 App 的 `Library/Caches/WorkspaceExercise-primary.json` 和 `WorkspaceExercise-host.json`。邀请三分钟有效。写入相同编号的 `WorkspaceFieldStartExercise.json`，单独运行 `WorkspaceTests/FieldTests/testPublishPrivatePlan`。
+4. 用 `xcrun devicectl device info processes --device "$UDID"` 确认 Workspace 已退出。记录两端 `status` 的 `phone` 计数，在 Mac 开始等待后的 90 秒内向 Mac 发送 `release`。控制命令每行一条，读完一条响应后再发下一条。定期读取 `status`，等 VPS 的计划进入 `completed`，核实两端 `invocations` 各为 1，`phone` 计数未变。
+5. 用同一编号和新时间写入 `WorkspaceFieldFinishExercise.json`，单独运行 `WorkspaceTests/FieldTests/testRecoverPrivatePlanAndFiles`。检查两端 `clients` 归零，临时副本已删除。无论测试是否成功，都向两端发送 `close`，确认 `retired` 和退出状态，清理未消费的测试标记及临时样本。进程六分钟超时。
+
+```sh
+#!/bin/sh
+exec omp --model=deepseek/deepseek-flash --thinking=low --no-prewalk --no-tools \
+  --no-judge --no-spotlight --no-lsp --no-pty --no-extensions --no-skills \
+  --no-rules --no-context-files --no-title --session-dir="$PWD/../sessions" \
+  --max-time=75 --system-prompt='Only answer synthetic test questions in Chinese.' "$@"
+```
+
 ## 回归
 
 ```sh

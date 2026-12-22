@@ -67,6 +67,168 @@ final class FieldTests: XCTestCase {
         _ = try await verifiedHost()
     }
 
+    // Only disposable nodes may participate. The second process reconstructs
+    // the temporary fleet from its own defaults and the two test keychain items.
+    private func privateFleet(_ nonce: String) throws -> (Fleet, UserDefaults) {
+        let domain = "Workspace.Exercise." + nonce
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let isolated = Fleet(defaults: prefs)
+        let daily = Fleet().devices
+        guard isolated.devices.allSatisfy({ candidate in
+            candidate.name == "Exercise-\(candidate.role)-\(nonce)" &&
+            !daily.contains(where: {
+                $0.id == candidate.id || $0.client == candidate.client ||
+                    $0.address.endpoint == candidate.address.endpoint
+            })
+        }) else { throw NodeError.identity }
+        return (isolated, prefs)
+    }
+
+    private func retire(_ fleet: Fleet, _ nonce: String) async {
+        for device in fleet.devices {
+            do {
+                try await fleet.unpair(device)
+            } catch {
+                try? await fleet.unpair(device, localOnly: true)
+                XCTFail("Could not revoke a disposable device remotely")
+            }
+        }
+        XCTAssertTrue(fleet.devices.isEmpty)
+        UserDefaults.standard.removePersistentDomain(forName: "Workspace.Exercise." + nonce)
+    }
+
+    func testPublishPrivatePlan() async throws {
+        let nonce = try ticket("StartExercise")
+        let (fleet, prefs) = try privateFleet(nonce)
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        let original = Fleet().devices
+        do {
+            for role in ["primary", "host"] {
+                let invite = try disposableInvite("WorkspaceExercise-\(role).json")
+                let required = role == "primary" ? ["sessions", "resume", "files"] : ["chat", "files", "upload"]
+                guard invite.name == "Exercise-\(role)-\(nonce)", Set(invite.grants ?? []) == Set(required),
+                      !original.contains(where: { $0.address.endpoint == invite.endpoint })
+                else { throw NodeError.invite }
+                try await fleet.pair(invite)
+            }
+            let host = try XCTUnwrap(fleet.coordinator)
+            let primary = try XCTUnwrap(fleet.devices.first { $0.role == "primary" })
+            guard fleet.devices.count == 2, fleet.sessions.count == 1,
+                  fleet.cacheTargets(from: primary).map(\.client) == [host.client] else { throw NodeError.reply }
+            let targets = fleet.planTargets(on: host)
+            let worker = try XCTUnwrap(targets.first {
+                $0.device.client == primary.client && $0.project == "sample" && $0.tool == "OMP" && $0.offersFiles
+            })
+            let cloud = try XCTUnwrap(targets.first { $0.device.client == host.client && $0.tool == "OpenClaw" })
+            fleet.changeRules(for: primary) { $0.set(.ask, client: primary.client, action: "resume", project: "sample") }
+            fleet.changeRules(for: host) { $0.set(.automatic, client: host.client, action: "chat") }
+            let first = PlanDraftStep(prompt: "合成测试。用一句中文写出手机断线后验证任务只执行一次的条件。不要使用工具。",
+                                      target: worker.id)
+            let second = PlanDraftStep(prompt: "Synthetic check. Do not use tools. Reply only with IOS-OK-\(nonce.prefix(8))",
+                                       target: cloud.id, after: [first.id])
+            let plan = try PlanLaunch(host: host, title: "QA \(nonce)", hours: 1,
+                                      steps: [first, second], targets: targets, collectFiles: true, omitMemory: true) {
+                target, ask in
+                fleet.approval(for: target.device, action: target.action, project: target.project,
+                               mode: .custom, askOnce: ask, fallback: target.action == "resume")
+            }
+            guard !plan.items[0].task.wouldStart, plan.items[0].task.collect,
+                  plan.items[1].task.wouldStart else { throw NodeError.forbidden }
+            guard case .submitted = try await plan.publish() else { throw NodeError.reply }
+            let origin = try Node(primary), board = try Node(host)
+            var waiting: WorkItem?
+            for _ in 0..<50 {
+                if let job = try await origin.jobs().first { waiting = job; break }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            let job = try XCTUnwrap(waiting)
+            guard job.id == plan.items[0].id, job.state == "waiting", job.project == "sample",
+                  job.prompt == first.text, job.ref == worker.session?.ref, job.action == "resume",
+                  try await board.jobs().isEmpty else { throw NodeError.forbidden }
+            try plan.verify(try await board.plan(plan.id))
+            prefs.set(plan.id, forKey: "exercise.plan")
+            prefs.set(plan.items.map(\.id), forKey: "exercise.jobs")
+            guard prefs.synchronize(), Fleet().devices == original else { throw NodeError.identity }
+            _ = try await origin.control(.approve, for: job)
+            print("One isolated OMP step approved. Dependent job had not started.")
+        } catch {
+            await retire(fleet, nonce)
+            throw error
+        }
+    }
+
+    func testRecoverPrivatePlanAndFiles() async throws {
+        let nonce = try ticket("FinishExercise")
+        let (fleet, prefs) = try privateFleet(nonce)
+        do {
+            guard fleet.devices.count == 2, let identifier = prefs.string(forKey: "exercise.plan"),
+                  let ids = prefs.stringArray(forKey: "exercise.jobs"), ids.count == 2 else {
+                throw NodeError.identity
+            }
+            await fleet.refresh()
+            let host = try XCTUnwrap(fleet.coordinator)
+            let primary = try XCTUnwrap(fleet.devices.first { $0.role == "primary" })
+            let board = try Node(host)
+            let record = try await board.plan(identifier)
+            guard record.title == "QA \(nonce)", record.phase == "completed",
+                  record.steps.map(\.id) == ids, record.steps[1].after == [ids[0]],
+                  record.steps.allSatisfy({ $0.state == "completed" && $0.attempt == 1 }) else {
+                throw NodeError.reply
+            }
+            var results = PlanResults()
+            for (step, device) in zip(record.steps, [primary, host]) {
+                let jobs = try XCTUnwrap(fleet.history[device.id])
+                guard jobs.count == 1, let item = jobs.first, item.id == step.id, item.state == "completed"
+                else { throw NodeError.reply }
+                results.record(item, for: step, on: device)
+                XCTAssertEqual(results.item(for: step, on: device), item)
+            }
+            let chat = try XCTUnwrap(fleet.history[host.id]?.first)
+            XCTAssertEqual(chat.result?.trimmingCharacters(in: .whitespacesAndNewlines), "IOS-OK-\(nonce.prefix(8))")
+            let work = try XCTUnwrap(fleet.history[primary.id]?.first)
+            let answer = try XCTUnwrap(work.result)
+            let files = try XCTUnwrap(fleet.deliveries[primary.client]?.outputs(of: work, tool: "OMP"))
+            guard files.count == 1, let file = files.first, file.name == "Workspace.txt", !answer.isEmpty,
+                  (524288...2097152).contains(file.size) else { throw NodeError.integrity }
+            try await verifyTransfer(file, answer: answer, from: primary, to: host)
+            print("Recovered two real agent results, one execution per step")
+        } catch {
+            await retire(fleet, nonce)
+            throw error
+        }
+        await retire(fleet, nonce)
+    }
+
+    private func verifyTransfer(_ file: Delivery, answer: String, from primary: Device, to host: Device) async throws {
+        let root = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = Downloads(cache: root)
+        let source = try await local.fetch(file, device: primary) { _ in }
+        let expected = try Data(contentsOf: source)
+        guard expected.starts(with: Data(answer.utf8)), QLPreviewController.canPreview(source as NSURL)
+        else { throw NodeError.integrity }
+        try await Node.copy(file, from: primary, to: host, days: 1)
+        let board = try Node(host)
+        for _ in 0..<60 {
+            if let replica = try await board.deliveries().first(where: {
+                $0.cache?.matches(file, from: primary, copy: $0, now: Date().timeIntervalSince1970) == true
+            }) {
+                // Separate empty cache prevents a local hit from passing for a second download.
+                let fresh = Downloads(cache: root.appending(path: "vps", directoryHint: .isDirectory))
+                let received = try await fresh.fetch(replica, device: host) { _ in }
+                XCTAssertTrue(try Data(contentsOf: received) == expected)
+                XCTAssertTrue(QLPreviewController.canPreview(received as NSURL))
+                try await board.removeCopy(replica.id)
+                let remaining = try await board.copies()
+                XCTAssertTrue(remaining.isEmpty)
+                print("Downloaded matching task output from both devices and removed the copy", expected.count)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw WorkFailure(code: "timeout")
+    }
+
     /// Validate the original pairings and a synthetic routing preview only.
     /// Never start a plan, inspect real session contents, invoke a model or change user settings.
     func testPairedPlanReadiness() async throws {
