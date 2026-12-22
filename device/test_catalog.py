@@ -1,28 +1,33 @@
 import json
-from pathlib import Path
 import sqlite3
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from catalog import discover, TOOLS
+from catalog import TOOLS, discover
 
 
 class CatalogTests(unittest.TestCase):
     def test_separate_sources_and_exclude_private_content(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
-            roots = {"Codex": root / "codex", "Claude Code": root / "claude",
-                     "OMP": root / "omp", "DeepSeek Harness": root / "dsh"}
+            roots = {
+                "Codex": root / "codex",
+                "Claude Code": root / "claude",
+                "OMP": root / "omp",
+                "DeepSeek Harness": root / "dsh",
+            }
             for path in roots.values():
                 path.mkdir()
             for origin, source in [("Codex Desktop", "vscode"), ("codex_cli_rs", "cli")]:
                 meta = dict(id=origin, originator=origin, source=source, cwd="/work/project")
-                (roots["Codex"] / (origin + ".jsonl")).write_text(json.dumps(
-                    dict(type="session_meta", payload=meta)))
-            (roots["Claude Code"] / "c.jsonl").write_text(json.dumps(
-                dict(sessionId="c", cwd="/work/project", message="private")))
-            (roots["OMP"] / "o.jsonl").write_text(
-                '{"type":"title"}\n{"type":"session","id":"o"}')
+                (roots["Codex"] / (origin + ".jsonl")).write_text(
+                    json.dumps(dict(type="session_meta", payload=meta))
+                )
+            (roots["Claude Code"] / "c.jsonl").write_text(
+                json.dumps(dict(sessionId="c", cwd="/work/project", message="private"))
+            )
+            (roots["OMP"] / "o.jsonl").write_text('{"type":"title"}\n{"type":"session","id":"o"}')
             dsh = roots["DeepSeek Harness"]
             (dsh / "session.v2.jsonl").write_text('{"type":"session","id":"d"}')
             (dsh / ".segments").mkdir()

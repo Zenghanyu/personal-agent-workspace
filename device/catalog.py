@@ -1,6 +1,8 @@
 """Read-only discovery of local agent sessions. Never export message bodies."""
 
 import argparse
+import io
+import itertools
 import json
 import os
 import re
@@ -10,10 +12,53 @@ from contextlib import closing
 from pathlib import Path
 
 TOOLS = ("Codex App", "Codex CLI", "Claude Code", "OMP", "DeepSeek Harness")
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def compressed(path, *, tail=False):
+    """Bounded reads of DeepSeek's independent, append-only zstd frames."""
+    window = 2 * 1024 * 1024
+    with path.open("rb") as source:
+        if tail:
+            source.seek(max(0, os.fstat(source.fileno()).st_size - window))
+        data = source.read(window)
+    if tail:
+        offset = len(data)
+        for _ in range(12):
+            previous = data.rfind(ZSTD_MAGIC, 0, offset)
+            if previous < 0:
+                break
+            offset = previous
+        if offset == len(data):
+            return b""
+        data = data[offset:]
+    limit = 4 * 1024 * 1024 if tail else 128 * 1024
+    try:
+        try:
+            from compression import zstd
+        except ImportError:
+            import zstandard as zstd
+
+            stream = zstd.ZstdDecompressor(max_window_size=1 << 24).stream_reader(
+                io.BytesIO(data), read_across_frames=True
+            )
+        else:
+            stream = zstd.ZstdFile(
+                io.BytesIO(data), "rb", options={zstd.DecompressionParameter.window_log_max: 24}
+            )
+        with stream:
+            output = stream.read(limit + 1)
+    except (ImportError, EOFError):
+        return b""
+    except zstd.ZstdError:
+        return b""
+    if tail and (len(output) > limit or not output.endswith(b"\n")):
+        return b""
+    return output
 
 
 def header(path):
-    with path.open("rb") as stream:
+    with io.BytesIO(compressed(path)) if path.suffix == ".zstd" else path.open("rb") as stream:
         for _ in range(16):
             line = stream.readline(128 * 1024)
             if not line or len(line) == 128 * 1024:
@@ -25,10 +70,14 @@ def header(path):
 
 def describe(provider, path):
     if provider == "DeepSeek Harness":
-        if not re.fullmatch(r"session(?:\.v[1-9]\d*)?\.jsonl", path.name):
+        if not re.fullmatch(r"session(?:\.v[1-9]\d*)?\.jsonl(?:\.zstd)?", path.name):
             return None
         row = next(header(path), {})
-        if row.get("type") == "session" and not row.get("parentSession"):
+        if (
+            row.get("type") == "session"
+            and not row.get("parentSession")
+            and not row.get("delegationDepth")
+        ):
             return provider, row.get("id"), row.get("cwd")
         return None
     for row in header(path):
@@ -39,7 +88,7 @@ def describe(provider, path):
             origin = str(meta.get("originator", "")).lower()
             if "desktop" in origin:
                 tool = "Codex App"
-            elif meta.get("source") == "cli" or origin == "codex_cli_rs":
+            elif meta.get("source") == "cli" or origin in ("codex_cli_rs", "codex_exec"):
                 tool = "Codex CLI"
             else:
                 return None
@@ -61,7 +110,9 @@ def records(roots):
             if db.is_symlink() or not db.resolve().is_relative_to(roots[harness].resolve()):
                 continue
             try:
-                with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)) as conn:
+                with closing(
+                    sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
+                ) as conn:
                     fields = {row[1] for row in conn.execute("PRAGMA table_xinfo(sessions)")}
                     activity = (
                         "max(last_opened_at, created_at)" if "last_opened_at" in fields else "created_at"
@@ -76,7 +127,10 @@ def records(roots):
             except sqlite3.Error:
                 continue
     for provider, root in roots.items():
-        for path in root.rglob("*.jsonl"):
+        paths = root.rglob("*.jsonl")
+        if provider == harness:
+            paths = itertools.chain(paths, root.rglob("session*.jsonl.zstd"))
+        for path in paths:
             if "subagents" in path.parts or path.is_symlink():
                 continue
             try:

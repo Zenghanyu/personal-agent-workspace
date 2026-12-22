@@ -119,6 +119,55 @@ class SessionTests(unittest.TestCase):
         record = next(s for s in scan(self.settings, self.roots).values() if s.tool == "OMP")
         self.assertFalse(record.public(True)["resumable"])
 
+    def test_current_exec_and_multiframe_harness_formats(self):
+        try:
+            from compression import zstd
+        except ImportError:
+            import zstandard as zstd
+
+        self.write(
+            "Codex",
+            "exec",
+            dict(
+                type="session_meta",
+                payload=dict(
+                    id=str(uuid.uuid4()), source="exec", originator="codex_exec", cwd=str(self.project)
+                ),
+            ),
+            dict(type="event_msg", payload=dict(type="task_complete")),
+        )
+
+        def frame(*rows):
+            return zstd.compress("".join(json.dumps(row) + "\n" for row in rows).encode())
+
+        root = self.roots["DeepSeek Harness"]
+        path = root / "session.v4.jsonl.zstd"
+        meta = dict(
+            type="session", id="session-123", cwd=str(self.project), version=4, delegationDepth=0
+        )
+        path.write_bytes(
+            frame(meta)
+            + frame(dict(type="user/message"))
+            + frame(dict(type="turn/end"))
+            + frame(dict(type="session/title"))
+        )
+        os.utime(path, (time.time() - 12,) * 2)
+        (root / "session.v5.jsonl.zstd").write_bytes(
+            frame({**meta, "delegationDepth": 1, "id": "child"})
+        )
+        (root / "session.v6.jsonl.zstd").write_bytes(b"not a session")
+        self.assertCountEqual(
+            [(s.tool, s.state) for s in scan(self.settings, self.roots).values()],
+            [("Codex CLI", "idle"), ("DeepSeek Harness", "idle")],
+        )
+        with path.open("ab") as f:
+            f.write(frame(dict(type="turn/start")))
+        os.utime(path, (time.time() - 12,) * 2)
+        current = next(
+            s for s in scan(self.settings, self.roots).values() if s.tool == "DeepSeek Harness"
+        )
+        self.assertEqual(current.state, "busy")
+
     def test_outside_project_and_option_injection(self):
         other = self.root / "other"
         other.mkdir()

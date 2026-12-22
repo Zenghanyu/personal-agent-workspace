@@ -24,15 +24,19 @@ router = APIRouter()
 
 
 def tail(path):
-    with path.open("rb") as file:
-        file.seek(max(0, os.fstat(file.fileno()).st_size - 192 * 1024))
-        for line in reversed(file.read().splitlines()[-128:]):
-            try:
-                row = json.loads(line)
-            except (ValueError, RecursionError):
-                continue
-            if isinstance(row, dict):
-                yield row
+    if path.suffix == ".zstd":
+        data = catalog.compressed(path, tail=True)
+    else:
+        with path.open("rb") as file:
+            file.seek(max(0, os.fstat(file.fileno()).st_size - 192 * 1024))
+            data = file.read(192 * 1024)
+    for line in reversed(data.splitlines()[-128:]):
+        try:
+            row = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(row, dict):
+            yield row
 
 
 def latest_state(tool, rows):
