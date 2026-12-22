@@ -24,7 +24,13 @@ def main():
     init.add_argument("--role", choices=["primary", "secondary", "host"], required=True)
     init.add_argument("--name", required=True)
     init.add_argument("--port", type=int, default=17443)
-    init.add_argument("--loopback", action="store_true", help="Development on this device only")
+    network = init.add_mutually_exclusive_group()
+    network.add_argument("--loopback", action="store_true", help="Development on this device only")
+    network.add_argument(
+        "--via-host",
+        metavar="TAILNET_IP",
+        help="Listen on loopback, advertise the address of a private TCP relay on your VPS",
+    )
     init.add_argument("--terminal", action="store_true")
     init.add_argument("--resume", action="store_true")
     init.add_argument("--project", type=Path, action="append", default=[])
@@ -47,7 +53,8 @@ def main():
             role=args.role,
             port=args.port,
             projects=projects,
-            address="127.0.0.1" if args.loopback else tailnet_ip(),
+            address="127.0.0.1" if args.loopback or args.via_host is not None else tailnet_ip(),
+            via_host=args.via_host,
             gateway=args.gateway.resolve(strict=True) if args.gateway else None,
             terminal=args.terminal,
             resume=args.resume,

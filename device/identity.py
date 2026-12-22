@@ -25,7 +25,9 @@ def certificate(home: Path, config: Settings):
     ensure_private(home)
     key_path = home / "identity.key"
     cert_path = home / "identity.pem"
-    address = ipaddress.ip_address(config.address)
+    addresses = [ipaddress.ip_address(config.address)]
+    if config.via_host:
+        addresses.append(ipaddress.ip_address(config.via_host))
     if not cert_path.exists() and not key_path.exists():
         now = dt.datetime.now(dt.timezone.utc)
         key = ec.generate_private_key(ec.SECP256R1())
@@ -38,7 +40,7 @@ def certificate(home: Path, config: Settings):
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - dt.timedelta(minutes=5))
             .not_valid_after(now + dt.timedelta(days=365))
-            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(address)]), False)
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip) for ip in addresses]), False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
             .sign(key, hashes.SHA256())
@@ -56,7 +58,7 @@ def certificate(home: Path, config: Settings):
             file.write(cert.public_bytes(serialization.Encoding.PEM))
     cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
     sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    if address not in sans.get_values_for_type(x509.IPAddress):
+    if not set(addresses).issubset(sans.get_values_for_type(x509.IPAddress)):
         raise ValueError("Device address changed. Renew the certificate and pair again.")
     return cert.fingerprint(hashes.SHA256()).hex()
 

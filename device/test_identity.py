@@ -1,8 +1,11 @@
 import concurrent.futures
+import ipaddress
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from cryptography import x509
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -33,6 +36,51 @@ class IdentityTests(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             clients = list(pool.map(lambda n: self.store.enroll(code, str(n)), range(8)))
         self.assertEqual(sum(c is not None for c in clients), 1)
+
+    def test_private_forwarding_has_no_local_vpn_dependency(self):
+        from device.__main__ import main
+
+        argv = [
+            "device",
+            "--home",
+            str(self.home),
+            "init",
+            "--role",
+            "primary",
+            "--name",
+            "computer",
+            "--port",
+            "17444",
+            "--via-host",
+            "100.64.22.1",
+        ]
+        with (
+            patch("sys.argv", argv),
+            patch("device.__main__.tailnet_ip") as detect,
+            patch("os.umask"),
+            patch("builtins.print"),
+        ):
+            main()
+            detect.assert_not_called()
+        settings = Settings.load(self.home)
+        self.assertEqual(settings.address, "127.0.0.1")
+        invite = self.store.invite(settings, ["sessions"])
+        self.assertEqual(invite["endpoint"], "https://100.64.22.1:17444")
+        cert = x509.load_pem_x509_certificate((self.home / "identity.pem").read_bytes())
+        sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertCountEqual(
+            sans.get_values_for_type(x509.IPAddress),
+            [ipaddress.ip_address(addr) for addr in ["127.0.0.1", "100.64.22.1"]],
+        )
+        with self.assertRaises(ValueError):
+            certificate(self.home, Settings(via_host="100.64.22.2"))
+
+    def test_no_public_relay(self):
+        for host in ("0.0.0.0", "127.0.0.1", "example.org", "192.168.1.1", "10.0.1.1"):
+            with self.assertRaises(ValidationError):
+                Settings(via_host=host)
+        with self.assertRaises(ValidationError):
+            Settings(address="100.64.21.1", via_host="100.64.22.1")
 
     def test_auth_and_revoke(self):
         api = self.client

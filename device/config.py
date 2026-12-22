@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class Settings(BaseModel):
@@ -18,6 +18,7 @@ class Settings(BaseModel):
     name: str = Field(default_factory=platform.node, max_length=80, min_length=1)
     role: Literal["primary", "secondary", "host"] = "secondary"
     address: str = "127.0.0.1"
+    via_host: str | None = None
     port: int = Field(default=17443, ge=1024, le=65535)
     directory: Path = Field(default_factory=lambda: Path.home() / ".paw" / "deliveries")
     projects: dict[str, Path] = Field(default_factory=dict)
@@ -35,9 +36,18 @@ class Settings(BaseModel):
             raise ValueError("Choose this machine's Tailscale IPv4 address or loopback")
         return str(ip)
 
+    @model_validator(mode="after")
+    def validate_relay(self):
+        if self.via_host is not None:
+            if self.address != "127.0.0.1":
+                raise ValueError("A forwarded node must listen only on loopback")
+            if ipaddress.IPv4Address(self.via_host) not in ipaddress.IPv4Network("100.64.0.0/10"):
+                raise ValueError("The relay must be the host's Tailscale IPv4 address")
+        return self
+
     @property
     def endpoint(self):
-        return f"https://{self.address}:{self.port}"
+        return f"https://{self.via_host or self.address}:{self.port}"
 
     @classmethod
     def load(cls, home: Path):

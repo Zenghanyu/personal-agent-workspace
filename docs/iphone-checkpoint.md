@@ -8,7 +8,7 @@
 | 对话 | iOS 模拟器连接真实 VPS 上的 OpenClaw 工作助手，确认、取消、断开后取回结果、重复提交去重 | 真机切换前后台、长时间离线 |
 | 终端 | SwiftTerm 输入与回显，Mac 和 Ubuntu 的 PTY，中文输入、调整尺寸、Ctrl+C、tmux 重连、历史输出 | 真机软键盘、横竖屏、弱网重连 |
 | 会话 | 五种工具的格式样本，授权目录过滤，真实 Codex App 元数据，忙碌和歧义处理 | 逐个在专用测试项目完成真实会话接续，尤其核对桌面端同步 |
-| 构建 | iOS 模拟器 8 项测试、Python 18 项、Ruby 3 项，通用 iOS 设备未签名构建通过 | 开发者签名、安装、设备方向配置和真机验收 |
+| 构建 | 开发签名、安装和启动已在 iPhone 15 上通过，0.1.0 (1) 已通过地址、钥匙串和终端尺寸三项真机检查 | 真机网络、界面和长期运行验收 |
 
 首轮模拟器直连检查使用 Tailscale。后续完整对话和终端测试在独立的回环测试节点上完成，跨网段通过受信任的 SSH 通道转发。测试结束后关闭临时节点和转发，不依赖工作电脑接管系统 VPN。
 
@@ -62,7 +62,7 @@ python -m device serve
 - 主工作电脑使用 `--role primary`，其他执行节点使用 `--role secondary`。通过可重复的 `--project` 指定工作目录。只有明确启用 `--resume` 并授予 `sessions,resume` 才可尝试接续。项目目录用于筛选会话和指定起始位置，无法限制工具进程的系统权限。
 - `--terminal` 允许签发完整系统用户权限的交互式终端授权。仅用于可信设备。取消助手任务不会自动撤销已执行的操作，也不保证第三方服务会立即停止。中断后先核对远端状态。
 - `python -m device clients` 列出配对，`python -m device revoke CLIENT_ID` 撤销指定身份。测试节点用 `--loopback` 仅监听本机。无需修改防火墙或开放公网端口。
-- 如果已有 Clash TUN 或其他系统 VPN，先保持其网络设置不变。后续单独验证不接管 Mac 路由的连接方式。参考 [Tailscale 的 VPN 共存说明](https://tailscale.com/docs/reference/faq/other-vpns)。
+- 如果已有 Clash TUN 或其他系统 VPN，请先阅读[共存与连接检查](networking.md)。
 
 ## 复现检查
 
@@ -73,14 +73,14 @@ xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-Xcode 工程已提交，改动工程定义后可用 `xcodegen generate --spec ios/project.yml` 重新生成。模拟器的可选联调测试从应用沙盒的 Library/Caches 读取单次邀请，消费后立刻移除。未提供邀请时会跳过对应测试，跳过不计入联调通过。
+Xcode 工程已提交，改动工程定义后可用 `xcodegen generate --spec ios/project.yml` 重新生成。可选联调测试从应用沙盒的 Library/Caches 读取单次邀请，消费后立刻移除。模拟器测试只接受回环地址，主机与终端的真机测试只接受 Tailscale IPv4 地址。未提供邀请时会跳过对应测试，跳过不计入联调通过。
 
 | 测试文件名 | 临时节点及授权 |
 | --- | --- |
 | WorkspacePairTest.json | 回环测试节点，sessions |
-| WorkspaceHostTest.json | 回环测试主机，chat 和 sessions，会发生一次模型请求 |
+| WorkspaceHostTest.json | 测试主机，chat 和 sessions，会发生一次模型请求 |
 | WorkspaceMacPTY.json、WorkspaceRenderPTY.json | 两份独立的 Mac 终端邀请，terminal |
-| WorkspaceLinuxPTY.json | 经回环通道连接的 Linux 测试节点，terminal |
+| WorkspaceLinuxPTY.json | Linux 测试节点，terminal |
 
 ## 后续开发
 

@@ -1,0 +1,46 @@
+# 私网连接与 Clash TUN 共存
+
+## 直接连接
+
+在同一 Tailscale 网络中，设备服务默认只监听本机的 Tailscale IPv4 地址。手机按单次邀请码中的地址和证书指纹配对，日常通信不需要通过 MagicDNS 解析设备名称。
+
+当现有的 TUN 服务负责公网流量、DNS 和代理出口时，可以仅在运行 Tailscale 的本机关闭「使用 Tailscale DNS」和「使用 Tailscale 子网路由」。先记下原值。以下命令适用于不依赖其他设备发布的子网和内部域名的机器。使用子网路由、企业 DNS 或出口节点时，请先确认实际依赖。
+
+```sh
+tailscale set --accept-dns=false --accept-routes=false
+```
+
+不要改变已有代理、Wi-Fi DNS 或路由表。分别检查普通网络、代理和 Tailscale 的私网连接。macOS 上的接口编号可能因机器或重启而不同。
+
+```sh
+scutil --dns
+route -n get 1.1.1.1
+route -n get "$HOST_TAILSCALE_IP"
+tailscale ping --c=1 "$HOST_TAILSCALE_IP"
+```
+
+- 先记录原有公网路由与 DNS，再比较两种服务同时运行时的结果。检查常用网站和代理的本地监听端口。
+- 访问设备的 Tailscale IP 应通过 Tailscale 自己的接口。存在中继时仍可以通过真实 API 认证和读取状态来验证是否可用。
+- 出现异常时可执行 `tailscale down` 断开本机 Tailscale，保留原有 TUN。恢复偏好时按之前记录的值设置对应选项。
+
+参考 [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/up) 和 [Tailscale 与其他 VPN 共存](https://tailscale.com/docs/reference/faq/other-vpns)。
+
+## 可选的私网转发
+
+工作电脑也可只监听回环地址，由已加入 tailnet 的受信任 VPS 转发固定端口。VPS 上必须禁止 SSH 转发端口监听公网。本示例要求 SSH 服务的 `GatewayPorts` 为 `no`，且后面的两个端口空闲。先确认 VPS 上的防火墙与 tailnet 访问控制仅允许受信任的设备。
+
+在工作电脑初始化一个新节点。首次只启用会话目录，按需要再配置项目和权限。
+
+```sh
+python -m device init --role primary --name workstation --via-host "$HOST_TAILSCALE_IP" --port 17444 --project "$PROJECT_DIR"
+python -m device serve
+```
+
+在另一终端通过已有的 SSH 身份连接 VPS，保持该会话打开。
+
+```sh
+ssh -o ExitOnForwardFailure=yes -R 127.0.0.1:27444:127.0.0.1:17444 "$VPS" \
+  'tailscale serve --tcp=17444 tcp://127.0.0.1:27444'
+```
+
+这条链路使用 [Tailscale Serve 的 TCP 转发](https://tailscale.com/docs/reference/tailscale-cli/serve)，只发布到私网，TLS 仍在工作电脑终止。不要开启 Funnel。确认 VPS 的 27444 端口仅绑定回环接口后，再在电脑上运行 `python -m device invite --grants sessions`，用手机核对指纹并配对。停止使用时退出该会话、核实转发端口已关闭并停止本机测试节点。
