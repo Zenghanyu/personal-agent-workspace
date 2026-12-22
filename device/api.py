@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .access import authenticated
+from .bark import router as bark_router
 from .config import Settings
 from .deliveries import Deliveries
 from .deliveries import router as delivery_router
@@ -70,6 +71,7 @@ def create_app(home: Path, settings: Settings):
     app.include_router(screen_router)
     app.include_router(review_router)
     app.include_router(push_router)
+    app.include_router(bark_router)
     app.include_router(upload_router)
     app.include_router(delivery_router)
     app.include_router(terminal_router)

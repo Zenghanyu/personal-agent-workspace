@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .access import authenticated, capabilities
+from .bark import Bark
 from .reviews import LEASE
 
 router = APIRouter()
@@ -54,6 +55,7 @@ class Alert:
     expires: float
     token: str
     attempts: int
+    transport: str = "apns"
 
     @property
     def route(self):
@@ -182,21 +184,33 @@ class PushRelay:
             """)
             db.execute("DELETE FROM review_push_presence")
             if not settings.push:
-                db.execute("DELETE FROM push_targets")
+                db.execute("DELETE FROM push_targets WHERE environment!='bark'")
             else:
                 db.execute(
-                    "DELETE FROM push_targets WHERE environment!=? OR topic!=? OR expires<=?",
+                    "DELETE FROM push_targets WHERE environment!='bark' AND (environment!=? OR topic!=? OR expires<=?)",
                     (settings.push.environment, settings.push.topic, time.time()),
                 )
+        self.bark = Bark(store, settings)
+
+    def confirm_bark(self, client, body):
+        result = self.bark.confirm(client, body)
+        self.renew()
+        return result
 
     def status(self, client):
+        extra = self.bark.status(client)
         if not self.provider or not GRANTS.intersection(client["grants"]):
-            return {}
+            return extra
         with self.db() as db:
             active = db.execute(
-                "SELECT 1 FROM push_targets WHERE owner=? AND expires>?", (client["id"], time.time())
+                "SELECT 1 FROM push_targets WHERE owner=? AND environment!='bark' AND expires>?",
+                (client["id"], time.time()),
             ).fetchone()
-        return {"pushEnvironment": self.settings.push.environment, "pushSubscribed": bool(active)}
+        return {
+            **extra,
+            "pushEnvironment": self.settings.push.environment,
+            "pushSubscribed": bool(active),
+        }
 
     def subscribe(self, client, subscription):
         if not self.provider or self.settings.push.environment != subscription.environment:
@@ -209,11 +223,17 @@ class PushRelay:
             ).fetchone()
             if not row or not GRANTS.intersection(client["grants"], json.loads(row[0])):
                 raise HTTPException(403, "not_granted")
+            if db.execute(
+                "SELECT 1 FROM push_targets WHERE owner=? AND environment='bark' AND expires>?",
+                (client["id"], now),
+            ).fetchone():
+                raise HTTPException(409, "push_conflict")
             try:
                 db.execute(
                     """INSERT INTO push_targets VALUES(?,?,?,?,?,?,0)
                        ON CONFLICT(owner) DO UPDATE SET
-                       token=excluded.token, expires=excluded.expires, paused_until=0,
+                       token=excluded.token, environment=excluded.environment, topic=excluded.topic,
+                       expires=excluded.expires, paused_until=0,
                        since=CASE WHEN token=excluded.token AND expires>? THEN since ELSE excluded.since END""",
                     (
                         client["id"],
@@ -231,7 +251,7 @@ class PushRelay:
 
     def unsubscribe(self, owner):
         with self.db() as db:
-            db.execute("DELETE FROM push_targets WHERE owner=?", (owner,))
+            db.execute("DELETE FROM push_targets WHERE owner=? AND environment!='bark'", (owner,))
 
     def renew(self):
         now = time.time()
@@ -240,22 +260,23 @@ class PushRelay:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM push_targets WHERE expires<=?", (now,))
             db.execute("DELETE FROM push_attempts WHERE expires<=?", (now,))
+            db.execute("DELETE FROM bark_pending WHERE expires<=?", (now,))
             db.execute("DELETE FROM review_push_presence")
-            if not self.provider:
+            if not self.provider and not self.bark.secret:
                 return
             for target in db.execute(
-                """SELECT owner,grants FROM push_targets JOIN clients ON owner=clients.id
+                """SELECT owner,grants,environment FROM push_targets JOIN clients ON owner=clients.id
                    WHERE revoked IS NULL AND paused_until<=?""",
                 (now,),
             ).fetchall():
                 actual = allowed.intersection(json.loads(target["grants"]))
                 if not actual.intersection(GRANTS):
                     db.execute("DELETE FROM push_targets WHERE owner=?", (target["owner"],))
-                elif "review" in actual:
+                elif "review" in actual and (target["environment"] == "bark" or self.provider):
                     db.execute("INSERT INTO review_push_presence VALUES(?,?)", (target["owner"], now))
 
     def next_alert(self):
-        if not self.provider:
+        if not self.provider and not self.bark.secret:
             return None
         now = time.time()
         with self.db() as db:
@@ -269,7 +290,7 @@ class PushRelay:
                        SELECT owner,id,'job',0,created,created+300,action,project,NULL
                            FROM jobs WHERE state='waiting' AND created>?
                    )
-                   SELECT p.*,t.token,c.grants,COALESCE(a.attempts,0) AS attempts
+                   SELECT p.*,t.token,t.environment,c.grants,COALESCE(a.attempts,0) AS attempts
                    FROM pending p JOIN push_targets t ON p.owner=t.owner
                    JOIN clients c ON p.owner=c.id
                    LEFT JOIN push_attempts a ON a.owner=p.owner AND a.kind=p.category AND a.item=p.id
@@ -279,6 +300,11 @@ class PushRelay:
                 (now, now - LEASE, now - 300, now, now, now),
             )
             for row in rows:
+                bark = row["environment"] == "bark"
+                if not (self.bark.secret if bark else self.provider):
+                    continue
+                if bark and now - row["created"] < 4:
+                    continue
                 if row["category"] == "review":
                     if not self.reviews.authorized(
                         db, row["owner"], row["grant_name"], row["project"], row["job"]
@@ -296,6 +322,7 @@ class PushRelay:
                     row["expires"],
                     row["token"],
                     row["attempts"] + 1,
+                    "bark" if bark else "apns",
                 )
                 # A short lease lets a restarted process retry a send interrupted mid-flight.
                 db.execute(
@@ -328,15 +355,29 @@ class PushRelay:
                 )
                 db.execute("DELETE FROM review_push_presence WHERE owner=?", (alert.owner,))
                 log.warning(
-                    "An Apple notification could not be delivered. Temporarily pausing this subscription."
+                    "A notification could not be delivered. Temporarily pausing this subscription."
                 )
 
     async def run(self):
-        if not self.provider:
+        if not self.provider and not self.bark.secret:
             return
-        async with httpx.AsyncClient(
-            http1=False, http2=True, trust_env=False, follow_redirects=False, timeout=5
-        ) as client:
+        async with contextlib.AsyncExitStack() as stack:
+            client = (
+                await stack.enter_async_context(
+                    httpx.AsyncClient(
+                        http1=False, http2=True, trust_env=False, follow_redirects=False, timeout=5
+                    )
+                )
+                if self.provider
+                else None
+            )
+            bark_client = (
+                await stack.enter_async_context(
+                    httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5)
+                )
+                if self.bark.secret
+                else None
+            )
             next_renewal = 0
             while True:
                 try:
@@ -347,10 +388,13 @@ class PushRelay:
                     if not alert:
                         await asyncio.sleep(1)
                         continue
-                    result = await self.provider.send(client, alert)
+                    if alert.transport == "bark":
+                        result = await self.bark.send(bark_client, alert)
+                    else:
+                        result = await self.provider.send(client, alert)
                     await asyncio.to_thread(self.finish, alert, result)
                 except (sqlite3.Error, OSError, ValueError, httpx.HTTPError):
-                    log.warning("Apple notification provider is temporarily unavailable.")
+                    log.warning("Notification provider is temporarily unavailable.")
                     await asyncio.sleep(3)
 
 

@@ -40,6 +40,10 @@ def main():
     init.add_argument("--gateway", type=Path, help="Path to a local OpenClaw configuration")
     commands.add_parser("serve")
     commands.add_parser("clients")
+    bark = commands.add_parser(
+        "bark", help="Allow a paired iPhone to register the optional Bark transport"
+    )
+    bark.add_argument("operation", choices=["enable", "disable", "status"])
     push = commands.add_parser("push", help="Configure Apple push delivery on this node")
     push.add_argument("operation", choices=["enable", "disable", "status"])
     push.add_argument("--key", type=Path)
@@ -94,7 +98,15 @@ def main():
         return
     settings = Settings.load(home)
     store = Store(home)
-    if args.action == "push":
+    if args.action == "bark":
+        from .bark import configure, load_secret
+
+        if args.operation == "status":
+            print("enabled" if load_secret(home) else "disabled")
+        else:
+            configure(home, args.operation == "enable")
+            print("Restart this Workspace node for the Bark setting to take effect.")
+    elif args.action == "push":
         if args.operation == "status":
             print(settings.push.environment if settings.push else "disabled")
             return
