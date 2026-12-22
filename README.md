@@ -12,7 +12,7 @@
 
 ## 文档
 
-- [双击启动 Mac 或 Windows 电脑端，扫码配对并调整权限](docs/desktop.md)
+- [双击启动 Mac 或 Windows 电脑端，扫码配对并授权手机接续项目](docs/desktop.md)
 - [产品需求](docs/product-requirements.md)
 - [架构与开发路线](docs/architecture.md)
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
