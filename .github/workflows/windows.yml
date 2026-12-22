@@ -11,6 +11,7 @@ on:
       - 'device/terminal.py'
       - 'device/screen.py'
       - 'device/access.py'
+      - 'device/identity.py'
       - 'device/config.py'
       - 'device/__main__.py'
       - 'device/requirements.txt'

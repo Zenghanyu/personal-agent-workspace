@@ -229,6 +229,20 @@ class DesktopNode:
             raise SetupError("节点身份已改变，未生成配对码。")
         return data
 
+    def change_permissions(self, record, fields, selected):
+        # Only the checkboxes visible when this editor opened may change. Never
+        # silently drop CLI-only grants or overwrite a concurrent local edit.
+        previous = set(record["grants"])
+        if not selected <= fields <= self.available():
+            raise SetupError("本机可用权限已变化，请返回手机列表重新选择。")
+        updated = (previous - fields) | selected
+        try:
+            saved = self.store.set_grants(record["id"], updated, expected=previous)
+        except ValueError as exc:
+            raise SetupError("其他操作依赖所选权限，请先通过原配置方式调整。") from exc
+        if not saved:
+            raise SetupError("这台手机的配对或权限已有变化，请返回手机列表刷新。")
+
     def remaining(self):
         if not self.pending:
             return 0

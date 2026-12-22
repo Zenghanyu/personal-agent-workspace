@@ -73,6 +73,9 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(invite["grants"], ["files", "upload"])
         self.assertEqual(invite["name"], "工作电脑")
         self.assertEqual(invite["pin"], self.node.pin)
+        self.assertEqual(
+            self.win.fingerprint.text(), "指纹  " + self.node.pin[:12] + "…" + self.node.pin[-12:]
+        )
         tls = ssl.create_default_context(cafile=str(self.node.home / "identity.pem"))
         with httpx.Client(base_url=invite["endpoint"], verify=tls, trust_env=False) as client:
             body = dict(code=invite["code"], name="QA Phone")
@@ -85,6 +88,19 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(self.win.qr.pixmap().isNull())
             self.assertEqual(self.win.phones.count(), 1)
             self.assertIn("QA Phone", self.win.phones.currentItem().text())
+            self.win.edit.click()
+            self.settle(1)
+            self.assertTrue(self.win.options["upload"].isChecked())
+            self.win.options["upload"].click()
+            with patch.object(self.win, "confirm", return_value=False):
+                self.win.make.click()
+            self.assertEqual(
+                client.get("/api/status", headers=auth).json()["grants"], ["files", "upload"]
+            )
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.make.click()
+            self.settle(3)
+            self.assertEqual(client.get("/api/status", headers=auth).json()["grants"], ["files"])
             with patch.object(self.win, "confirm", return_value=False):
                 self.win.revoke.click()
             self.assertEqual(client.get("/api/status", headers=auth).status_code, 200)

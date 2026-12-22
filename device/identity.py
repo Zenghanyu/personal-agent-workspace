@@ -171,7 +171,7 @@ class Store:
                 )
             ]
 
-    def set_grants(self, client, grants):
+    def set_grants(self, client, grants, *, expected=None):
         """Local operator action. A phone never receives the authority to change its own grants."""
         grants = set(grants)
         if not grants <= CAPABILITIES:
@@ -187,6 +187,12 @@ class Store:
             raise ValueError("Missing capability dependency")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if expected is not None:
+                current = db.execute(
+                    "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (client,)
+                ).fetchone()
+                if not current or set(json.loads(current["grants"])) != set(expected):
+                    return False
             return bool(
                 db.execute(
                     "UPDATE clients SET grants=? WHERE id=? AND revoked IS NULL",

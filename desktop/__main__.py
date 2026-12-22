@@ -163,7 +163,8 @@ class Window(QWidget):
         self.summary = text("", "step")
         layout.addWidget(self.summary)
         layout.addWidget(text("允许这台手机做什么？", "title"))
-        layout.addWidget(text("仅对新配对生效。不勾选时，手机只能查看设备状态。"))
+        self.explanation = text("", wrap=True)
+        layout.addWidget(self.explanation)
         self.options = {}
         self.notes = {}
         for key, note in {
@@ -210,6 +211,8 @@ class Window(QWidget):
         side.addWidget(text("在 Workspace 里点「添加设备」，扫描左侧二维码并核对权限。", "muted", True))
         self.granted = text("", "section", True)
         side.addWidget(self.granted)
+        self.fingerprint = text("", "muted", True)
+        side.addWidget(self.fingerprint)
         self.countdown = text("", "step")
         side.addWidget(self.countdown)
         side.addWidget(text("二维码仅可使用一次。请勿截图或转发。", wrap=True))
@@ -232,6 +235,8 @@ class Window(QWidget):
         row = stack(True)
         self.revoke = button("撤销所选手机", self.forget, "danger")
         row.addWidget(self.revoke)
+        self.edit = button("调整权限", self.edit_phone)
+        row.addWidget(self.edit)
         row.addWidget(button("刷新列表", self.show_clients))
         row.addStretch()
         self.back = button("返回权限选择", self.permissions, "primary")
@@ -276,9 +281,22 @@ class Window(QWidget):
         )
         self.run(lambda: self.node.start(**options), self.permissions)
 
-    def permissions(self, *_):
+    def edit_phone(self):
+        row = self.phones.currentRow()
+        if row >= 0:
+            self.permissions(record=self.clients[row])
+
+    def permissions(self, *_, record=None):
         self.pages.setCurrentIndex(1)
         self.paired.show()
+        self.editing = record
+        self.make.setText("保存权限" if record else "生成配对码")
+        self.paired.setText("取消修改" if record else "已配对的手机")
+        self.explanation.setText(
+            f"正在调整尾号 {record['id'][-6:]} 的手机。未列出的权限保持不变，无需重新扫码。"
+            if record
+            else "仅对新配对生效。不勾选时，手机只能查看设备状态。"
+        )
         node = self.node
         role = {"primary": "主设备", "secondary": "副设备", "host": "智能体主机"}[node.settings.role]
         self.summary.setText(
@@ -287,11 +305,13 @@ class Window(QWidget):
             )
         )
         allowed = node.available()
+        self.fields = allowed
+        previous = set(record["grants"]) if record else set()
         for key, option in self.options.items():
-            option.setChecked(False)
+            option.setChecked(key in allowed and key in previous)
             option.setVisible(key in allowed)
             self.notes[key].setVisible(key in allowed)
-        self.toggle_upload(False)
+        self.toggle_upload(self.options["files"].isChecked())
         self.open_folder.setVisible("files" in allowed)
         self.request.setVisible(
             sys.platform == "darwin"
@@ -337,11 +357,26 @@ class Window(QWidget):
 
     def issue(self):
         grants = {key for key, control in self.options.items() if control.isChecked()}
+        record = self.editing
+        previous = set(record["grants"]) if record else set()
         warnings = []
-        if "terminal" in grants:
+        if "terminal" in grants - previous:
             warnings.append("终端允许手机以当前系统账号执行任意命令，包括修改和删除文件。")
-        if "screen" in grants:
+        if "screen" in grants - previous:
             warnings.append("手机能看到所选显示器上的全部内容。")
+        if record:
+            fields = self.fields
+            effective = (previous - fields) | grants
+            if effective == previous:
+                self.show_clients()
+                return
+            warnings.insert(0, "保存后的权限为" + rights(effective) + "。")
+            if self.confirm("修改尾号 " + record["id"][-6:] + " 的手机权限？", "\n".join(warnings)):
+                self.run(
+                    lambda: self.node.change_permissions(record, fields, grants),
+                    lambda _: self.show_clients(),
+                )
+            return
         if warnings and not self.confirm("确认授予敏感权限？", "\n".join(warnings)):
             return
         self.run(lambda: self.node.invite(grants), self.show_invite)
@@ -349,6 +384,8 @@ class Window(QWidget):
     def show_invite(self, invite):
         self.qr.setPixmap(invitation_image(invite))
         self.granted.setText(rights(invite["grants"]))
+        pin = invite["pin"]
+        self.fingerprint.setText(f"指纹  {pin[:12]}…{pin[-12:]}")
         self.paired.hide()
         self.pages.setCurrentIndex(2)
         self.tick()
@@ -392,6 +429,7 @@ class Window(QWidget):
 
     def selection(self, row):
         self.revoke.setEnabled(row >= 0)
+        self.edit.setEnabled(row >= 0)
         self.client_details.setText(
             rights(self.clients[row]["grants"]) if row >= 0 else "暂无已配对的手机。"
         )

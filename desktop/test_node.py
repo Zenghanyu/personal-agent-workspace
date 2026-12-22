@@ -85,6 +85,26 @@ class PairingTests(unittest.TestCase):
         self.store = self.node.store
         self.assertTrue(self.node.owned)
 
+    def test_changes_preserve_advanced_grants_and_refuse_stale_edits(self):
+        invitation = self.store.invite(self.config, ["chat", "sessions", "resume", "files"])
+        phone = self.store.enroll(invitation["code"], "QA")
+        token = "Bearer " + phone["token"]
+        record = self.store.clients()[0]
+        fields = self.node.available()
+        self.node.change_permissions(record, fields, {"files", "upload"})
+        expected = {"chat", "sessions", "resume", "files", "upload"}
+        self.assertEqual(set(self.store.authenticate(token)["grants"]), expected)
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(record, fields, set())
+        current = self.store.clients()[0]
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(current, fields | {"terminal"}, {"terminal"})
+        self.assertEqual(set(self.store.authenticate(token)["grants"]), expected)
+        self.store.revoke(current["id"])
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(current, fields, {"files"})
+        self.assertIsNone(self.store.authenticate(token))
+
     def test_replace_and_cancel_only_current_unused_code(self):
         first = self.node.invite({"files"})["code"]
         self.assertTrue(0 < self.node.remaining() <= 300)
