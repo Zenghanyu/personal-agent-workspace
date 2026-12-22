@@ -98,9 +98,10 @@ def directory(root, parent=None):
                     raise PermissionError("Invalid directory")
                 current = current / name
             final = current == path
-            # READ_ATTRIBUTES, plus READ_CONTROL for the private directory. No SHARE_DELETE.
+            # Request LIST_DIRECTORY too. Attribute-only opens do not take a data
+            # sharing lock, so omitting SHARE_DELETE alone would still allow rename.
             handle = api.CreateFile(
-                str(current), 0x80 | (0x20000 if final else 0), 3, None, 3, 0x02000000 | 0x00200000, None
+                str(current), 0x81 | (0x20000 if final else 0), 3, None, 3, 0x02000000 | 0x00200000, None
             )
             stack.callback(handle.Close)
             attrs = api.GetFileInformationByHandle(handle)[0]

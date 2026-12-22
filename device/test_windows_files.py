@@ -27,6 +27,8 @@ class NativeFileTests(unittest.TestCase):
             self.assertEqual(folder, self.root)
             with self.assertRaises(OSError):
                 self.root.rename(self.home / "switched")
+            with self.assertRaises(OSError):
+                self.home.rename(self.home.with_name(self.home.name + "-moved"))
             with win.open_file(folder, "." + "a" * 64 + ".part", partial=True, create=True) as (
                 stream,
                 _,
