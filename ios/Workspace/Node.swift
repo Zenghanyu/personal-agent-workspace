@@ -16,7 +16,7 @@ enum NodeError: LocalizedError {
         case .unauthorized: "授权已撤销，请重新配对。"
         case .forbidden: "此次配对没有授予该权限。"
         case .grantsChanged: "设备返回的权限和配对码不一致。请核对权限后生成新码。"
-        case .offline: "连接失败。请确认两端的 Tailscale 和设备端服务已开启。"
+        case .offline: "连接失败。请在 iPhone 设置中允许 Workspace 联网，并确认两端已连接同一个 Tailscale 网络，设备服务正在运行。"
         case .reply: "设备返回的内容不完整。"
         case .integrity: "文件校验失败，请重新下载。"
         case .response(let code, _): "设备暂时无法处理请求（\(code)）。"
@@ -149,10 +149,14 @@ final class Node: Sendable {
         let base = try address.checkedURL()
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
+        config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 12
-        config.timeoutIntervalForResource = 3600
+        // The first network request can trigger an iOS network permission sheet.
+        // Keep only enrollment waiting, with a finite deadline. Polling must fail quickly.
+        config.waitsForConnectivity = token == nil
+        config.timeoutIntervalForResource = token == nil ? 30 : 3600
         self.base = base
         self.session = URLSession(configuration: config, delegate: PinDelegate(host: base.host!, pin: address.pin),
                                   delegateQueue: nil)

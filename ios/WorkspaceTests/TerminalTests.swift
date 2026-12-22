@@ -34,14 +34,14 @@ final class TerminalTests: XCTestCase {
             let terminal = try XCTUnwrap(link.terminal)
             let loop = Task { await link.watch(shell, device: device) }
             defer { link.stop(); loop.cancel() }
-            for _ in 0..<50 {
+            for _ in 0..<180 {
                 if link.state == .ready && link.terminal != nil { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
             XCTAssertEqual(link.state, .ready)
             terminal.insertText("printf 'DISPLAY_%s\\n' OK")
             link.key("\r")
-            for _ in 0..<50 {
+            for _ in 0..<120 {
                 if terminal.getTerminal().getBufferAsData().range(of: Data("DISPLAY_OK".utf8)) != nil { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -83,7 +83,7 @@ final class TerminalTests: XCTestCase {
     private func attach(_ node: Node, _ shell: Shell, first: Bool) async throws {
         let socket = try node.connect(shell, size: WindowSize(cols: 88, rows: 24))
         let limit = Task {
-            try await Task.sleep(for: .seconds(15))
+            try await Task.sleep(for: .seconds(30))
             socket.cancel(with: .goingAway, reason: nil)
         }
         defer { limit.cancel(); socket.cancel(with: .normalClosure, reason: nil) }

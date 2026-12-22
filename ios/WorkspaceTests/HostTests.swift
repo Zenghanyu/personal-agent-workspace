@@ -22,6 +22,11 @@ final class HostTests: XCTestCase {
     @MainActor
     func testApproveDisconnectAndRejoin() async throws {
         let invite = try disposableInvite("WorkspaceHostTest.json")
+        let wrong = NodeAddress(endpoint: invite.endpoint, pin: String(repeating: "0", count: 64))
+        do {
+            _ = try await Node(wrong).status()
+            XCTFail("Accepted an unrecognized device certificate")
+        } catch NodeError.identity {}
         let suite = "test." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }

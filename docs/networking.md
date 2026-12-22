@@ -1,5 +1,13 @@
 # 私网连接与 Clash TUN 共存
 
+## iPhone 首次连接
+
+手机和节点需要先加入同一个 Tailscale 网络。配对地址使用数字 IP，iOS 可能在第一次请求时询问是否允许 App 联网。选择允许使用当前网络，若之前拒绝过，可从系统设置中找到 Workspace 修改无线数据权限。
+
+设备使用独立的自签名证书。按 [Apple 关于数字 IP 的说明](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking)，iOS 17 起需显式配置相应网段。工程的 [Transport.plist](../ios/Transport.plist) 只为 `100.64.0.0/10` 设置信任评估例外。这个地址段也可能用于运营商网络，不能凭地址判断对方身份。
+
+手机只接受格式严格的 HTTPS 节点地址，拒绝重定向。网络层最低 TLS 1.2，证书须精确匹配单次邀请包含的 SHA-256 指纹，并由系统核验有效期和主机身份。不需要把证书安装到系统。App Store 审核需解释[这项例外](https://developer.apple.com/documentation/bundleresources/information-property-list/nsexceptionallowsinsecurehttploads)的用途。测试时要同时核对错误指纹被拒绝、正确指纹获准。
+
 ## 直接连接
 
 在同一 Tailscale 网络中，设备服务默认只监听本机的 Tailscale IPv4 地址。手机按单次邀请码中的地址和证书指纹配对，日常通信不需要通过 MagicDNS 解析设备名称。
