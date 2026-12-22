@@ -12,7 +12,9 @@ from fastapi.testclient import TestClient
 
 from device.api import create_app
 from device.config import Settings
+from device.plan_worker import Hold
 from device.plans import Pulse, lane, pairing, sha
+from device.tasks import Submission
 from device.test_cache import pair
 
 
@@ -408,6 +410,8 @@ class PlanTests(unittest.TestCase):
         worker = self.app.state.plan_worker
         first = self.plan["steps"][0]["id"]
         body = hold(self.plan, 0, worker.local, self.secrets[0], expiry, mode="assisted")
+        legacy = {**body, "task": Submission.model_validate(body["task"]).model_dump(mode="json")}
+        self.assertEqual(Hold.model_validate(body).payload(), legacy)
         self.client.post("/api/plan-holds", json=body).raise_for_status()
         self.control("start")
         for index in (1, 2):

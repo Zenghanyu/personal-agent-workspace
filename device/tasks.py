@@ -43,8 +43,8 @@ class Submission(BaseModel):
 
 
 class DirectSubmission(Submission):
-    # Scheduled steps can intentionally wait for a session to change. Keep their
-    # wire format and stored digests independent from an immediate handoff.
+    # An immediate handoff can pin the session seen on the phone, including
+    # when a plan releases the task. Deferred steps deliberately omit it.
     sessionUpdated: float | None = Field(None, ge=0, strict=True, allow_inf_nan=False)
 
 

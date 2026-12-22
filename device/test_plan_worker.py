@@ -117,6 +117,7 @@ class LinkedTests(unittest.TestCase):
         )
         (session,) = self.phone.get("/api/sessions").json()["sessions"]
         self.ref = session["ref"]
+        self.reviewed = session["updated"]
         self.prepare_plan()
 
     def prepare_plan(self, start_at=None, *, wait=False):
@@ -172,6 +173,66 @@ class LinkedTests(unittest.TestCase):
         self.assertEqual(self.chats, [])
         expected = "linking" if "startAt" in self.plan else "running"
         self.assertEqual(self.order("start")["phase"], expected)
+
+    def advance_session(self):
+        path = self.origin.projects["QA"] / "thread.jsonl"
+        with path.open("a") as file:
+            message = {"type": "message", "message": {"role": "assistant", "stopReason": "stop"}}
+            file.write(json.dumps(message) + "\n")
+        os.utime(path, (self.reviewed + 15,) * 2)
+
+    def test_same_idle_session_changed_while_reviewing_never_reserves_a_job(self):
+        self.assertTrue(self.phone.get("/api/status").json()["planSessionVersionCheck"])
+        self.assertFalse(self.control.get("/api/status").json()["planSessionVersionCheck"])
+        self.left["task"]["sessionUpdated"] = self.reviewed
+        self.advance_session()
+        result = self.phone.post("/api/plan-holds", json=self.left)
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(result.json()["detail"], "session_changed")
+        with self.worker.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM reserved_jobs").fetchone()[0], 0)
+        entry = self.phone.get("/api/sessions").json()["sessions"][0]
+        self.assertEqual(entry["ref"], self.ref)
+        self.assertTrue(entry["resumable"])
+        self.left["task"]["sessionUpdated"] = entry["updated"]
+        self.register()
+        self.step(self.worker, self.worker, self.remote, self.remote)
+        self.assertEqual(len(self.phone.get("/api/tasks").json()), 1)
+        self.assertEqual(self.chats, ["sample task 1"])
+
+    def test_restart_preserves_reviewed_session_and_retry_requires_new_approval(self):
+        self.left["task"]["sessionUpdated"] = self.reviewed
+        self.register()
+        self.advance_session()
+        self.assertEqual(self.phone.post("/api/plan-holds", json=self.left).status_code, 200)
+        del self.left["task"]["sessionUpdated"]
+        result = self.phone.post("/api/plan-holds", json=self.left)
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(result.json()["detail"], "id_already_used")
+        worker = create_app(self.mac, self.origin).state.plan_worker
+        self.step(worker, worker, self.remote)
+        status = self.control.get(self.path)
+        self.assertNotIn("sessionUpdated", status.text)
+        self.assertEqual(status.json()["steps"][0]["issue"], "session_changed")
+        self.assertTrue(status.json()["steps"][1]["blocked"])
+        self.assertEqual(self.phone.get("/api/tasks").json(), [])
+        self.order("retry", step=self.first["id"], attempt=1)
+        self.step(worker, worker, self.remote)
+        (job,) = self.phone.get("/api/tasks").json()
+        self.assertEqual((job["mode"], job["state"]), ("assisted", "waiting"))
+        self.assertEqual(self.chats, [])
+
+    def test_deferred_steps_and_chats_cannot_pin_an_initial_session(self):
+        self.left["task"]["sessionUpdated"] = self.reviewed
+        for change in (
+            {"startAt": int(time.time()) + 60},
+            {"afterPlan": self.first["id"]},
+            {"waitForIdle": True},
+        ):
+            result = self.phone.post("/api/plan-holds", json={**self.left, **change})
+            self.assertEqual(result.status_code, 422)
+        self.right["task"]["sessionUpdated"] = self.reviewed
+        self.assertEqual(self.control.post("/api/plan-holds", json=self.right).status_code, 422)
 
     def test_scheduled_two_node_release_survives_restart_and_phone_disconnect(self):
         self.assertTrue(self.phone.get("/api/status").json()["planScheduling"])

@@ -31,7 +31,7 @@ from .plans import (
     sha,
 )
 from .private_state import private_cipher
-from .tasks import Submission
+from .tasks import DirectSubmission
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ class Hold(Schema):
     afterPlan: ID | None = None
     waitForIdle: StrictBool = False
     tool: Tool
-    task: Submission = Field(repr=False)
+    task: DirectSubmission = Field(repr=False)
 
     @model_validator(mode="after")
     def exact(self):
@@ -102,6 +102,10 @@ class Hold(Schema):
         if self.startAt is not None and self.startAt > self.expires - 300:
             raise ValueError("Scheduled step outside plan lifetime")
         job = self.task
+        if job.sessionUpdated is not None and (
+            not job.ref or self.startAt is not None or self.afterPlan or self.waitForIdle
+        ):
+            raise ValueError("Only an immediate resume can pin a session")
         if job.id.version != 4 or job.thread != job.id:
             raise ValueError("Each step needs its own thread")
         if self.tool == "OpenClaw":
@@ -113,7 +117,11 @@ class Hold(Schema):
 
     def payload(self):
         omit = {key for key in ("startAt", "afterPlan", "waitForIdle") if not getattr(self, key)}
-        return self.model_dump(mode="json", exclude=omit)
+        payload = self.model_dump(mode="json", exclude=omit)
+        # Older encrypted assignments did not have this key, even as null.
+        if self.task.sessionUpdated is None:
+            del payload["task"]["sessionUpdated"]
+        return payload
 
     @property
     def id(self):
@@ -126,8 +134,14 @@ class Hold(Schema):
     def submission(self, attempt):
         if attempt == 1:
             return self.task
+        # A retry requires new approval and takes its own fresh snapshot.
         return self.task.model_copy(
-            update={"id": UUID(job_id(self.id, attempt)), "mode": "assisted", "automatic": []}
+            update={
+                "id": UUID(job_id(self.id, attempt)),
+                "mode": "assisted",
+                "automatic": [],
+                "sessionUpdated": None,
+            }
         )
 
 
@@ -198,11 +212,14 @@ class PlanWorker:
             raise HTTPException(403, "file_permission_required")
         return dict(id=owner, grants=sorted(grants))
 
-    async def check_session(self, hold, *, force=True):
+    async def check_session(self, hold, *, force=True, attempt=1):
         if not hold.task.ref:
             return True
         session = (await self.engine.catalog.refresh(force=force)).get(hold.task.ref)
         if not session or session.tool != hold.tool or session.project != hold.task.project:
+            raise HTTPException(409, "session_changed")
+        revision = hold.task.sessionUpdated
+        if attempt == 1 and revision is not None and session.updated != revision:
             raise HTTPException(409, "session_changed")
         current = session.public(True, hold.task.ref in self.engine.catalog.active)
         if hold.waitForIdle and current["state"] == "busy" and session.executable:
@@ -210,6 +227,13 @@ class PlanWorker:
         if not current["resumable"]:
             raise HTTPException(409, "session_busy")
         return True
+
+    @staticmethod
+    def already_held(db, owner, step, fingerprint):
+        old = db.execute("SELECT owner,digest FROM plan_holds WHERE step=?", (step,)).fetchone()
+        if old and (old[0] != owner or old[1] != fingerprint):
+            raise HTTPException(409, "id_already_used")
+        return old is not None
 
     async def hold(self, client, request):
         owner = client["id"]
@@ -221,16 +245,13 @@ class PlanWorker:
         fingerprint = digest(payload)
         with self.db() as db:
             self.authorized(db, owner, request)
+            if self.already_held(db, owner, request.id, fingerprint):
+                return
         await self.check_session(request)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self.authorized(db, owner, request)
-            old = db.execute(
-                "SELECT owner,digest FROM plan_holds WHERE step=?", (request.id,)
-            ).fetchone()
-            if old:
-                if old[0] != owner or old[1] != fingerprint:
-                    raise HTTPException(409, "id_already_used")
+            if self.already_held(db, owner, request.id, fingerprint):
                 return
             if db.execute("SELECT count(*) FROM plan_holds WHERE owner=?", (owner,)).fetchone()[0] >= 80:
                 raise HTTPException(409, "plan_limit")
@@ -445,7 +466,7 @@ class PlanWorker:
         try:
             if not local and hold.coordinator not in self.trusted.all():
                 raise HTTPException(403, "not_granted")
-            if not await self.check_session(hold):
+            if not await self.check_session(hold, attempt=attempt):
                 return
             with self.db() as db:
                 current = self.authorized(db, owner, hold)

@@ -180,6 +180,7 @@ def create_app(home: Path, settings: Settings):
             planHost=app.state.board.enabled and "chat" in client["grants"],
             planScheduling=True,
             planTriggers=True,
+            planSessionVersionCheck={"sessions", "resume"}.issubset(grants),
             planTargets=app.state.plan_worker.hosts(client),
             sessionVersionCheck={"sessions", "resume"}.issubset(grants),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
