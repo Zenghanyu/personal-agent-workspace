@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import errno
+import json
 import os
 import re
 import secrets
@@ -158,8 +159,23 @@ class Terminals:
             db.execute("DELETE FROM terminals WHERE id=? AND owner=?", (identifier, owner))
 
     async def revoke(self, owner):
-        for row in self.owned(owner):
-            await self.remove(owner, row["id"])
+        async with self.lock:
+            for row in self.owned(owner):
+                await self.remove(owner, row["id"])
+
+    async def watch_revocations(self):
+        # A local CLI can remove terminal access even while the phone is offline.
+        while True:
+            with self.store.db() as db:
+                owners = db.execute("""
+                    SELECT DISTINCT t.owner, c.grants, c.revoked FROM terminals t
+                    LEFT JOIN clients c ON c.id=t.owner
+                """).fetchall()
+            for row in owners:
+                if row["revoked"] is not None or "terminal" not in json.loads(row["grants"] or "[]"):
+                    with contextlib.suppress(OSError, HTTPException):
+                        await self.revoke(row["owner"])
+            await asyncio.sleep(2)
 
 
 class Attachment:

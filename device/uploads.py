@@ -93,7 +93,8 @@ class Uploads:
             stale = db.execute(
                 """
                 SELECT id FROM uploads WHERE touched < ?
-                OR NOT EXISTS (SELECT 1 FROM clients c WHERE c.id=uploads.owner AND c.revoked IS NULL)
+                OR NOT EXISTS (SELECT 1 FROM clients c WHERE c.id=uploads.owner AND c.revoked IS NULL
+                                AND instr(c.grants, '"upload"')>0 AND instr(c.grants, '"files"')>0)
             """,
                 (time.time() - TTL,),
             ).fetchall()

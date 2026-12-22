@@ -1,6 +1,7 @@
 import asyncio
 import os
 import shutil
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -38,6 +39,20 @@ class TerminalTests(unittest.TestCase):
             return {"authorization": "Bearer " + token}
 
         self.owner, self.other, self.restricted = auth(["terminal"]), auth(["terminal"]), auth(["files"])
+
+    def test_removing_terminal_grant_reaps_disconnected_shell(self):
+        store = self.app.state.store
+        owner = store.authenticate(self.owner["authorization"])["id"]
+        body = dict(title="temporary", cols=80, rows=24)
+        response = self.client.post("/api/terminals", json=body, headers=self.owner)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(store.set_grants(owner, {"sessions"}))
+        self.assertEqual(self.client.get("/api/terminals", headers=self.owner).status_code, 403)
+        deadline = time.monotonic() + 6
+        while self.app.state.terminals.owned(owner) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.app.state.terminals.owned(owner), [])
+        self.assertEqual(store.authenticate(self.owner["authorization"])["grants"], ["sessions"])
 
     def test_ownership_and_grant(self):
         body = dict(title="session", cols=80, rows=24)

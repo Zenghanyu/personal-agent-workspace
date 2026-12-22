@@ -97,8 +97,8 @@ class Engine:
         # The operator can revoke a pairing from a separate process via the CLI.
         while True:
             await asyncio.sleep(2)
-            for owner, identifier in list(self.workers):
-                job = self.jobs.get(owner, identifier)
+            for job in self.jobs.pending():
+                owner, identifier = job["owner"], job["id"]
                 if not self.jobs.allowed(owner, job["action"]):
                     await self.cancel(owner, identifier)
 

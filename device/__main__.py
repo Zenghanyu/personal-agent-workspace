@@ -42,6 +42,13 @@ def main():
     commands.add_parser("clients")
     revoke = commands.add_parser("revoke")
     revoke.add_argument("id")
+    edit = commands.add_parser(
+        "set-grants", help="Replace one active pairing's grants without changing its key"
+    )
+    edit.add_argument("id")
+    edit.add_argument(
+        "--grants", required=True, help="Entire new comma-separated list or 'none' for status only"
+    )
     invite = commands.add_parser("invite")
     invite.add_argument("--grants", help="Comma-separated capabilities")
     invite.add_argument("--json", action="store_true", help="Private, one-use pairing data")
@@ -81,20 +88,26 @@ def main():
     elif args.action == "revoke":
         if not store.revoke(args.id):
             parser.error("No active client with that ID")
-    elif args.action == "invite":
+    elif args.action in ("invite", "set-grants"):
         available = capabilities(settings)
         # New transfer and viewing features must be selected explicitly.
-        grants = (
-            set(args.grants.split(","))
-            if args.grants
-            else available & {"chat", "sessions", "resume", "terminal"}
-        )
+        if args.grants is None:
+            grants = available & {"chat", "sessions", "resume", "terminal"}
+        elif args.grants == "none":
+            grants = set()
+        else:
+            grants = {name.strip() for name in args.grants.split(",")}
         if not grants <= available:
             parser.error(f"Available grants: {sorted(available)}")
         if "resume" in grants and "sessions" not in grants:
             parser.error("The resume grant also needs sessions")
         if "upload" in grants and "files" not in grants:
             parser.error("The upload grant also needs files")
+        if args.action == "set-grants":
+            if not store.set_grants(args.id, grants):
+                parser.error("No active client with that ID")
+            print("Updated pairing: " + (", ".join(sorted(grants)) or "status only"))
+            return
         payload = store.invite(settings, grants)
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         if args.json:

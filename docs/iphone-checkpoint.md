@@ -66,6 +66,16 @@ python -m device serve
 - `python -m device clients` 列出配对，`python -m device revoke CLIENT_ID` 撤销指定身份。测试节点用 `--loopback` 仅监听本机。无需修改防火墙或开放公网端口。
 - 如果已有 Clash TUN 或其他系统 VPN，请先阅读[共存与连接检查](networking.md)。
 
+### 保留配对并修改授权
+
+在目标电脑上运行 `python -m device clients`，核对手机标识和原有授权。使用 `set-grants` 提交**完整权限列表**，省略的权限会被移除。原密钥继续有效，手机在下一次刷新后看到变化。以下示例仅适用于已授权项目、终端和屏幕采集的主工作电脑。
+
+```sh
+python -m device set-grants CLIENT_ID --grants sessions,resume,terminal,files,upload,screen
+```
+
+`files` 可读专用交付目录，`upload` 允许向该目录写入文件。`screen` 允许观看整个显示器。移除终端权限会结束这个配对名下的终端，包括已断开连接的会话。仅保留设备状态可传入 `--grants none`。手机遗失时直接用 `revoke` 撤销配对。
+
 ## 复现检查
 
 ```sh

@@ -161,7 +161,7 @@ class Jobs:
             return [
                 dict(r)
                 for r in db.execute(
-                    """SELECT owner,id,state FROM jobs WHERE (? IS NULL OR owner=?)
+                    """SELECT owner,id,state,action FROM jobs WHERE (? IS NULL OR owner=?)
                    AND state IN ('waiting','queued','running')""",
                     (owner, owner),
                 )

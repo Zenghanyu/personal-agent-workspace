@@ -107,7 +107,9 @@ class Store:
                 "INSERT INTO invites VALUES(?,?,?)",
                 (digest(code), now + ttl, json.dumps(grants)),
             )
-        return dict(version=1, endpoint=config.endpoint, pin=pin, code=code, name=config.name, grants=grants)
+        return dict(
+            version=1, endpoint=config.endpoint, pin=pin, code=code, name=config.name, grants=grants
+        )
 
     def enroll(self, code, name):
         token = secrets.token_urlsafe(32)
@@ -149,8 +151,26 @@ class Store:
     def clients(self):
         with self.db() as db:
             return [
-                dict(row)
+                {**dict(row), "grants": json.loads(row["grants"])}
                 for row in db.execute(
-                    "SELECT id,name,created FROM clients WHERE revoked IS NULL ORDER BY created"
+                    "SELECT id,name,created,grants FROM clients WHERE revoked IS NULL ORDER BY created"
                 )
             ]
+
+    def set_grants(self, client, grants):
+        """Local operator action. A phone never receives the authority to change its own grants."""
+        grants = set(grants)
+        if not grants <= CAPABILITIES:
+            raise ValueError("Unknown capability")
+        if ("resume" in grants and "sessions" not in grants) or (
+            "upload" in grants and "files" not in grants
+        ):
+            raise ValueError("Missing capability dependency")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return bool(
+                db.execute(
+                    "UPDATE clients SET grants=? WHERE id=? AND revoked IS NULL",
+                    (json.dumps(sorted(grants)), client),
+                ).rowcount
+            )

@@ -104,6 +104,27 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(api.get("/api/status").status_code, 401)
         self.assertEqual(self.store.clients(), [])
 
+    def test_local_grant_changes_keep_the_credential_but_cannot_revive_it(self):
+        invite = self.store.invite(self.settings, ["sessions"])
+        response = self.client.post("/api/pair", json=invite).json()
+        identity = response["id"]
+        self.client.headers["Authorization"] = "Bearer " + response["token"]
+        self.assertEqual(self.store.clients()[0]["grants"], ["sessions"])
+        self.assertTrue(self.store.set_grants(identity, []))
+        self.assertEqual(self.client.get("/api/status").json()["grants"], [])
+        self.assertEqual(self.client.get("/api/sessions").status_code, 403)
+        self.assertIn(
+            self.client.post("/api/grants", json={"grants": ["terminal"]}).status_code, (404, 405)
+        )
+        self.assertTrue(self.store.set_grants(identity, ["sessions"]))
+        self.assertEqual(self.client.get("/api/sessions").status_code, 200)
+        for bad in (["upload"], ["resume"], ["unknown"]):
+            with self.assertRaises(ValueError):
+                self.store.set_grants(identity, bad)
+        self.assertTrue(self.store.revoke(identity))
+        self.assertFalse(self.store.set_grants(identity, ["sessions"]))
+        self.assertEqual(self.client.get("/api/status").status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

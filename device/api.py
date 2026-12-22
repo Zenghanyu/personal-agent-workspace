@@ -38,9 +38,12 @@ def create_app(home: Path, settings: Settings):
     @asynccontextmanager
     async def lifespan(app):
         await app.state.engine.start()
+        cleanup = asyncio.create_task(app.state.terminals.watch_revocations())
         try:
             yield
         finally:
+            cleanup.cancel()
+            await asyncio.gather(cleanup, return_exceptions=True)
             await app.state.engine.stop()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
