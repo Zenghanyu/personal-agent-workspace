@@ -69,7 +69,19 @@ def certificate(home: Path, config: Settings):
             )
         with cert_path.open("xb") as file:
             file.write(cert.public_bytes(serialization.Encoding.PEM))
+    return existing_certificate(home, config)
+
+
+def existing_certificate(home: Path, config: Settings):
+    """Inspect an existing identity without creating a replacement."""
+    cert_path = home / "identity.pem"
+    addresses = [ipaddress.ip_address(config.address)]
+    if config.via_host:
+        addresses.append(ipaddress.ip_address(config.via_host))
     cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    if len(names) != 1 or names[0].value != config.id:
+        raise ValueError("Device certificate does not belong to this configuration")
     sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     if not set(addresses).issubset(sans.get_values_for_type(x509.IPAddress)):
         raise ValueError("Device address changed. Renew the certificate and pair again.")

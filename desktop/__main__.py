@@ -29,6 +29,7 @@ from desktop.node import (
     capture_helper,
     project_folder,
 )
+from desktop.recovery import preview_node
 from desktop.view import STYLE, brand, button, card, invitation_image, stack, text
 from device.access import capabilities
 from device.config import Settings
@@ -56,7 +57,7 @@ def rights(grants):
 class Window(QWidget):
     def __init__(self, node):
         super().__init__()
-        self.node = node
+        self.default_node = self.node = node
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.job = self.project = None
         self.closing = False
@@ -146,7 +147,44 @@ class Window(QWidget):
         self.connect_button = button(
             "连接服务" if self.existing else "启动并选择权限", self.start, "primary"
         )
-        layout.addWidget(self.connect_button)
+        actions = stack(True)
+        self.restore_button = button("打开原节点目录", self.pick_original)
+        actions.addWidget(self.restore_button)
+        actions.addWidget(self.connect_button, 1)
+        layout.addLayout(actions)
+
+    def pick_original(self):
+        selected = QFileDialog.getExistingDirectory(
+            self, "选择本机原有的 Workspace 节点数据目录", "",
+            QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
+        )
+        if selected:
+            self.run(lambda: preview_node(Path(selected)), self.confirm_original)
+
+    def confirm_original(self, original):
+        settings = original.settings
+        role = "主设备" if settings.role == "primary" else "副设备"
+        details = [
+            f"{settings.name} · {role} · {settings.address}:{settings.port}",
+            f"指纹  {original.pin[:12]}…{original.pin[-12:]}",
+            str(original.home),
+            f"已配对 {len(original.phones)} 台手机。原权限将继续生效。",
+        ]
+        if original.phones:
+            details.append("已授权范围包括" + rights(original.grants) + "。")
+        if original.invites:
+            pending = {g for _, grants in original.invites for g in grants}
+            details.append(f"还有 {len(original.invites)} 个有效配对码，可授权" + rights(pending) + "。")
+        if settings.capture:
+            details.append("由此窗口启动时只使用本版本的录屏组件，系统可能需要重新授权。")
+        details.append("仅打开本机可信的原目录。若服务未运行，确认后将启动服务。")
+        if self.confirm("核对原设备和手机权限", "\n\n".join(details)):
+            self.node = DesktopNode(original.home)
+            self.run(lambda: self.node.start(original=original), self.original_connected)
+
+    def original_connected(self, _):
+        self.permissions()
+        self.show_clients()
 
     def pick_project(self):
         if self.project:
@@ -287,6 +325,7 @@ class Window(QWidget):
             )
 
     def start(self):
+        self.node = self.default_node
         options = (
             {}
             if self.existing

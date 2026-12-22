@@ -18,20 +18,17 @@ from pathlib import Path
 
 import uvicorn
 
+from desktop.recovery import OriginalNode, SetupError, preview_node
 from device import execution
 from device.access import capabilities
 from device.api import create_app
 from device.config import Settings, ensure_private, tailnet_ip
 from device.deliveries import root_fd
-from device.identity import Store, certificate, digest
+from device.identity import Store, certificate, digest, existing_certificate
 from device.sessions import COMMANDS, agent_command
 
 ROOT = Path(__file__).resolve().parent.parent
 GRANTS = frozenset({"sessions", "replies", "files", "upload", "terminal", "screen"})
-
-
-class SetupError(Exception):
-    """A safe, localizable error the desktop can show without exposing secrets."""
 
 
 def local_address():
@@ -168,6 +165,7 @@ class DesktopNode:
         self.settings = self.store = self.server = self.thread = None
         self.pin = self.pending = None
         self.expired = False
+        self._original_capture = None
 
     @property
     def configured(self):
@@ -177,20 +175,25 @@ class DesktopNode:
     def owned(self):
         return self.server is not None
 
-    def start(self, **options):
+    def start(self, *, original: OriginalNode | None = None, **options):
         if self.store is not None or self.thread is not None:
             raise SetupError("此窗口已连接。")
         address = local_address()
         home = self.home
         if home.is_symlink():
             raise SetupError("节点目录不能是链接。")
-        ensure_private(home)
+        if original is None:
+            ensure_private(home)
+        elif options or original.home != home:
+            raise SetupError("请重新选择原节点目录。")
         with root_fd(home):
             existing = self.configured
+            if original is not None and (not existing or preview_node(home) != original):
+                raise SetupError("目录、配置或配对权限已改变。请重新核对原节点。")
             if existing:
                 if options:
                     raise SetupError("检测到已有配置，未覆盖。请重新打开窗口。")
-                settings = Settings.load(home)
+                settings = original.settings.model_copy(deep=True) if original else Settings.load(home)
                 if settings.address != address or settings.via_host is not None:
                     raise SetupError("当前私网地址与节点配置不符。请检查原连接，配对保持不变。")
                 for name in ("config.json", "identity.key", "identity.pem"):
@@ -216,8 +219,14 @@ class DesktopNode:
                     sock.close()
                 if not existing:
                     settings.initialize(home)
-                self.pin = certificate(home, settings)
+                self.pin = existing_certificate(home, settings) if existing else certificate(home, settings)
+                if original is not None and self.pin != original.pin:
+                    raise SetupError("原节点证书已改变，请重新核对。")
                 if sock.fileno() != -1:
+                    if original is not None and settings.capture:
+                        # A selected folder is data, never a source of executable helpers.
+                        self._original_capture = settings.capture
+                        settings.capture = capture_helper()
                     self._serve(settings, sock)
                 verify_service(settings, home, self.pin)
                 self.store = Store(home)
@@ -281,6 +290,11 @@ class DesktopNode:
             return False, "未找到 codex、claude、omp 或 dsh 命令。安装后重新打开电脑端。"
         return True, "已找到命令 · " + "、".join(tools)
 
+    def _disk_settings(self):
+        if self._original_capture is not None:
+            return self.settings.model_copy(update={"capture": self._original_capture})
+        return self.settings
+
     def verify_owned(self):
         settings = self.settings
         if (
@@ -288,7 +302,7 @@ class DesktopNode:
             or not self.thread.is_alive()
             or self.server.config.app.state.settings is not settings
             or local_address() != settings.address
-            or Settings.load(self.home) != settings
+            or Settings.load(self.home) != self._disk_settings()
         ):
             raise SetupError("本机服务或项目配置已改变，请重新连接。")
         verify_service(settings, self.home, self.pin)
@@ -312,7 +326,7 @@ class DesktopNode:
                 raise SetupError("项目或本机配置已改变，请重新核对。")
             if pending_grants(db) & {"sessions", "resume", "replies", "review"}:
                 raise SetupError("已有项目相关授权或未使用的配对码，请先通过原服务核对。")
-            updated = self.settings.replace(self.home, projects={folder.name: folder})
+            updated = self._disk_settings().replace(self.home, projects={folder.name: folder})
             self.settings.projects = updated.projects
 
     def prepare_resume(self, record=None):
@@ -337,7 +351,7 @@ class DesktopNode:
                     raise SetupError("这台手机的权限已有变化，请刷新列表。")
             if "resume" in pending_grants(db):
                 raise SetupError("已有接续权限或未使用的接续配对码，请先通过原服务核对。")
-            settings.replace(self.home, resume=True)
+            self._disk_settings().replace(self.home, resume=True)
             settings.resume = True
 
     def invite(self, grants):
@@ -349,7 +363,7 @@ class DesktopNode:
             raise SetupError("接续工作需要同时允许发现项目会话。")
         if not grants <= self.available() or ("upload" in grants and "files" not in grants):
             raise SetupError("请选择可用权限，上传需要同时允许下载。")
-        if Settings.load(self.home) != self.settings or local_address() != self.settings.address:
+        if Settings.load(self.home) != self._disk_settings() or local_address() != self.settings.address:
             raise SetupError("连接或配置有变化，请重新连接。")
         verify_service(self.settings, self.home, self.pin)
         if "resume" in grants:
@@ -407,3 +421,4 @@ class DesktopNode:
                 if self.thread.is_alive():
                     raise SetupError("节点正在退出，请稍后再试。")
             self.thread = self.server = self.store = self.settings = self.pin = None
+            self._original_capture = None

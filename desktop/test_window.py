@@ -67,6 +67,49 @@ class WindowTests(unittest.TestCase):
         self.assertIsNotNone(decoded)
         return json.loads(decoded.bytes)
 
+    def test_open_original_node_cancel_check_permissions_and_reconnect(self):
+        original = DesktopNode(self.node.home.parent / "原数据目录")
+        self.addCleanup(original.close)
+        original.start(name="Studio", role="primary")
+        invite = original.invite({"files"})
+        phone = original.store.enroll(invite["code"], "Existing iPhone")
+        original.close()
+        choose = "desktop.__main__.QFileDialog.getExistingDirectory"
+        with patch(choose, return_value=str(original.home)), patch.object(
+            self.win, "confirm", return_value=False
+        ) as confirm:
+            self.win.restore_button.click()
+            self.settle(0)
+            details = confirm.call_args.args[1]
+            for expected in ["Studio", "主设备", invite["pin"][:12], "1 台手机", "浏览与下载"]:
+                self.assertIn(expected, details)
+            self.assertNotIn(phone["token"], details)
+            self.assertFalse(self.node.home.exists())
+            self.assertIs(self.win.node, self.node)
+        with patch(choose, return_value=str(original.home)), patch.object(
+            self.win, "confirm", return_value=True
+        ):
+            self.win.restore_button.click()
+            self.settle(3)
+        self.assertEqual(self.win.node.pin, invite["pin"])
+        self.assertEqual(self.win.phones.count(), 1)
+        self.assertIn(phone["id"][-6:], self.win.phones.currentItem().text())
+        self.assertEqual(self.win.client_details.text(), "浏览与下载")
+        self.assertFalse(self.node.home.exists())
+
+    def test_failed_original_selection_never_initializes_that_folder(self):
+        empty = self.node.home.parent / "empty"
+        empty.mkdir(mode=0o700)
+        with patch("desktop.__main__.QFileDialog.getExistingDirectory", return_value=str(empty)):
+            self.win.restore_button.click()
+            self.settle(0)
+        self.assertIn("原配置", self.win.notice.text())
+        self.assertFalse(any(empty.iterdir()))
+        self.win.connect_button.click()
+        self.settle(1)
+        self.assertEqual(self.win.node.home, self.node.home)
+        self.assertFalse(any(empty.iterdir()))
+
     def test_scan_pair_and_revoke_from_ui(self):
         self.assertFalse(self.win.shell.isChecked() or self.win.screen.isChecked())
         self.win.connect_button.click()

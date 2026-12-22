@@ -49,6 +49,7 @@ def check_resume(client, node, enabled):
         mode="assisted",
         ref=session["ref"],
         project=session["project"],
+        sessionUpdated=session["updated"],
     )
     # Exercise the embedded planner and approval boundary without launching an agent.
     with patch("device.interactive.resume", side_effect=AssertionError("unexpected execution")) as agent:
@@ -182,6 +183,7 @@ def verify(terminal=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from desktop.__main__ import DesktopNode, QApplication, Window
     from desktop.node import SetupError, capture_helper, new_settings
+    from desktop.recovery import preview_node
     from desktop.view import ROOT, invitation_image
 
     app = QApplication(["Workspace"])
@@ -251,7 +253,9 @@ def verify(terminal=False):
                     client.headers["Authorization"] = "Bearer " + phone["token"]
                     transfer = begin_transfer(client)
                 node.close()
-                node.start()
+                profile = preview_node(home)
+                require(profile.pin == invite["pin"] and len(profile.phones) == 1, "original pairing preview")
+                node.start(original=profile)
                 require(node.pin == invite["pin"], "restart")
                 with httpx.Client(
                     base_url=invite["endpoint"], verify=tls, trust_env=False, timeout=25
@@ -271,7 +275,7 @@ def verify(terminal=False):
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation, first project"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation, first project, original folder"
         + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

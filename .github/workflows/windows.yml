@@ -59,7 +59,7 @@ jobs:
       - name: Check the local node using disposable pairings and synthetic frames
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
-          desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet
+          desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet desktop.test_recovery
           device.test_session_replies
           device.test_interactive.PreviewTests
           device.test_reviews.ReviewTests.test_no_revival_or_stale_read_after_grant_changes
@@ -71,6 +71,8 @@ jobs:
           device.test_tasks.TaskTests.test_decline_only_resolves_a_waiting_job
           device.test_tasks.TaskTests.test_approval_and_decline_race_has_one_winner
           device.test_tasks.TaskTests.test_regrant_never_revives_waiting_or_queued_work
+          device.test_tasks.TaskTests.test_direct_handoff_rechecks_even_a_warm_catalog_and_preserves_retries
+          device.test_tasks.TaskTests.test_direct_handoff_requires_exact_writable_target_and_numeric_revision
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation
