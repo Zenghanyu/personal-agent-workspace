@@ -1,0 +1,434 @@
+"""Run the local Workspace pairing window with python -m desktop."""
+
+import os
+import platform
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from desktop.node import DesktopNode, SetupError, ask_for_mac_screen, capture_helper
+from desktop.view import STYLE, brand, button, card, invitation_image, stack, text
+from device.access import capabilities
+from device.config import Settings
+
+LABELS = {
+    "files": "浏览与下载",
+    "upload": "上传文件",
+    "sessions": "发现项目会话",
+    "screen": "只读观看屏幕",
+    "terminal": "交互终端",
+    "chat": "助手对话",
+    "resume": "接续工作",
+    "review": "处理授权与提问",
+    "monitor": "查看诊断",
+    "preview": "预览网页",
+    "skydive": "Skydive 协作",
+}
+
+
+def rights(grants):
+    return "、".join(LABELS.get(item, item) for item in sorted(grants)) or "仅设备状态"
+
+
+class Window(QWidget):
+    def __init__(self, node):
+        super().__init__()
+        self.node = node
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.job = self.project = None
+        self.closing = False
+        self.setWindowTitle("Workspace · 电脑端")
+        self.setObjectName("window")
+        self.setStyleSheet(STYLE)
+        self.resize(760, 574)
+        body = QVBoxLayout(self)
+        body.setContentsMargins(28, 20, 28, 18)
+        body.setSpacing(16)
+        header = stack(True)
+        mark = QLabel()
+        mark.setPixmap(brand())
+        self.setWindowIcon(QIcon(mark.pixmap()))
+        header.addWidget(mark)
+        header.addWidget(text("Workspace", "brand"))
+        header.addStretch()
+        self.paired = button("已配对的手机", self.show_clients)
+        self.paired.hide()
+        header.addWidget(self.paired)
+        self.badge = text("电脑端", "badge")
+        header.addWidget(self.badge)
+        body.addLayout(header)
+        self.pages = QStackedWidget()
+        body.addWidget(self.pages, 1)
+        self.notice = text("", "error", wrap=True)
+        body.addWidget(self.notice)
+        self.existing = node.configured
+        self.setup_page()
+        self.permissions_page()
+        self.scan_page()
+        self.clients_page()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(1000)
+        self.work = QTimer(self)
+        self.work.timeout.connect(self.finish)
+
+    def setup_page(self):
+        page, layout = card()
+        self.pages.addWidget(page)
+        layout.addWidget(text("01   /   设置电脑", "step"))
+        layout.addWidget(text("连接已有电脑" if self.existing else "把这台电脑带到 iPhone", "title"))
+        layout.addWidget(text("请先让电脑和 iPhone 登录并连接同一个 Tailscale 网络。"))
+        if self.existing:
+            layout.addSpacing(18)
+            layout.addWidget(text("已找到本机配置", "section"))
+            layout.addWidget(
+                text("沿用原有身份、权限和配对。服务已经运行时会直接连接，否则将在本机启动。", wrap=True)
+            )
+        else:
+            fields = stack(True, 16)
+            for label, control, weight in (("设备名称", QLineEdit(), 3), ("设备角色", QComboBox(), 2)):
+                column = stack(gap=6)
+                column.addWidget(text(label, "section"))
+                column.addWidget(control)
+                fields.addLayout(column, weight)
+                if isinstance(control, QLineEdit):
+                    self.name = control
+                    control.setMaxLength(80)
+                    control.setText(platform.node()[:80])
+                    control.setPlaceholderText("例如 工作电脑")
+                else:
+                    self.role = control
+                    control.addItem("主设备", "primary")
+                    control.addItem("副设备", "secondary")
+            layout.addLayout(fields)
+            row = stack(True)
+            self.project_button = button("选择项目", self.pick_project)
+            row.addWidget(self.project_button)
+            self.project_name = text("可选。仅发现所选目录下的 Agent 会话。")
+            row.addWidget(self.project_name, 1)
+            layout.addLayout(row)
+            layout.addWidget(text("本机可用功能", "section"))
+            self.shell = QCheckBox("允许配对时选择交互终端")
+            self.screen = QCheckBox("允许配对时选择只读屏幕")
+            if "terminal" not in capabilities(Settings(terminal=True)):
+                self.shell.setEnabled(False)
+                self.shell.setText("终端组件未就绪")
+            if not capture_helper():
+                self.screen.setEnabled(False)
+                self.screen.setText("屏幕组件未安装")
+            layout.addWidget(self.shell)
+            layout.addWidget(self.screen)
+            layout.addWidget(text("文件收发默认可选。在下一步为这台手机单独授权。"))
+        layout.addStretch()
+        self.connect_button = button(
+            "连接服务" if self.existing else "启动并选择权限", self.start, "primary"
+        )
+        layout.addWidget(self.connect_button)
+
+    def pick_project(self):
+        if self.project:
+            self.project = None
+            self.project_button.setText("选择项目")
+            self.project_name.setText("可选。仅发现所选目录下的 Agent 会话。")
+            return
+        value = QFileDialog.getExistingDirectory(self, "选择一个项目目录")
+        if value:
+            self.project = Path(value)
+            self.project_button.setText("移除项目")
+            self.project_name.setText(
+                self.project_name.fontMetrics().elidedText(
+                    str(self.project), Qt.TextElideMode.ElideMiddle, 430
+                )
+            )
+
+    def permissions_page(self):
+        page, layout = card()
+        self.pages.addWidget(page)
+        self.summary = text("", "step")
+        layout.addWidget(self.summary)
+        layout.addWidget(text("允许这台手机做什么？", "title"))
+        layout.addWidget(text("仅对新配对生效。不勾选时，手机只能查看设备状态。"))
+        self.options = {}
+        self.notes = {}
+        for key, note in {
+            "files": "可读取交付目录中的普通文件",
+            "upload": "可向交付目录添加文件，需要同时允许下载",
+            "sessions": "可查看已登记项目里的 Agent 会话和状态",
+            "screen": "可看到所选显示器上的全部内容",
+            "terminal": "可用当前系统账号执行任意命令，包括删除文件",
+        }.items():
+            option = QCheckBox(LABELS[key])
+            self.options[key] = option
+            self.notes[key] = text(note, wrap=True)
+            row = stack(True, 16)
+            option.setMinimumWidth(168)
+            row.addWidget(option)
+            row.addWidget(self.notes[key], 1)
+            layout.addLayout(row)
+        self.options["files"].toggled.connect(self.toggle_upload)
+        self.details = text("", wrap=True)
+        layout.addWidget(self.details)
+        layout.addStretch()
+        row = stack(True)
+        self.open_folder = button("打开交付目录", self.reveal)
+        row.addWidget(self.open_folder)
+        self.request = button("确认录屏权限", self.request_capture)
+        row.addWidget(self.request)
+        row.addStretch()
+        self.make = button("生成配对码", self.issue, "primary")
+        row.addWidget(self.make)
+        layout.addLayout(row)
+
+    def scan_page(self):
+        page, layout = card()
+        self.pages.addWidget(page)
+        middle = stack(True, 20)
+        self.qr = text()
+        self.qr.setFixedSize(320, 320)
+        self.qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        middle.addWidget(self.qr)
+        side = stack(gap=16)
+        side.addStretch()
+        side.addWidget(text("03   /   iPhone 配对", "step"))
+        side.addWidget(text("用 iPhone 扫码", "title"))
+        side.addWidget(text("在 Workspace 里点「添加设备」，扫描左侧二维码并核对权限。", "muted", True))
+        self.granted = text("", "section", True)
+        side.addWidget(self.granted)
+        self.countdown = text("", "step")
+        side.addWidget(self.countdown)
+        side.addWidget(text("二维码仅可使用一次。请勿截图或转发。", wrap=True))
+        side.addStretch()
+        middle.addLayout(side, 1)
+        layout.addLayout(middle, 1)
+        self.cancel = button("取消配对码并返回", self.dismiss)
+        layout.addWidget(self.cancel)
+
+    def clients_page(self):
+        page, layout = card()
+        self.pages.addWidget(page)
+        self.result = text("已配对的手机", "title")
+        layout.addWidget(self.result)
+        self.phones = QListWidget()
+        layout.addWidget(self.phones, 1)
+        self.phones.currentRowChanged.connect(self.selection)
+        self.client_details = text("", wrap=True)
+        layout.addWidget(self.client_details)
+        row = stack(True)
+        self.revoke = button("撤销所选手机", self.forget, "danger")
+        row.addWidget(self.revoke)
+        row.addWidget(button("刷新列表", self.show_clients))
+        row.addStretch()
+        self.back = button("返回权限选择", self.permissions, "primary")
+        row.addWidget(self.back)
+        layout.addLayout(row)
+
+    def run(self, task, callback):
+        if self.job or self.closing:
+            return
+        self.notice.setText("")
+        self.setEnabled(False)
+        self.badge.setText("正在处理…")
+        self.job = self.pool.submit(task)
+        self.callback = callback
+        self.work.start(50)
+
+    def finish(self):
+        if not self.job.done():
+            return
+        self.work.stop()
+        job, self.job = self.job, None
+        self.setEnabled(True)
+        self.badge.setText("已连接" if self.node.store else "电脑端")
+        try:
+            self.callback(job.result())
+        except Exception as exc:
+            self.notice.setText(
+                str(exc) if isinstance(exc, SetupError) else "操作未完成，请检查本机服务和配置后重试。"
+            )
+
+    def start(self):
+        options = (
+            {}
+            if self.existing
+            else dict(
+                name=self.name.text(),
+                role=self.role.currentData(),
+                project=self.project,
+                screen=self.screen.isChecked(),
+                terminal=self.shell.isChecked(),
+            )
+        )
+        self.run(lambda: self.node.start(**options), self.permissions)
+
+    def permissions(self, *_):
+        self.pages.setCurrentIndex(1)
+        self.paired.show()
+        node = self.node
+        role = {"primary": "主设备", "secondary": "副设备", "host": "智能体主机"}[node.settings.role]
+        self.summary.setText(
+            self.summary.fontMetrics().elidedText(
+                f"02   /   {role}   ·   {node.settings.name}", Qt.TextElideMode.ElideRight, 550
+            )
+        )
+        allowed = node.available()
+        for key, option in self.options.items():
+            option.setChecked(False)
+            option.setVisible(key in allowed)
+            self.notes[key].setVisible(key in allowed)
+        self.toggle_upload(False)
+        self.open_folder.setVisible("files" in allowed)
+        self.request.setVisible(
+            sys.platform == "darwin"
+            and "screen" in allowed
+            and node.settings.capture == capture_helper()
+        )
+        hint = (
+            "请保持窗口开启。退出会停止本次启动的服务。"
+            if node.owned
+            else "本机服务已在运行。退出窗口不会停止该服务。"
+        )
+        self.details.setText(hint)
+        self.notice.setText("")
+
+    def toggle_upload(self, enabled):
+        if not enabled:
+            self.options["upload"].setChecked(False)
+        self.options["upload"].setEnabled(enabled)
+
+    def request_capture(self):
+        self.run(
+            lambda: ask_for_mac_screen(self.node.settings),
+            lambda _: self.details.setText("已确认本机屏幕录制权限。"),
+        )
+
+    def reveal(self):
+        if "files" not in self.node.available() or not QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.node.settings.directory))
+        ):
+            self.notice.setText("无法打开交付目录，请核对本机目录权限。")
+
+    def confirm(self, title, details):
+        box = QMessageBox(self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowTitle("Workspace")
+        box.setText(title)
+        box.setInformativeText(details)
+        accept = box.addButton("确认", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() == accept
+
+    def issue(self):
+        grants = {key for key, control in self.options.items() if control.isChecked()}
+        warnings = []
+        if "terminal" in grants:
+            warnings.append("终端允许手机以当前系统账号执行任意命令，包括修改和删除文件。")
+        if "screen" in grants:
+            warnings.append("手机能看到所选显示器上的全部内容。")
+        if warnings and not self.confirm("确认授予敏感权限？", "\n".join(warnings)):
+            return
+        self.run(lambda: self.node.invite(grants), self.show_invite)
+
+    def show_invite(self, invite):
+        self.qr.setPixmap(invitation_image(invite))
+        self.granted.setText(rights(invite["grants"]))
+        self.paired.hide()
+        self.pages.setCurrentIndex(2)
+        self.tick()
+
+    def tick(self):
+        if self.pages.currentIndex() != 2 or self.job or self.closing:
+            return
+        try:
+            seconds = self.node.remaining()
+        except Exception:
+            self.qr.clear()
+            self.notice.setText("配对状态暂不可用。请取消配对码后重试。")
+            return
+        if seconds:
+            self.countdown.setText(f"剩余 {seconds // 60:02d}:{seconds % 60:02d}")
+        else:
+            self.qr.clear()
+            if self.node.expired:
+                self.permissions()
+                self.notice.setText("配对码已过期。请核对权限后重新生成。")
+            else:
+                self.show_clients()
+
+    def dismiss(self):
+        self.qr.clear()
+        self.run(self.node.cancel, self.permissions)
+
+    def show_clients(self):
+        self.run(self.node.store.clients, self.list_clients)
+
+    def list_clients(self, clients):
+        self.pages.setCurrentIndex(3)
+        self.paired.hide()
+        self.clients = clients
+        self.phones.clear()
+        for record in clients:
+            name = "".join(c for c in record["name"] if c.isprintable()).strip() or "iPhone"
+            self.phones.addItem(f"{name}     ·     {record['id'][-6:]}")
+        self.phones.setCurrentRow(0 if clients else -1)
+        self.selection(self.phones.currentRow())
+
+    def selection(self, row):
+        self.revoke.setEnabled(row >= 0)
+        self.client_details.setText(
+            rights(self.clients[row]["grants"]) if row >= 0 else "暂无已配对的手机。"
+        )
+
+    def forget(self):
+        row = self.phones.currentRow()
+        if row < 0 or not self.confirm(
+            "撤销这台手机的访问权限？", self.phones.currentItem().text() + "\n恢复访问需要重新扫码。"
+        ):
+            return
+        key = self.clients[row]["id"]
+        self.run(lambda: self.node.store.revoke(key), lambda _: self.show_clients())
+
+    def shutdown(self):
+        if self.closing:
+            return
+        self.closing = True
+        self.timer.stop()
+        self.work.stop()
+        self.qr.clear()
+        self.pool.shutdown(wait=True)
+        self.node.close()
+
+    def closeEvent(self, event):
+        self.shutdown()
+        event.accept()
+
+
+def main():
+    os.umask(0o077)
+    app = QApplication(sys.argv[:1])
+    app.setApplicationName("Workspace")
+    window = Window(DesktopNode(Path.home() / ".paw"))
+    app.aboutToQuit.connect(window.shutdown)
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

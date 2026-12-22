@@ -119,6 +119,7 @@ class DesktopNode:
         self.home = Path(home).absolute()
         self.settings = self.store = self.server = self.thread = None
         self.pin = self.pending = None
+        self.expired = False
 
     @property
     def configured(self):
@@ -222,6 +223,7 @@ class DesktopNode:
         verify_service(self.settings, self.home, self.pin)
         data = self.store.invite(self.settings, grants)
         self.pending = digest(data["code"])
+        self.expired = False
         if data["pin"] != self.pin:
             self.cancel()
             raise SetupError("节点身份已改变，未生成配对码。")
@@ -234,6 +236,7 @@ class DesktopNode:
             row = db.execute("SELECT expires FROM invites WHERE hash=?", (self.pending,)).fetchone()
         seconds = max(0, row["expires"] - int(time.time())) if row else 0
         if not seconds:
+            self.expired = row is not None
             self.cancel()
         return seconds
 

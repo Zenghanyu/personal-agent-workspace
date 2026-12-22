@@ -37,11 +37,11 @@ jobs:
       - name: Install node dependencies
         run: >-
           python -m pip install --only-binary=:all:
-          -r device/requirements.txt -r device/windows-screen-requirements.txt
+          -r desktop/test-requirements.txt
       - name: Check the local node using disposable pairings and synthetic frames
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
-          desktop.test_node
+          desktop.test_node desktop.test_window
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation
