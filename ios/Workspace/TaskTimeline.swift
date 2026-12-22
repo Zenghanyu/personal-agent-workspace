@@ -45,7 +45,6 @@ extension WorkItem {
 struct TaskTimeline: View {
     let item: WorkItem
     let device: String
-    let cancel: () -> Void
     @State private var expanded: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var open: Bool { expanded ?? (item.active && item.state != "waiting") }
@@ -81,7 +80,6 @@ struct TaskTimeline: View {
                 .accessibilityIdentifier("taskTimeline")
                 .accessibilityValue(open ? "已展开" : "已收起")
                 Spacer()
-                if working { StopReplyButton(action: cancel) }
             }
             if open {
                 let steps = item.timeline(on: device)

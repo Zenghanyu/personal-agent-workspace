@@ -55,7 +55,8 @@ struct DirectChat: View {
     @AppStorage("thread") private var thread = ""
     @State private var messages: [Message] = []
     @State private var draft = ""
-    @State private var busy = false
+    @State private var generation: Task<Void, Never>?
+    private var busy: Bool { generation != nil }
     @State private var failure: String?
     @FocusState private var composing: Bool
     @State private var settings = false
@@ -102,9 +103,12 @@ struct DirectChat: View {
                     TextField("给助手发消息", text: $draft, axis: .vertical)
                         .focused($composing).accessibilityIdentifier("directPrompt")
                         .lineLimit(1...6).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
-                    Button { Task { await send() } } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.largeTitle)
-                    }.accessibilityLabel("发送").disabled(busy || address.isEmpty || prompt.isEmpty)
+                    let current = generation
+                    ComposerAction(stopping: current != nil,
+                                   enabled: current != nil || (!address.isEmpty && !prompt.isEmpty)) {
+                        if let current { current.cancel() }
+                        else { send() }
+                    }
                 }.padding().background(.regularMaterial)
             }
             .navigationTitle("直连 OpenClaw")
@@ -116,7 +120,7 @@ struct DirectChat: View {
                                 isPresented: Binding(get: { repeatingPrompt != nil },
                                                      set: { if !$0 { repeatingPrompt = nil } }),
                                 titleVisibility: .visible, presenting: repeatingPrompt) { source in
-                Button("重新生成") { Task { await send(again: source) } }
+                Button("重新生成") { send(again: source) }
                 Button("取消", role: .cancel) {}
             } message: { _ in Text("网关可能再次调用工具，原回复会保留。") }
             .sheet(isPresented: $settings) {
@@ -138,21 +142,25 @@ struct DirectChat: View {
         draft = ""
     }
 
-    @MainActor private func send(again original: String? = nil) async {
+    @MainActor private func send(again original: String? = nil) {
         let text = original ?? prompt
         guard !busy, !text.isEmpty else { return }
         composing = false
-        busy = true
-        defer { busy = false }
         failure = nil
         if thread.isEmpty { thread = UUID().uuidString }
         messages.append(Message(text: text, outgoing: true))
         if original == nil { draft = "" }
-        do {
-            let reply = try await Gateway(address).send(text, thread: thread)
-            messages.append(Message(text: reply, outgoing: false, sourcePrompt: text))
-        } catch {
-            failure = error.localizedDescription + "。请先核对任务状态再重试。"
+        generation = Task {
+            defer { generation = nil }
+            do {
+                try Task.checkCancellation()
+                let reply = try await Gateway(address).send(text, thread: thread)
+                try Task.checkCancellation()
+                messages.append(Message(text: reply, outgoing: false, sourcePrompt: text))
+            } catch {
+                failure = Task.isCancelled ? "已停止接收回复。远端任务状态请在网关核对。"
+                    : error.localizedDescription + "。请先核对任务状态再重试。"
+            }
         }
     }
 }

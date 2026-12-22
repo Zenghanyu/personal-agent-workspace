@@ -8,6 +8,7 @@
 
 - 任务运行时可以展开或收起进度。时间线使用服务端记录的时间、公开计划和工具类别。步骤最多保留 24 条，授权内容和回答不会写入步骤。旧节点仍能显示收到请求和开始处理的时间。
 - 智能体主机使用 OpenClaw 的流式聊天接口。复杂问题可以带一段供用户阅读的处理思路，和答案一起生成。普通对话或指定格式的回答可以省略这段说明。服务只读取公开回复字段，忽略模型的内部推理字段。收到完整结束事件后才标为已完成。
+- 排队或生成时，输入框右侧的发送箭头会原位变成停止方块。点它可取消当前任务，草稿会保留。直连网关时，方块只停止接收回复，远端任务状态需要在网关核对。
 - 回答下方的复制按钮只复制答案。重新生成会将原始问题作为新请求发回原设备的同一会话，使用该会话目前的上下文。旧回答保留，输入框中的文字不会被发送。重复提交网络失败的请求沿用原任务 ID。
 - 重新生成电脑上的接续任务会先进入待确认状态。直连网关可能调用工具，发送前也会单独确认。
 
@@ -29,4 +30,4 @@ xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace -destination "plat
 xcodebuild -project ios/Workspace.xcodeproj -scheme WorkspaceUI -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test -only-testing:WorkspaceUITests/ReplyUITests
 ```
 
-测试服务只监听回环地址，使用临时配对和固定响应。运行一次对话测试应收到两次请求，包括第一次生成和双击重新生成。测试结束后按 Control-C 停止服务，临时节点随之清除。
+测试服务只监听回环地址，使用临时配对和固定响应。运行一次对话测试应收到三次请求，包括首次生成、双击重新生成和最后一次主动停止的生成。测试结束后按 Control-C 停止服务，临时节点随之清除。

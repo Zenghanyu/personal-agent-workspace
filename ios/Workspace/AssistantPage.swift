@@ -39,6 +39,11 @@ struct AssistantPage: View {
     private var session: LocatedSession? { fleet.sessions.first { $0.id == conversation.ref } }
     private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var running: Bool { messages.last?.active == true }
+    private var stoppable: WorkItem? {
+        guard let last = messages.last, last.thread == conversation.thread,
+              last.state == "running" || last.state == "queued" else { return nil }
+        return last
+    }
 
     var body: some View {
         NavigationStack {
@@ -260,11 +265,15 @@ struct AssistantPage: View {
                 TextField(session == nil ? "给 \(assistantName) 发消息" : "继续这个会话", text: $draft, axis: .vertical)
                     .focused($composing).lineLimit(1...6).padding(.vertical, 9)
                     .accessibilityIdentifier("prompt")
-                Button { Task { await send() } } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 36))
+                let active = stoppable
+                let canSend = !prompt.isEmpty && !running && pending == nil && prompt.count <= 16000
+                ComposerAction(stopping: active != nil, enabled: !busy && (active != nil || canSend)) {
+                    if let active {
+                        Task { await update(active, approve: false) }
+                    } else {
+                        Task { await send() }
+                    }
                 }
-                .accessibilityLabel("发送")
-                .disabled(busy || prompt.isEmpty || running || pending != nil || prompt.count > 16000)
             }.padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 7)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
         }.padding(.horizontal, 16).padding(.vertical, 10)
@@ -352,14 +361,22 @@ struct AssistantPage: View {
     }
 
     @MainActor private func update(_ item: WorkItem, approve: Bool) async {
-        guard let target, !busy else { return }
+        let context = conversation
+        guard let target, target.id == context.deviceID, item.thread == context.thread,
+              messages.last?.id == item.id, running, !busy else { return }
         busy = true
         defer { busy = false }
         do {
             let updated = try await Node(target).update(item.id, approve: approve)
+            guard updated.id == item.id, updated.thread == context.thread else { throw NodeError.reply }
             fleet.record(updated, on: target)
+            guard context == conversation, messages.last?.id == item.id else { return }
+            messages[messages.count - 1] = updated
+            failure = nil
             revision += 1
-        } catch { failure = WorkFailure.describe(error) }
+        } catch {
+            if context == conversation { failure = WorkFailure.describe(error) }
+        }
     }
 }
 
@@ -393,7 +410,7 @@ struct MessagePair: View {
         VStack(alignment: .leading, spacing: 12) {
             PromptBubble(text: item.prompt)
             VStack(alignment: .leading, spacing: 4) {
-                TaskTimeline(item: item, device: device) { update(false) }
+                TaskTimeline(item: item, device: device)
                 if let reply = item.result, !reply.isEmpty {
                     Text(verbatim: reply).textSelection(.enabled).lineSpacing(4)
                         .accessibilityIdentifier("replyText")

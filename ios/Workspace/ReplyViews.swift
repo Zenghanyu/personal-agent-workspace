@@ -54,16 +54,33 @@ struct ThinkingLine: View {
     }
 }
 
-struct StopReplyButton: View {
+/// One fixed tap target. A draft can never replace the stop action during generation.
+struct ComposerAction: View {
+    let stopping: Bool
+    let enabled: Bool
     let action: () -> Void
+
     var body: some View {
-        Button(role: .destructive, action: action) {
-            Image(systemName: "stop.fill").font(.caption2)
-                .foregroundStyle(.primary)
-                .frame(width: 30, height: 30)
-                .background(.quaternary, in: Circle())
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("取消任务")
+        Button(action: action) {
+            ZStack {
+                if stopping {
+                    Circle().fill(Color(.systemGray4))
+                    RoundedRectangle(cornerRadius: 1.8)
+                        .fill(.primary).frame(width: 12, height: 12)
+                } else {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .resizable().scaledToFit()
+                        .foregroundStyle(enabled ? Color.indigo : Color(.systemGray3))
+                }
+            }
+            .frame(width: 36, height: 36)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(stopping ? "取消任务" : "发送")
+        .accessibilityHint(stopping ? "停止当前回复，保留输入框中的草稿" : "")
     }
 }
 

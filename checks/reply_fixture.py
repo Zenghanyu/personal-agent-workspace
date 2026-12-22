@@ -42,6 +42,13 @@ class Gateway(BaseHTTPRequestHandler):
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
             self.wfile.flush()
 
+        # The stop-button check deliberately disconnects from a live stream.
+        try:
+            self.stream_answer(send)
+        except (BrokenPipeError, ConnectionResetError):
+            print("Stopped receiving the fixture response", flush=True)
+
+    def stream_answer(self, send):
         send({"choices": [{"delta": {"reasoning_content": "private-stub-must-not-render"}}]})
         for delay, fragment in [
             (0.1, "<out"),
