@@ -54,14 +54,27 @@ def finish_transfer(client, path, offer, data):
     return url
 
 
-def wait_for_marker(stream, marker):
+def wait_for_marker(stream, marker, *, settle=False):
     # Emulate the cursor-position report a real terminal sends to ConPTY.
     # A report request may straddle two WebSocket messages.
     probe = b"\x1b[6n"
     output = b""
     deadline = time.monotonic() + 15
-    while marker not in output:
-        data = stream.recv(timeout=max(0, deadline - time.monotonic()))
+    while True:
+        found = marker in output
+        if found and not settle:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Terminal did not become ready")
+        try:
+            # PSReadLine can query the cursor immediately after the visible
+            # prompt. Answer that exchange before sending the first keystroke.
+            data = stream.recv(timeout=min(0.4, remaining) if found else remaining)
+        except TimeoutError:
+            if found:
+                return
+            raise
         probe_window = output[-(len(probe) - 1) :] + data
         for _ in range(probe_window.count(probe)):
             stream.send(b"\x1b[1;1R")
@@ -74,20 +87,21 @@ def terminal_roundtrip(client, tls, manager):
     path = "/api/terminals/" + response.json()["id"]
     try:
         headers = {"Authorization": client.headers["Authorization"]}
-        url = str(client.base_url).rstrip("/").replace("https:", "wss:") + path + "/stream"
+        url = (
+            str(client.base_url).rstrip("/").replace("https:", "wss:")
+            + path
+            + "/stream?cols=140&rows=28"
+        )
         with connect(url, ssl=tls, additional_headers=headers, proxy=None, open_timeout=15) as stream:
-            # Split the marker so an echoed command alone never passes the check.
-            command = (
-                b"Write-Output ('PAW_' + 'CHECK_OK')\r"
-                if os.name == "nt"
-                else b"printf 'PAW_%s\\n' CHECK_OK\r"
-            )
+            # Never put the expected answer in the input. Echo alone cannot pass.
             if os.name == "nt":
-                wait_for_marker(stream, b"PS ")
+                wait_for_marker(stream, b">", settle=True)
+                command, answer = b"12345*6789\r", str(12345 * 6789).encode()
             else:
                 stream.recv(timeout=15)
+                command, answer = b"printf 'PAW_%s\\n' CHECK_OK\r", b"PAW_CHECK_OK"
             stream.send(command)
-            wait_for_marker(stream, b"PAW_CHECK_OK")
+            wait_for_marker(stream, answer)
     except Exception:
         statuses = client.get("/api/terminals").raise_for_status().json()
         alive = any(row["id"] == response.json()["id"] and row["alive"] for row in statuses)
@@ -100,6 +114,14 @@ def terminal_roundtrip(client, tls, manager):
                 shell.proc.returncode,
                 "output length:",
                 len(shell.log.text),
+                "prompts:",
+                shell.log.text.count("PS "),
+                "input seen:",
+                "12345" in shell.log.text,
+                "answer seen:",
+                str(12345 * 6789) in shell.log.text,
+                "error marker:",
+                "error" in shell.log.text.lower(),
                 flush=True,
             )
         raise

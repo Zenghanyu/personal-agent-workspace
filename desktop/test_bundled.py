@@ -27,6 +27,15 @@ class EntryTests(unittest.TestCase):
         wait_for_marker(stream, b"PS ")
         stream.send.assert_called_once_with(b"\x1b[1;1R")
 
+    def test_cursor_query_after_prompt_is_answered_before_command(self):
+        stream = Mock()
+        stream.recv.side_effect = [b"PS X:>", b"\x1b[6", b"n", TimeoutError()]
+        wait_for_marker(stream, b">", settle=True)
+        stream.send.assert_called_once_with(b"\x1b[1;1R")
+        stream.recv.side_effect = [b"12345*6789\r\n", TimeoutError()]
+        with self.assertRaises(TimeoutError):
+            wait_for_marker(stream, str(12345 * 6789).encode())
+
     def test_known_child_commands_only(self):
         root = Path(tempfile.gettempdir()).resolve() / "Workspace QA"
         script = root / "device"
