@@ -25,7 +25,7 @@ py -3.13 -m venv .venv
 
 保留此窗口。再打开一个位于同一目录的终端执行邀请命令。
 
-下面两种邀请只选一种。建议先用只读观看。
+下面的配对命令只选一种。建议先用只读观看。
 
 ```powershell
 .\.venv\Scripts\python.exe -m device invite --grants screen
@@ -37,7 +37,19 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m device invite --grants screen,terminal
 ```
 
+也可以只允许文件收发。要和上面的能力一起使用，请在同一条命令的权限列表里加上 `files,upload`。
+
+```powershell
+.\.venv\Scripts\python.exe -m device invite --grants files,upload
+```
+
 在 iPhone 上点「添加设备」，用 5 分钟内有效的一次性二维码配对，确认电脑名称和权限。每次观看都需在电脑端确认，最长 10 分钟。手机断开后 Windows 终端保留，结束会话或关闭服务会终止。
+
+## 文件收发
+
+在资源管理器地址栏输入 `%USERPROFILE%\.paw\deliveries`，把测试文件 `a.txt` 放进去。用 iPhone 在「工作台 → 成果文件」下载并核对内容，再从手机上传另一份 `b.txt`，回电脑打开核对。只需要从电脑下载时，可单独授予 `files`。
+
+请使用本机 NTFS 上的私有目录，只放要分享的普通文件。避开共享目录、隐藏文件、链接与子目录。同名但内容不同的文件不会被覆盖。已经配对的手机不会自动获得新增权限。
 
 ## 核对与排错
 
