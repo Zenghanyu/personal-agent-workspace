@@ -115,6 +115,45 @@ struct Conversation: Codable, Hashable {
     }
 }
 
+// Used only for the two read-only conversation GETs. Retrying a write requires the user's intent.
+@MainActor
+enum ConversationRead {
+    static func retryable(_ error: Error) -> Bool {
+        switch error {
+        case NodeError.offline: true
+        case NodeError.response(let code, _): [408, 502, 503, 504].contains(code)
+        default: false
+        }
+    }
+
+    static func recover<Value: Sendable>(
+        current: () -> Bool,
+        reconnecting: (Bool) -> Void,
+        pause: (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        read: () async throws -> Value
+    ) async throws -> Value {
+        var delay = 1
+        while current() {
+            try Task.checkCancellation()
+            do {
+                let value = try await read()
+                try Task.checkCancellation()
+                guard current() else { throw CancellationError() }
+                if delay > 1 { reconnecting(false) }
+                return value
+            } catch {
+                try Task.checkCancellation()
+                guard current() else { throw CancellationError() }
+                guard retryable(error) else { throw error }
+                if delay == 1 { reconnecting(true) }
+                try await pause(delay)
+                delay = min(15, delay * 2)
+            }
+        }
+        throw CancellationError()
+    }
+}
+
 struct PendingTurn {
     let submission: Submission
     let client: String

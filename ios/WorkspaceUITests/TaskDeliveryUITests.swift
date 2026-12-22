@@ -53,7 +53,7 @@ final class TaskDeliveryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["文件已校验"].waitForExistence(timeout: 8))
     }
 
-    @MainActor func testResumeAndOpenTaskOutput() throws {
+    @MainActor private func launchReport(_ request: String) throws -> XCUIApplication {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Output QA" else {
             throw XCTSkip("Only run with the disposable output fixture")
         }
@@ -70,8 +70,51 @@ final class TaskDeliveryUITests: XCTestCase {
         let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.typeText("Continue OMP QA stream report")
+        field.typeText(request)
         app.buttons["发送"].tap()
+        return app
+    }
+
+    @MainActor func testInterruptedStatusAndHistoryReads() throws {
+        let app = try launchReport("Continue OMP QA slow interrupted report")
+        let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        XCTAssertTrue(app.buttons["取消任务"].waitForExistence(timeout: 5))
+        let reconnecting = app.descendants(matching: .any).matching(identifier: "conversationReconnecting").firstMatch
+        XCTAssertTrue(reconnecting.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("next draft")
+        let card = app.buttons["taskDelivery"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 16))
+        XCTAssertEqual(field.value as? String, "next draft")
+        XCTAssertFalse(reconnecting.exists)
+        XCTAssertFalse(app.buttons["取消任务"].exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "taskDelivery").count, 1)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout: 13))
+        XCTAssertFalse(reconnecting.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "taskDelivery").count, 1)
+        XCTAssertEqual(app.staticTexts["replyText"].firstMatch.label, "result")
+    }
+
+    @MainActor func testForegroundAfterInterruptedStatus() async throws {
+        let app = try launchReport("Continue OMP QA slow interrupted report")
+        let reconnecting = app.descendants(matching: .any).matching(identifier: "conversationReconnecting").firstMatch
+        XCTAssertTrue(reconnecting.waitForExistence(timeout: 6))
+        XCUIDevice.shared.press(.home)
+        // The fixture takes eight seconds to finish. Keep the app in the background until then.
+        try await Task.sleep(for: .seconds(9))
+        XCTAssertTrue(app.state == .runningBackground || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.buttons["taskDelivery"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(app.buttons.matching(identifier: "taskDelivery").count, 1)
+        XCTAssertFalse(reconnecting.exists)
+        XCTAssertFalse(app.buttons["取消任务"].exists)
+        XCTAssertEqual(app.staticTexts["replyText"].firstMatch.label, "result")
+    }
+
+    @MainActor func testResumeAndOpenTaskOutput() throws {
+        let app = try launchReport("Continue OMP QA stream report")
         let file = app.buttons["taskDelivery"].firstMatch
         let preview = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
                                                            "replyText", "正在生成报告")).firstMatch

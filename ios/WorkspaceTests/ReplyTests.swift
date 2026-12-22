@@ -2,6 +2,79 @@ import XCTest
 @testable import Workspace
 
 final class ReplyTests: XCTestCase {
+    @MainActor func testConversationReadRecoveryAndDelayLimit() async throws {
+        var delays = [Int]()
+        var notice = [Bool]()
+        var reads = 0
+        let value = try await ConversationRead.recover(
+            current: { true }, reconnecting: { notice.append($0) }, pause: { delays.append($0) }
+        ) {
+            reads += 1
+            if reads == 1 { throw NodeError.offline }
+            if reads < 8 { throw NodeError.response(503, "busy") }
+            return "final"
+        }
+        XCTAssertEqual(value, "final")
+        XCTAssertEqual(reads, 8)
+        XCTAssertEqual(delays, [1, 2, 4, 8, 15, 15, 15])
+        XCTAssertEqual(notice, [true, false])
+    }
+
+    @MainActor func testConversationReadStopsOnAccessAndProtocolErrors() async {
+        for code in [408, 502, 503, 504] {
+            XCTAssertTrue(ConversationRead.retryable(NodeError.response(code, "")))
+        }
+        let errors: [Error] = [NodeError.identity, NodeError.forbidden, NodeError.unauthorized,
+                               NodeError.grantsChanged, NodeError.reply, CancellationError(),
+                               NodeError.response(404, "task_not_found"), NodeError.response(429, "")]
+        for error in errors {
+            var reads = 0
+            do {
+                let _: Int = try await ConversationRead.recover(
+                    current: { true }, reconnecting: { _ in XCTFail("Not a reconnectable error") },
+                    pause: { _ in throw CancellationError() }
+                ) {
+                    reads += 1
+                    throw error
+                }
+                XCTFail("Expected the original error")
+            } catch {}
+            XCTAssertEqual(reads, 1)
+        }
+    }
+
+    @MainActor func testOldConversationCannotRetryOrPublishLateReply() async throws {
+        for duringPause in [false, true] {
+            var current = true
+            var reads = 0
+            do {
+                _ = try await ConversationRead.recover(
+                    current: { current }, reconnecting: { _ in }, pause: { _ in current = false }
+                ) {
+                    reads += 1
+                    if duringPause { throw NodeError.offline }
+                    current = false
+                    return "late reply"
+                }
+                XCTFail("Published a reply after the conversation changed")
+            } catch is CancellationError {}
+            XCTAssertEqual(reads, 1)
+        }
+    }
+
+    @MainActor func testCancelledConversationIgnoresInFlightResult() async throws {
+        let task = Task {
+            try await ConversationRead.recover(current: { true }, reconnecting: { _ in XCTFail() }) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return "late reply"
+            }
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Published a reply after cancellation")
+        } catch is CancellationError {}
+    }
+
     func testAssistantName() {
         XCTAssertEqual(AssistantIdentity.original, "Link")
         XCTAssertEqual(AssistantIdentity.validName("  小林 ✨  "), "小林 ✨")

@@ -57,6 +57,10 @@ python -m device invite --grants files
 
 界面测试在任务完成前检查「正在生成报告」和停止键，确认模拟工具的内部推理没有出现。任务完成后再检查成品卡片、文件内容和重启后的可用性。预览文字不会被当作文件交付成功的凭据。
 
+同一环境下的 `testInterruptedStatusAndHistoryReads` 使用专用测试提示词。回环服务先让两次任务进度查询返回 503，任务生成完毕并重启 App 后，再让两次对话历史查询返回 503。测试会检查重连提示、输入框草稿和唯一的成品卡片。无需关闭 Wi-Fi 或调整 VPN。
+
+`testForegroundAfterInterruptedStatus` 在重连提示出现时将 App 切到后台，等测试节点完成任务后回到前台。历史查询恢复后，应当只看到一份成品和最终答复，重连提示和停止键都应消失。
+
 模拟器联调在一次性测试节点内放置内容相同、大小超过 1 MiB 的 `Workspace-sample.txt` 和 `Workspace-copy.txt`，将只含 `files` 权限的单次邀请写入 App 缓存下的 `WorkspaceFilesTest.json`，运行 `DeliveryTests`。测试会在第一段后中断，再次下载并校验续传位置、去重和损坏文件处理。
 
 转发测试需要另两份邀请码。源节点使用 `WorkspaceForwardSource.json`，只授予 `files`。另一台一次性目标节点使用 `WorkspaceForwardTarget.json`，授予 `files,upload`。测试读取样本、断开来源、暂停上传、重新连接后完成上传、重新下载比对内容，再核对同名重试只返回一次。测试在目标目录留下随机命名的样本，使用专门的测试目录。

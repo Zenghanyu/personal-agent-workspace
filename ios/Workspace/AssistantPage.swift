@@ -15,6 +15,7 @@ private struct WorkspaceMark: View {
 
 struct AssistantPage: View {
     @EnvironmentObject private var fleet: Fleet
+    @Environment(\.scenePhase) private var phase
     @State private var draft = ""
     @State private var openSettings = false
     @State private var searching = false
@@ -25,6 +26,8 @@ struct AssistantPage: View {
     @State private var waitReview: PlanLaunch?
     @State private var busy = false
     @State private var failure: String?
+    @State private var reconnecting = false
+    @State private var readFailure: String?
     @State private var messages: [WorkItem] = []
     @State private var pending: PendingTurn?
     @State private var askNext = false
@@ -46,6 +49,14 @@ struct AssistantPage: View {
         fleet.sessions.first { $0.device.id == conversation.deviceID && $0.id == conversation.ref }
     }
     private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private struct Observation: Equatable {
+        let thread: Conversation
+        let revision: Int
+        let active: Bool
+    }
+    private var observation: Observation {
+        Observation(thread: conversation, revision: revision, active: fleet.selection == 0 && phase == .active)
+    }
     private var running: Bool { messages.last?.active == true }
     private var stoppable: WorkItem? {
         guard let last = messages.last, last.thread == conversation.thread,
@@ -110,16 +121,21 @@ struct AssistantPage: View {
                     }
                 }
             }
-            .task(id: "\(conversation.thread)-\(revision)-\(fleet.selection)") {
-                guard fleet.selection == 0 else { return }
-                await load(conversation)
+            .task(id: observation) {
+                guard observation.active, !Task.isCancelled else { return }
+                await load(observation)
             }
             .onChange(of: fleet.conversation) { old, new in
                 waitOffer = nil
-                if old.thread != new.thread {
+                readFailure = nil
+                reconnecting = false
+                if old.thread != new.thread || old.deviceID != nil && old.deviceID != new.deviceID {
                     messages = []
                     askNext = false
-                    if pending?.submission.thread != new.thread { pending = nil }
+                    if let pending, pending.submission.thread != new.thread ||
+                        !fleet.devices.contains(where: { $0.id == new.deviceID && $0.client == pending.client }) {
+                        self.pending = nil
+                    }
                 }
                 failure = nil
             }
@@ -184,7 +200,7 @@ struct AssistantPage: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    if messages.isEmpty && pending == nil && !sending { welcome }
+                    if messages.isEmpty && pending == nil && !sending && !reconnecting && readFailure == nil { welcome }
                     ForEach(messages) { item in
                         MessagePair(item: item, device: target,
                                     canRegenerate: !busy && pending == nil && !running,
@@ -224,9 +240,15 @@ struct AssistantPage: View {
                                 Button("选择会话") { choosing = true }
                             }
                         }.font(.callout)
+                    } else if let readFailure {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label(readFailure, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                            Button("重新读取对话") { revision += 1 }
+                        }.font(.callout)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }.padding(.horizontal, 20).padding(.top, 14)
+                    .chatMargins($composing, width: 20)
             }
             .chatCanvas($composing)
             .onChange(of: messages.last?.updated) { scroll.scrollTo("end") }
@@ -311,6 +333,11 @@ struct AssistantPage: View {
 
     private var composer: some View {
         VStack(spacing: 12) {
+            if reconnecting {
+                Label("暂时无法读取对话，正在重连…", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("conversationReconnecting")
+            }
             HStack {
                 Button { choosing = true } label: {
                     Label(session.map { "\($0.device.name) · \($0.session.project) · \($0.session.tool)" }
@@ -366,12 +393,22 @@ struct AssistantPage: View {
             .background { Color(.systemBackground).onTapGesture { composing = false } }
     }
 
-    @MainActor private func load(_ thread: Conversation) async {
+    @MainActor private func load(_ expected: Observation) async {
+        let thread = expected.thread
+        reconnecting = false
+        readFailure = nil
         guard let id = thread.deviceID, let device = fleet.devices.first(where: { $0.id == id }) else { return }
+        func current() -> Bool {
+            observation == expected && fleet.devices.contains {
+                $0.id == id && $0.client == device.client && thread.canRead(with: $0.grants)
+            }
+        }
         do {
             let node = try Node(device)
-            let list = try await node.jobs(thread: thread.thread)
-            guard thread == conversation, !Task.isCancelled else { return }
+            let list = try await ConversationRead.recover(current: current, reconnecting: { reconnecting = $0 }) {
+                try await node.jobs(thread: thread.thread)
+            }
+            guard list.allSatisfy({ $0.thread == thread.thread }) else { throw NodeError.reply }
             if let latest = list.first, latest.publishedFiles,
                latest.id == messages.last?.id, messages.last?.active == true {
                 fleet.record(latest, on: device)
@@ -383,15 +420,26 @@ struct AssistantPage: View {
             }
             while let last = messages.last, last.active, !Task.isCancelled {
                 try await Task.sleep(for: .seconds(last.state == "waiting" ? 4 : 1.3))
-                let status = try await node.job(last.id)
-                guard thread == conversation, messages.last?.id == status.id, !Task.isCancelled else { return }
+                let status = try await ConversationRead.recover(current: current, reconnecting: { reconnecting = $0 }) {
+                    try await node.job(last.id)
+                }
+                guard messages.last == last else { return }
+                guard status.id == last.id, status.thread == thread.thread else { throw NodeError.reply }
                 if status != last {
                     messages[messages.count - 1] = status
                     fleet.record(status, on: device)
                 }
             }
+        } catch is CancellationError {
+            return
         } catch {
-            if !Task.isCancelled && thread == conversation { failure = WorkFailure.describe(error) }
+            guard !Task.isCancelled && current() else { return }
+            reconnecting = false
+            switch error {
+            case NodeError.unauthorized, NodeError.forbidden, NodeError.identity: messages = []
+            default: break
+            }
+            readFailure = WorkFailure.describe(error)
         }
     }
 
@@ -542,6 +590,23 @@ struct AssistantPage: View {
 }
 
 extension View {
+    // iOS expands nearby buttons into otherwise empty padding. Give the two margins
+    // their own tap targets within the scroll view while the keyboard is visible.
+    func chatMargins(_ focus: FocusState<Bool>.Binding, width: CGFloat) -> some View {
+        overlay {
+            if focus.wrappedValue {
+                let margin = Color.clear.frame(width: width)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focus.wrappedValue = false }
+                HStack(spacing: 0) {
+                    margin
+                    Spacer(minLength: 0)
+                    margin
+                }.accessibilityHidden(true)
+            }
+        }
+    }
+
     // Scope the tap to the conversation, leaving the composer and its controls outside it.
     func chatCanvas(_ focus: FocusState<Bool>.Binding) -> some View {
         frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import uvicorn
 from cryptography.fernet import Fernet
+from fastapi.responses import JSONResponse
 
 from device import interactive
 from device.api import create_app
@@ -21,6 +22,33 @@ from device.config import Settings
 from device.identity import Store
 from device.task_files import GRANTS
 from device.test_task_files import SCRIPT
+
+
+def interrupt_test_reads(app):
+    """Lose two status reads, then two history reads after relaunch, on a dedicated test turn."""
+    remaining = {}
+
+    @app.middleware("http")
+    async def interrupt(request, call_next):
+        response = await call_next(request)
+        if request.method != "GET" or response.status_code != 200:
+            return response
+        path = request.url.path
+        if path.startswith("/api/tasks/") and path.count("/") == 3:
+            query = "SELECT id FROM jobs WHERE id=? AND prompt=?"
+            key = path.rsplit("/", 1)[1]
+        elif path == "/api/tasks" and "thread" in request.query_params:
+            query = "SELECT id FROM jobs WHERE thread=? AND prompt=? AND state='completed'"
+            key = request.query_params["thread"]
+        else:
+            return response
+        with app.state.store.db() as db:
+            row = db.execute(query, (key, "Continue OMP QA slow interrupted report")).fetchone()
+        if row and remaining.setdefault(key, 2):
+            remaining[key] -= 1
+            print("Simulating unavailable " + ("history" if path == "/api/tasks" else "status"), flush=True)
+            return JSONResponse({"detail": "fixture_unavailable"}, status_code=503)
+        return response
 
 
 def configure_result_test(app, client, simulator):
@@ -116,6 +144,7 @@ def main():
             if args.result_simulator and len(clients) != 1:
                 parser.error("Pair the dedicated simulator first")
             app = create_app(home, settings)
+            interrupt_test_reads(app)
             try:
                 if args.result_simulator:
                     configure_result_test(app, clients[0], args.result_simulator)

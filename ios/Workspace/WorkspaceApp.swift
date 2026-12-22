@@ -93,7 +93,8 @@ struct DirectChat: View {
                         if busy { ThinkingLine() }
                         if let failure { Text(failure).foregroundStyle(.red) }
                         Color.clear.frame(height: 1).id("end")
-                    }.padding()
+                    }.padding(.vertical).padding(.horizontal, 16)
+                        .chatMargins($composing, width: 16)
                 }
                 .chatCanvas($composing)
                 .onChange(of: busy) { reader.scrollTo("end") }
