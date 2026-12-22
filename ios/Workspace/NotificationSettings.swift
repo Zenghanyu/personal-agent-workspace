@@ -14,6 +14,20 @@ struct NotificationSettings: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink {
+                    BarkSettings()
+                } label: {
+                    let count = fleet.online.values.filter { $0.bark?.active == true }.count
+                    HStack {
+                        Label("Bark 后台提醒", systemImage: "bell.and.waves.left.and.right")
+                        Spacer()
+                        Text(count == 0 ? "去绑定" : "\(count) 台已开启").foregroundStyle(.secondary)
+                    }
+                }.accessibilityIdentifier("barkSettings")
+            } footer: {
+                Text("可在 Workspace 挂起时收到授权和提问。需另行安装 Bark，允许它发送通知。")
+            }
+            Section {
                 if notifications.permission == .denied {
                     Button("在 iPhone 设置中允许通知") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
@@ -32,7 +46,7 @@ struct NotificationSettings: View {
                 }
                 if let failure = notifications.failure { Text(failure).font(.footnote).foregroundStyle(.orange) }
             } header: {
-                Text("系统通知")
+                Text("Workspace 系统通知")
             } footer: {
                 Text("点通知回到助手，核对原始请求后再回答或授权。关闭系统通知仍可在助手页处理。")
             }
@@ -68,11 +82,11 @@ struct NotificationSettings: View {
                         Text(problem).font(.footnote).foregroundStyle(.orange)
                     }
                 } else {
-                    Label("当前安装包仅支持本地提醒", systemImage: "bell.badge.slash")
-                    Text("App 挂起后，新请求需使用带 Apple 推送权限的版本，并在设备端配置推送服务。")
+                    Label("未配置 Apple 直推", systemImage: "bell.badge.slash")
+                    Text("本版本可使用上方的 Bark 后台提醒，无需更换开发者账号。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-            } header: { Text("后台远程推送") } footer: {
+            } header: { Text("Apple 远程推送") } footer: {
                 if WorkspaceNotifications.environment != nil {
                     Text("仅向勾选的设备登记 Apple 推送令牌。远程提醒只含请求类型与随机编号。离线时更改开关，需重连后才能同步。")
                 }

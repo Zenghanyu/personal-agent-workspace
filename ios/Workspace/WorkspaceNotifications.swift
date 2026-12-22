@@ -163,6 +163,14 @@ final class WorkspaceNotifications: NSObject, ObservableObject, UIApplicationDel
         }
     }
 
+    func openBark(_ route: RequestRoute) {
+        // A Bark tap can race the first foreground poll. Suppress both queued and future local duplicates.
+        presented.insert(route.key)
+        center.removePendingNotificationRequests(withIdentifiers: [route.key, route.key + ".reminder"])
+        center.removeDeliveredNotifications(withIdentifiers: [route.key, route.key + ".reminder"])
+        select(route, reminder: false)
+    }
+
     private func select(_ route: RequestRoute, reminder: Bool) {
         ledger.mark(route)
         if reminder { ledger.mark(route, reminder: true) }

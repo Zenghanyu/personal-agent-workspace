@@ -19,6 +19,20 @@ struct WorkspaceApp: App {
             .modifier(NoticeObserver())
             .environmentObject(notifications)
             .environmentObject(fleet)
+            .onOpenURL { url in
+                guard let link = BarkLink(url, clients: fleet.devices.map(\.client)) else { return }
+                switch link {
+                case .request(let route):
+                    notifications.openBark(route)
+                case .verify:
+                    Task { await fleet.handleBark(link) }
+                }
+            }
+            .task(id: BarkVisibility(active: phase == .active, routes: fleet.requests.map(\.id))) {
+                if phase == .active && !fleet.requests.isEmpty {
+                    await fleet.markBarkVisible(fleet.requests.map(\.id))
+                }
+            }
             .task(id: phase) {
                 if phase == .active { await fleet.observe() }
             }

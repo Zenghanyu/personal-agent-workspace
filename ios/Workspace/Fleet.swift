@@ -12,6 +12,9 @@ final class Fleet: ObservableObject {
     @Published var request: RequestRoute?
     @Published var receipt: String?
     @Published var alertedDevice: Device?
+    @Published var barkMessage: String?
+    @Published var barkVerifying = false
+    @Published private var barkTickets: [String: BarkTicket] = [:]
     @Published private(set) var unavailable = Set<String>()
     private var consecutiveErrors: [String: Int] = [:]
     @Published private(set) var reviewItems: [String: [AgentReview]] = [:]
@@ -28,6 +31,10 @@ final class Fleet: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: "workspace.bark.pending"),
+           let tickets = try? JSONDecoder().decode([String: BarkTicket].self, from: data) {
+            barkTickets = tickets.filter { $0.value.valid }
+        }
         if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
             devices = saved
@@ -41,6 +48,16 @@ final class Fleet: ObservableObject {
 
     var host: Device? {
         devices.first { $0.role == "host" && $0.grants.contains("chat") }
+    }
+
+    func barkTicket(for device: Device) -> BarkTicket? {
+        guard let value = barkTickets[device.client], value.valid else { return nil }
+        return value
+    }
+
+    func setBarkTicket(_ value: BarkTicket?, for device: Device) {
+        barkTickets[device.client] = value
+        defaults.set(try? JSONEncoder().encode(barkTickets), forKey: "workspace.bark.pending")
     }
 
     private func save(_ value: [Device]) {
@@ -77,6 +94,7 @@ final class Fleet: ObservableObject {
             catch NodeError.unauthorized { /* Already revoked on the computer. */ }
         }
         try device.credential.remove()
+        setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)
         await Downloads.shared.clear(device)
         save(devices.filter { $0.id != device.id })

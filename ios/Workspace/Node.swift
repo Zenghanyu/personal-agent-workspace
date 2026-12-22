@@ -101,6 +101,7 @@ struct DeviceStatus: Codable, Sendable {
     let projects: [String]
     var pushEnvironment: String? = nil
     var pushSubscribed: Bool? = nil
+    var bark: BarkStatus? = nil
 }
 
 struct Enrollment: Decodable {
