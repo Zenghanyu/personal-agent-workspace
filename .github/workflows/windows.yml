@@ -21,6 +21,8 @@ on:
       - 'device/interactive.py'
       - 'device/execution.py'
       - 'device/tasks.py'
+      - 'device/jobs.py'
+      - 'device/test_tasks.py'
       - 'device/session_replies.py'
       - 'device/test_session_replies.py'
       - 'device/config.py'
@@ -56,6 +58,9 @@ jobs:
           python -m unittest -v device.test_windows_node device.test_windows_protocol
           desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet
           device.test_session_replies
+          device.test_tasks.TaskTests.test_downgrade_blocks_past_results_replay_and_controls
+          device.test_tasks.TaskTests.test_history_filters_actions_before_pagination_and_confines_events
+          device.test_tasks.TaskTests.test_withdrawal_while_planning_cannot_queue_an_operation
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation

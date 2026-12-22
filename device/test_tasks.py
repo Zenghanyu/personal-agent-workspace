@@ -84,6 +84,65 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(mobile.get("/api/tasks/" + job["id"]).status_code, 404)
             self.assertEqual(mobile.post(f"/api/tasks/{job['id']}/cancel", json={}).status_code, 404)
 
+    def test_downgrade_blocks_past_results_replay_and_controls(self):
+        self.settings.directory.mkdir(mode=0o700, exist_ok=True)
+        body = request(prompt="private question")
+        job = self.wait(self.submit(**body))
+        path = "/api/tasks/" + job["id"]
+        pending = self.submit(mode="assisted")
+        self.app.state.store.set_grants(self.owner, {"files"})
+        for url in ("/api/tasks", "/api/tasks?thread=" + body["thread"], "/api/events"):
+            self.assertEqual(self.client.get(url).json(), [])
+        for response in [
+            self.client.get(path),
+            self.client.post("/api/tasks", json=body),
+            self.client.post("/api/tasks", json=dict(body, prompt="changed")),
+            self.client.post(path + "/cancel", json={}),
+            self.client.post("/api/tasks/" + pending["id"] + "/approve", json={}),
+        ]:
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn("private question", response.text)
+            self.assertNotIn("reply", response.text)
+        self.assertEqual(self.client.get("/api/files").status_code, 200)
+        self.app.state.store.set_grants(self.owner, {"chat"})
+        self.assertEqual(self.submit(**body), job)
+        self.chat.assert_awaited_once()
+
+    def test_history_filters_actions_before_pagination_and_confines_events(self):
+        chat = self.wait(self.submit())
+        jobs = self.app.state.engine.jobs
+        newer = request(prompt="project secret", mode="assisted")
+        jobs.insert(self.owner, newer, dict(action="resume", approval=True), None)
+        self.assertEqual(self.client.get("/api/tasks?limit=1").json()[0]["id"], newer["id"])
+        for grants, shown, hidden in [
+            ({"sessions", "chat"}, chat, newer),
+            ({"sessions", "resume"}, newer, chat),
+        ]:
+            self.app.state.store.set_grants(self.owner, grants)
+            self.assertEqual(
+                [v["id"] for v in self.client.get("/api/tasks?limit=1").json()], [shown["id"]]
+            )
+            self.assertEqual(self.client.get("/api/tasks?thread=" + hidden["thread"]).json(), [])
+            self.assertEqual({e["item"] for e in self.client.get("/api/events").json()}, {shown["id"]})
+            self.assertEqual(self.client.get("/api/tasks/" + hidden["id"]).status_code, 403)
+        self.settings.resume = False
+        self.assertEqual(self.client.get("/api/tasks").json(), [])
+        self.assertEqual(self.client.get("/api/events").json(), [])
+        self.assertEqual(self.client.get("/api/tasks/" + newer["id"]).status_code, 403)
+
+    def test_withdrawal_while_planning_cannot_queue_an_operation(self):
+        async def plan(*args):
+            self.app.state.store.set_grants(self.owner, {"files"})
+            return dict(action="chat", approval=False)
+
+        with patch("device.execution.ruby", side_effect=plan):
+            response = self.client.post("/api/tasks", json=request())
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.app.state.engine.jobs.pending(self.owner), [])
+        self.app.state.store.set_grants(self.owner, {"chat"})
+        self.assertEqual(self.client.get("/api/tasks").json(), [])
+        self.chat.assert_not_called()
+
     def test_public_steps_are_bounded_and_scoped(self):
         async def outline(_settings, _client, _thread, _prompt, progress, activity, context):
             activity("approach", "Use the published prices.")

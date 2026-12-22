@@ -13,6 +13,23 @@ ACTIVE = ("waiting", "queued", "running")
 FINAL = ("completed", "failed", "cancelled", "interrupted")
 
 
+def task_actions(grants):
+    actions = {"chat", "resume"}.intersection(grants)
+    if "sessions" not in grants:
+        actions.discard("resume")
+    return actions
+
+
+def current_actions(db, owner):
+    row = db.execute("SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (owner,)).fetchone()
+    return task_actions(json.loads(row[0])) if row else set()
+
+
+def visible_actions(db, client):
+    # The authenticated snapshot also carries the service's runtime capabilities.
+    return task_actions(client["grants"]) & current_actions(db, client["id"])
+
+
 def public(row, include_text=True):
     data = dict(row)
     for key in ("owner", "fingerprint", "snapshot"):
@@ -98,24 +115,39 @@ class Jobs:
                 return result
         raise HTTPException(404, "task_not_found")
 
-    def existing(self, owner, body):
+    def check_access(self, client, job):
+        with self.db() as db:
+            if job["owner"] != client["id"] or job["action"] not in visible_actions(db, client):
+                raise HTTPException(403, "not_granted")
+        return job
+
+    def for_client(self, client, identifier):
+        return self.check_access(client, self.get(client["id"], identifier))
+
+    def existing(self, owner, body, *, client=None):
         try:
             item = self.get(owner, body["id"])
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
             return None
+        if client is not None:
+            self.check_access(client, item)
         if item["fingerprint"] != digest(body):
             raise HTTPException(409, "id_already_used")
         return item
 
-    def insert(self, owner, body, plan, session, *, reservation=None):
+    def insert(self, owner, body, plan, session, *, reservation=None, client=None):
         identifier = body["id"]
         now = time.time()
         state = "waiting" if plan["approval"] else "queued"
         try:
             with self.db() as db:
                 db.execute("BEGIN IMMEDIATE")
+                if client is not None and (
+                    owner != client["id"] or plan["action"] not in visible_actions(db, client)
+                ):
+                    raise HTTPException(403, "not_granted")
                 row = db.execute(
                     "SELECT step FROM reserved_jobs WHERE owner=? AND item=?", (owner, identifier)
                 ).fetchone()
@@ -146,7 +178,7 @@ class Jobs:
                     self.profiles.pin(db, owner, identifier, body.get("omitMemory", False))
                 self.event(db, owner, identifier, state)
         except sqlite3.IntegrityError as exc:
-            previous = self.existing(owner, body)
+            previous = self.existing(owner, body, client=client)
             if previous:
                 return previous
             raise HTTPException(409, "writer_busy") from exc
@@ -231,12 +263,15 @@ class Jobs:
                 self.event(db, owner, identifier, target)
         return bool(changed)
 
-    def history(self, owner, thread, before, limit):
+    def history(self, client, thread, before, limit):
+        owner = client["id"]
         with self.db() as db:
+            actions = visible_actions(db, client)
             rows = db.execute(
                 """SELECT * FROM jobs WHERE owner=? AND (? IS NULL OR thread=?) AND created<?
+                   AND ((? AND action='chat') OR (? AND action='resume'))
                    ORDER BY created DESC LIMIT ?""",
-                (owner, thread, thread, before, limit),
+                (owner, thread, thread, before, "chat" in actions, "resume" in actions, limit),
             )
             result = [public(r, include_text=thread is not None) for r in rows]
             self.attach_outputs(db, owner, result)
@@ -244,13 +279,18 @@ class Jobs:
                 self.attach_steps(db, owner, result)
             return result
 
-    def events(self, owner, after):
+    def events(self, client, after):
         with self.db() as db:
+            actions = visible_actions(db, client)
             return [
                 dict(r)
                 for r in db.execute(
-                    "SELECT seq,item,kind,timestamp FROM events WHERE owner=? AND seq>? ORDER BY seq LIMIT 250",
-                    (owner, after),
+                    """SELECT e.seq,e.item,e.kind,e.timestamp FROM events e
+                       JOIN jobs j ON j.owner=e.owner AND j.id=e.item
+                       WHERE e.owner=? AND e.seq>?
+                       AND ((? AND j.action='chat') OR (? AND j.action='resume'))
+                       ORDER BY e.seq LIMIT 250""",
+                    (client["id"], after, "chat" in actions, "resume" in actions),
                 )
             ]
 
@@ -267,7 +307,4 @@ class Jobs:
 
     def allowed(self, owner, action):
         with self.db() as db:
-            row = db.execute(
-                "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (owner,)
-            ).fetchone()
-        return bool(row and action in json.loads(row["grants"]))
+            return action in current_actions(db, owner)

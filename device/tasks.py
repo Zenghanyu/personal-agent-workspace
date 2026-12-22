@@ -134,7 +134,7 @@ class Engine:
             # Replays from earlier app versions retain their original fingerprint.
             del body["collect"]
         owner = client["id"]
-        existing = self.jobs.existing(owner, body)
+        existing = self.jobs.existing(owner, body, client=client)
         if existing:
             return existing
         if request.project and request.project not in self.settings.projects:
@@ -167,7 +167,7 @@ class Engine:
             planned = next((s for s in snapshot if s["ref"] == session.ref), None)
             if not planned or session.updated != planned["updated"]:
                 raise HTTPException(409, "session_changed")
-        job = self.jobs.insert(owner, body, plan, session, reservation=reservation)
+        job = self.jobs.insert(owner, body, plan, session, reservation=reservation, client=client)
         if job["state"] == "queued":
             self.schedule(owner, job["id"])
         return job
@@ -285,7 +285,7 @@ def engine(request: Request) -> Engine:
 
 @router.post("/api/tasks")
 async def submit(body: Submission, runner=Depends(engine), client=Depends(authenticated)):
-    return public(await runner.submit(client, body))
+    return public(runner.jobs.check_access(client, await runner.submit(client, body)))
 
 
 @router.get("/api/tasks")
@@ -296,30 +296,30 @@ def history(
     runner=Depends(engine),
     client=Depends(authenticated),
 ):
-    return runner.jobs.history(client["id"], str(thread) if thread else None, before, limit)
+    return runner.jobs.history(client, str(thread) if thread else None, before, limit)
 
 
 @router.get("/api/tasks/{identifier}")
 def task(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
-    return public(runner.jobs.get(client["id"], str(identifier)))
+    return public(runner.jobs.for_client(client, str(identifier)))
 
 
 @router.post("/api/tasks/{identifier}/approve")
 async def approve(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
     owner, item = client["id"], str(identifier)
-    job = runner.jobs.get(owner, item)
-    if job["action"] not in client["grants"]:
-        raise HTTPException(403, "not_granted")
+    runner.jobs.for_client(client, item)
     if runner.jobs.move(owner, item, ("waiting",), "queued"):
         runner.schedule(owner, item)
-    return public(runner.jobs.get(owner, item))
+    return public(runner.jobs.for_client(client, item))
 
 
 @router.post("/api/tasks/{identifier}/cancel")
 async def cancel(identifier: UUID, runner=Depends(engine), client=Depends(authenticated)):
-    return public(await runner.cancel(client["id"], str(identifier)))
+    owner, item = client["id"], str(identifier)
+    runner.jobs.for_client(client, item)
+    return public(runner.jobs.check_access(client, await runner.cancel(owner, item)))
 
 
 @router.get("/api/events")
 def events(after: int = Query(0, ge=0), runner=Depends(engine), client=Depends(authenticated)):
-    return runner.jobs.events(client["id"], after)
+    return runner.jobs.events(client, after)
