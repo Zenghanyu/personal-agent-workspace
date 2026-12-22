@@ -75,6 +75,84 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(receipt["state"], "received")
         self.assertNotIn("git status", json.dumps(receipt))
 
+    def test_no_revival_or_stale_read_after_grant_changes(self):
+        snapshot = self.store.authenticate(self.headers["Authorization"])
+        waiting = self.queue.create(self.owner, "mobile", "Codex CLI", self.operation)
+        sent = self.queue.create(self.owner, "mobile", "Codex CLI", self.operation)
+        self.assertEqual(len(self.queue.items(snapshot)), 2)
+        self.assertTrue(self.queue.present(self.owner))
+        self.post(sent, "allow").raise_for_status()
+        self.store.set_grants(self.owner, {"sessions"})
+        self.assertEqual(self.queue.items(snapshot, history=True), [])
+        self.assertFalse(self.queue.present(self.owner))
+        self.store.set_grants(self.owner, {"sessions", "review"})
+        self.assertEqual(self.queue.poll(sent).action, "deny")
+        self.assertEqual(self.post(waiting, "allow").status_code, 409)
+        self.assertEqual(self.queue.poll(waiting).action, "deny")
+        with self.store.db() as db:
+            rows = db.execute("SELECT state,reply,payload FROM reviews WHERE owner=?", (self.owner,))
+            self.assertEqual([tuple(r) for r in rows], [("cancelled", None, None)] * 2)
+        fresh = self.queue.create(self.owner, "mobile", "Codex CLI", self.operation)
+        self.post(fresh, "allow").raise_for_status()
+        self.store.revoke(self.owner)
+        self.assertEqual(self.queue.items(snapshot, history=True), [])
+        self.assertEqual(self.queue.poll(fresh).action, "deny")
+
+    def test_withdrawal_does_not_cancel_unrelated_reviews(self):
+        all_grants = {"review", "resume", "sessions"}
+        self.store.set_grants(self.owner, all_grants)
+        seed = {
+            "id": str(uuid.uuid4()), "thread": str(uuid.uuid4()), "prompt": "sample",
+            "mode": "assisted", "project": "mobile",
+        }
+        jobs = self.app.state.engine.jobs
+        jobs.insert(self.owner, seed, {"action": "resume", "approval": True}, None)
+        jobs.move(self.owner, seed["id"], ("waiting",), "running")
+        desktop = self.queue.create(self.owner, "mobile", "Codex CLI", self.operation)
+        resumed = self.queue.create(self.owner, "mobile", "OMP", self.operation, job=seed["id"])
+        self.store.set_grants(self.owner, all_grants | {"files"})
+        self.assertEqual(len(self.client.get("/api/reviews", headers=self.headers).json()), 2)
+        self.post(resumed, "allow").raise_for_status()
+        self.store.set_grants(self.owner, {"sessions", "review"})
+        self.store.set_grants(self.owner, all_grants)
+        self.assertEqual(self.queue.poll(resumed).action, "deny")
+        self.post(desktop, "allow").raise_for_status()
+        self.assertEqual(self.queue.poll(desktop).action, "allow")
+        self.assertEqual(self.queue.poll(desktop).action, "deny")
+
+    def test_targeted_receipts_remain_scoped_and_omit_content(self):
+        def fetch(key, headers=None):
+            return self.client.get(
+                "/api/reviews", params={"identifier": key, "history": "true"}, headers=headers or self.headers
+            )
+
+        item = self.queue.create(self.owner, "mobile", "OMP", self.operation)
+        self.assertEqual(fetch("bad").status_code, 422)
+        self.assertEqual(fetch(item, self.other).json(), [])
+        self.assertEqual(fetch(item, self.restricted).json(), [])
+        self.assertIn("git status", fetch(item).json()[0]["detail"])
+        self.assertFalse(self.queue.present(self.owner))
+        self.post(item, "allow").raise_for_status()
+        sent, = fetch(item).json()
+        self.assertEqual((sent["state"], sent["decision"], sent["detail"]), ("sent", "allow", ""))
+        self.assertEqual(self.queue.poll(item).action, "allow")
+        # A notification can be opened after the history page has moved on.
+        for _ in range(81):
+            self.queue.cancel(self.queue.create(self.owner, "mobile", "OMP", self.operation))
+        page = self.client.get("/api/reviews?history=true", headers=self.headers).json()
+        self.assertNotIn(item, [r["id"] for r in page])
+        receipt, = fetch(item).json()
+        self.assertEqual((receipt["id"], receipt["state"], receipt["decision"]), (item, "received", "allow"))
+        self.assertNotIn("git status", json.dumps(receipt))
+        self.assertNotIn("reply", receipt)
+        self.assertEqual(fetch(item, self.other).json(), [])
+        stale = self.queue.create(self.owner, "mobile", "OMP", self.operation)
+        self.post(stale, "allow").raise_for_status()
+        with self.store.db() as db:
+            db.execute("UPDATE reviews SET heartbeat=0 WHERE id=?", (stale,))
+        self.assertEqual(fetch(stale).json()[0]["state"], "expired")
+        self.assertEqual(self.queue.poll(stale).action, "deny")
+
     def test_questions_only_allow_verified_options_and_matching_ids(self):
         prompt = Prompt(
             kind="question",

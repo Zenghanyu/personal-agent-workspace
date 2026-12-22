@@ -127,6 +127,24 @@ class Reviews:
                 CREATE TABLE IF NOT EXISTS review_push_presence(
                     owner TEXT PRIMARY KEY,refreshed REAL NOT NULL
                 );
+                -- A grant may be removed and restored between two bridge polls.
+                -- Invalidate outstanding decisions inside the revocation transaction.
+                CREATE TRIGGER IF NOT EXISTS review_grants_changed
+                AFTER UPDATE OF grants,revoked ON clients
+                WHEN NEW.revoked IS NOT NULL OR OLD.grants!=NEW.grants BEGIN
+                    UPDATE reviews SET state='cancelled',payload=NULL,reply=NULL,
+                        updated=(julianday('now')-2440587.5)*86400
+                    WHERE owner=NEW.id AND state IN ('pending','sent') AND (
+                        NEW.revoked IS NOT NULL OR
+                        (grant_name='review' AND instr(NEW.grants,'"review"')=0) OR
+                        (grant_name='resume' AND (instr(NEW.grants,'"resume"')=0 OR
+                                                 instr(NEW.grants,'"sessions"')=0))
+                    );
+                    DELETE FROM review_presence WHERE owner=NEW.id
+                        AND (NEW.revoked IS NOT NULL OR instr(NEW.grants,'"review"')=0);
+                    DELETE FROM review_push_presence WHERE owner=NEW.id
+                        AND (NEW.revoked IS NOT NULL OR instr(NEW.grants,'"review"')=0);
+                END;
             """)
 
     def route(self, owner, project):
@@ -167,11 +185,15 @@ class Reviews:
                 ).fetchone()
             )
 
-    def authorized(self, db, owner, grant, project, job):
+    def _grants(self, db, owner):
         row = db.execute(
             "SELECT grants FROM clients WHERE id=? AND revoked IS NULL", (owner,)
         ).fetchone()
-        if not row or grant not in json.loads(row[0]) or grant not in capabilities(self.settings):
+        return capabilities(self.settings).intersection(json.loads(row[0])) if row else set()
+
+    def authorized(self, db, owner, grant, project, job):
+        grants = self._grants(db, owner)
+        if grant not in grants or (grant == "resume" and "sessions" not in grants):
             return False
         if project not in self.settings.projects:
             return False
@@ -253,16 +275,31 @@ class Reviews:
         with self.db() as db:
             self._finish(db, identifier, "cancelled")
 
-    def items(self, client, history=False):
-        now = time.time()
+    def items(self, client, history=False, identifier=None):
         with self.db() as db:
-            if "review" in client["grants"]:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            grants = self._grants(db, client["id"]).intersection(client["grants"])
+            desktop = "review" in grants
+            resumed = {"resume", "sessions"} <= grants
+            if not desktop and not resumed:
+                return []
+            if desktop and identifier is None:
                 db.execute("INSERT OR REPLACE INTO review_presence VALUES(?,?)", (client["id"], now))
+            if identifier is not None:
+                # A receipt lookup can race the periodic expiry sweep.
+                db.execute(
+                    """UPDATE reviews SET state='expired',updated=?,payload=NULL,reply=NULL
+                       WHERE id=? AND owner=? AND state IN ('pending','sent')
+                       AND (expires<=? OR heartbeat<?)""",
+                    (now, identifier, client["id"], now, now - LEASE),
+                )
             rows = db.execute(
                 """SELECT * FROM reviews WHERE owner=? AND
+              (? IS NULL OR id=?) AND ((? AND grant_name='review') OR (? AND grant_name='resume')) AND
               ((state IN ('pending','sent') AND expires>? AND heartbeat>=?) OR
               (? AND state NOT IN ('pending','sent'))) ORDER BY (state='pending') DESC,updated DESC LIMIT 80""",
-                (client["id"], now, now - LEASE, history),
+                (client["id"], identifier, identifier, desktop, resumed, now, now - LEASE, history),
             ).fetchall()
             return [
                 dict(
@@ -288,13 +325,13 @@ class Reviews:
                     ),
                 )
                 for r in rows
-                if r["grant_name"] in client["grants"] and r["project"] in self.settings.projects
+                if r["project"] in self.settings.projects
             ]
 
     def respond(self, client, identifier, reply: Reply):
-        now = time.time()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             row = db.execute(
                 "SELECT * FROM reviews WHERE id=? AND owner=?", (identifier, client["id"])
             ).fetchone()
@@ -314,9 +351,9 @@ class Reviews:
         return {"state": "sent"}
 
     def poll(self, identifier):
-        now = time.time()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             row = db.execute("SELECT * FROM reviews WHERE id=?", (identifier,)).fetchone()
             if not row or row["state"] not in LIVE:
                 return Reply(action="deny")
@@ -348,10 +385,12 @@ class Reviews:
 
 
 @router.get("/api/reviews")
-def reviews(request: Request, history: bool = False, client=Depends(authenticated)):
+def reviews(
+    request: Request, history: bool = False, identifier: UUID | None = None, client=Depends(authenticated)
+):
     if not {"review", "resume"}.intersection(client["grants"]):
         raise HTTPException(403, "not_granted")
-    return request.app.state.reviews.items(client, history)
+    return request.app.state.reviews.items(client, history, str(identifier) if identifier else None)
 
 
 @router.post("/api/reviews/{identifier}/reply")

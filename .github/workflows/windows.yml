@@ -24,6 +24,8 @@ on:
       - 'device/tasks.py'
       - 'device/jobs.py'
       - 'device/test_tasks.py'
+      - 'device/reviews.py'
+      - 'device/test_reviews.py'
       - 'device/session_replies.py'
       - 'device/test_session_replies.py'
       - 'device/config.py'
@@ -60,6 +62,9 @@ jobs:
           desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet
           device.test_session_replies
           device.test_interactive.PreviewTests
+          device.test_reviews.ReviewTests.test_no_revival_or_stale_read_after_grant_changes
+          device.test_reviews.ReviewTests.test_withdrawal_does_not_cancel_unrelated_reviews
+          device.test_reviews.ReviewTests.test_targeted_receipts_remain_scoped_and_omit_content
           device.test_tasks.TaskTests.test_downgrade_blocks_past_results_replay_and_controls
           device.test_tasks.TaskTests.test_history_filters_actions_before_pagination_and_confines_events
           device.test_tasks.TaskTests.test_withdrawal_while_planning_cannot_queue_an_operation
