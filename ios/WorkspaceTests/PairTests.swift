@@ -49,6 +49,23 @@ final class PairTests: XCTestCase {
         XCTAssertThrowsError(try parse())
     }
 
+    func testTransportReuseAndPinIsolation() throws {
+        let address = NodeAddress(endpoint: "https://100.64.0.1:17443", pin: pin)
+        let other = NodeAddress(endpoint: address.endpoint, pin: String(repeating: "b", count: 64))
+        defer { Node.forgetConnections(to: address); Node.forgetConnections(to: other) }
+        let owner = try Node(address, token: "first")
+        let another = try Node(address, token: "second")
+        XCTAssertTrue(owner.session === another.session)
+        XCTAssertTrue(try Node(other, token: "first").session !== owner.session)
+        XCTAssertTrue(try Node(address).session !== owner.session)
+        XCTAssertNil(owner.session.configuration.httpCookieStorage)
+        XCTAssertNil(owner.session.configuration.urlCredentialStorage)
+        XCTAssertEqual(owner.request("status").value(forHTTPHeaderField: "Authorization"), "Bearer first")
+        XCTAssertEqual(another.request("status").value(forHTTPHeaderField: "Authorization"), "Bearer second")
+        Node.forgetConnections(to: address)
+        XCTAssertTrue(try Node(address, token: "first").session !== owner.session)
+    }
+
     #if targetEnvironment(simulator)
     @MainActor
     func testDeclinesChangedPermissions() async throws {

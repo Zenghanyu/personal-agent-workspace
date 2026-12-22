@@ -69,6 +69,7 @@ final class Fleet: ObservableObject {
             catch NodeError.unauthorized { /* Already revoked on the computer. */ }
         }
         try device.credential.remove()
+        Node.forgetConnections(to: device.address)
         save(devices.filter { $0.id != device.id })
         online.removeValue(forKey: device.id)
         errors.removeValue(forKey: device.id)

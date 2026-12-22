@@ -140,26 +140,57 @@ private final class PinDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
     }
 }
 
-final class Node: Sendable {
-    let base: URL
-    let session: URLSession
-    private let bearer: String?
+// Pool transports only. Tokens stay on individual requests and never enter the pool.
+private final class NodeTransport: Sendable {
+    private static let pool: NSCache<NSString, NodeTransport> = {
+        let cache = NSCache<NSString, NodeTransport>()
+        cache.countLimit = 24
+        return cache
+    }()
 
-    init(_ address: NodeAddress, token: String? = nil) throws {
-        let base = try address.checkedURL()
+    static func acquire(_ address: NodeAddress, base: URL, enrolling: Bool) -> NodeTransport {
+        let key = (address.endpoint + "#" + address.pin) as NSString
+        if !enrolling, let existing = pool.object(forKey: key) { return existing }
+        let transport = NodeTransport(base: base, pin: address.pin, enrolling: enrolling)
+        if !enrolling { pool.setObject(transport, forKey: key) }
+        return transport
+    }
+
+    static func forget(_ address: NodeAddress) {
+        pool.removeObject(forKey: (address.endpoint + "#" + address.pin) as NSString)
+    }
+
+    let session: URLSession
+
+    private init(base: URL, pin: String, enrolling: Bool) {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
         config.urlCredentialStorage = nil
         config.urlCache = nil
-        config.timeoutIntervalForRequest = 12
+        config.timeoutIntervalForRequest = 20
         // The first network request can trigger an iOS network permission sheet.
         // Keep only enrollment waiting, with a finite deadline. Polling must fail quickly.
-        config.waitsForConnectivity = token == nil
-        config.timeoutIntervalForResource = token == nil ? 30 : 3600
-        self.base = base
-        self.session = URLSession(configuration: config, delegate: PinDelegate(host: base.host!, pin: address.pin),
+        config.waitsForConnectivity = enrolling
+        config.timeoutIntervalForResource = enrolling ? 35 : 3600
+        self.session = URLSession(configuration: config, delegate: PinDelegate(host: base.host!, pin: pin),
                                   delegateQueue: nil)
+    }
+
+    deinit { session.finishTasksAndInvalidate() }
+}
+
+final class Node: Sendable {
+    let base: URL
+    private let transport: NodeTransport
+    private let bearer: String?
+    var session: URLSession { transport.session }
+
+    init(_ address: NodeAddress, token: String? = nil) throws {
+        let base = try address.checkedURL()
+        self.base = base
+        self.transport = NodeTransport.acquire(address, base: base, enrolling: token == nil)
         self.bearer = token
     }
 
@@ -167,7 +198,7 @@ final class Node: Sendable {
         try self.init(device.address, token: device.credential.read())
     }
 
-    deinit { session.finishTasksAndInvalidate() }
+    static func forgetConnections(to address: NodeAddress) { NodeTransport.forget(address) }
 
     func request(_ path: String, method: String = "GET", query: [URLQueryItem] = []) -> URLRequest {
         let url = base.appending(path: "api").appending(path: path)

@@ -43,6 +43,7 @@ final class HostTests: XCTestCase {
             XCTAssertEqual(receipt.state, "waiting")
             _ = try await Node(device).update(receipt.id, approve: true)
             // Discard the HTTP connection and reload from preferences and the Keychain.
+            Node.forgetConnections(to: device.address)
             let restored = Fleet(defaults: defaults)
             XCTAssertEqual(restored.conversation, thread)
             let again = try Node(XCTUnwrap(restored.host))
