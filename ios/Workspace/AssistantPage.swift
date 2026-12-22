@@ -546,7 +546,9 @@ struct AssistantPage: View {
                     next = thread
                     planned = session
                 }
-                guard let current = fleet.devices.first(where: { $0.client == device.client }) else {
+                guard let current = fleet.devices.first(where: {
+                    $0.client == device.client && $0.id == next.deviceID && $0.address == device.address
+                }), next.canRead(with: current.grants) else {
                     throw WorkFailure(code: "device_missing")
                 }
                 var project: String?
@@ -573,6 +575,7 @@ struct AssistantPage: View {
             }
             pending = turn
             guard let device = fleet.devices.first(where: { $0.client == turn.client && $0.id == context.deviceID }),
+                  context == conversation, context.canRead(with: device.grants),
                   context.thread == turn.submission.thread, context.ref == turn.submission.ref
             else { throw WorkFailure(code: "device_missing") }
             let item = try await Node(device).submit(turn.submission)

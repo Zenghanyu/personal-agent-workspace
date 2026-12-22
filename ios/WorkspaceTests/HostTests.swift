@@ -19,6 +19,35 @@ func disposableInvite(_ file: String) throws -> Invitation {
 }
 
 final class HostTests: XCTestCase {
+    private func server(_ id: String, client: String? = nil, grants: [String] = ["chat"],
+                        role: String = "host") -> Device {
+        Device(id: id, name: id, role: role, platform: "Linux", client: client ?? "pair-" + id,
+               address: NodeAddress(endpoint: "https://127.0.0.1:" + (id == "Alpha" ? "17471" : "17472"),
+                                    pin: String(repeating: id == "Alpha" ? "a" : "b", count: 64)),
+               grants: grants)
+    }
+
+    @MainActor func testChatNeverChangesServersWhenOpeningAnOldThread() async throws {
+        let suite = "test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = server("Alpha"), second = server("Beta")
+        let previous = Conversation(deviceID: second.id)
+        defaults.set(try JSONEncoder().encode([first, second]), forKey: "workspace.pairedDevices.v1")
+        let fleet = Fleet(defaults: defaults)
+        XCTAssertEqual(fleet.host, first)
+        guard case let .send(target, thread, nil) = try await fleet.route("补充上一条", from: previous)
+        else { return XCTFail("Missing original chat") }
+        XCTAssertEqual(target.id, second.id)
+        XCTAssertEqual(thread, previous)
+        let revoked = server("Beta", grants: ["sessions"])
+        defaults.set(try JSONEncoder().encode([first, revoked]), forKey: "workspace.pairedDevices.v1")
+        do {
+            _ = try await Fleet(defaults: defaults).route("补充上一条", from: previous)
+            XCTFail("Revoked conversation must not be forwarded")
+        } catch let error as WorkFailure { XCTAssertEqual(error.code, "read_only") }
+    }
+
     @MainActor
     func testApproveDisconnectAndRejoin() async throws {
         let invite = try disposableInvite("WorkspaceHostTest.json")

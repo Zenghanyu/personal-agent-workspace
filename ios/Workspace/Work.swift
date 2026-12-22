@@ -430,6 +430,10 @@ extension Fleet {
                 guard pinned.session.state == "idle", pinned.session.resumable else { throw WorkFailure(code: "read_only") }
                 return .send(pinned.device, previous, pinned.session)
             }
+            if !continuing {
+                guard previous.canRead(with: device.grants) else { throw WorkFailure(code: "read_only") }
+                return .send(device, previous)
+            }
         }
         if !continuing {
             guard let host else { throw WorkFailure(code: "host_missing") }
