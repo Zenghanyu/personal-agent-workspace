@@ -59,6 +59,11 @@ class Jobs:
                 CREATE UNIQUE INDEX IF NOT EXISTS session_writer ON jobs(ref)
                   WHERE ref IS NOT NULL AND state IN ('waiting','queued','running');
                 CREATE INDEX IF NOT EXISTS mobile_history ON jobs(owner,updated);
+                CREATE TABLE IF NOT EXISTS reserved_jobs(
+                    owner TEXT NOT NULL, item TEXT NOT NULL, step TEXT NOT NULL,
+                    PRIMARY KEY(owner,item)
+                );
+                CREATE INDEX IF NOT EXISTS reserved_step ON reserved_jobs(step);
                 CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     owner TEXT NOT NULL, item TEXT NOT NULL,
@@ -104,13 +109,18 @@ class Jobs:
             raise HTTPException(409, "id_already_used")
         return item
 
-    def insert(self, owner, body, plan, session):
+    def insert(self, owner, body, plan, session, *, reservation=None):
         identifier = body["id"]
         now = time.time()
         state = "waiting" if plan["approval"] else "queued"
         try:
             with self.db() as db:
                 db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT step FROM reserved_jobs WHERE owner=? AND item=?", (owner, identifier)
+                ).fetchone()
+                if (row[0] if row else None) != reservation:
+                    raise HTTPException(409, "id_already_used")
                 db.execute(
                     """INSERT INTO jobs(owner,id,fingerprint,thread,prompt,action,ref,project,mode,
                        snapshot,state,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",

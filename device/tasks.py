@@ -80,6 +80,7 @@ class Engine:
         self.slots = asyncio.Semaphore(4)
         self.closing = False
         self.observer = None
+        self.assignment_allowed = None
 
     async def start(self):
         self.closing = False
@@ -122,7 +123,7 @@ class Engine:
         self.workers[key] = worker
         worker.add_done_callback(lambda _: self.workers.pop(key, None))
 
-    async def submit(self, client, request):
+    async def submit(self, client, request, *, reservation=None):
         body = request.model_dump(mode="json")
         if not request.omitMemory:
             del body["omitMemory"]
@@ -163,7 +164,7 @@ class Engine:
             planned = next((s for s in snapshot if s["ref"] == session.ref), None)
             if not planned or session.updated != planned["updated"]:
                 raise HTTPException(409, "session_changed")
-        job = self.jobs.insert(owner, body, plan, session)
+        job = self.jobs.insert(owner, body, plan, session, reservation=reservation)
         if job["state"] == "queued":
             self.schedule(owner, job["id"])
         return job
@@ -185,6 +186,8 @@ class Engine:
 
     async def execute(self, job):
         owner, action = job["owner"], job["action"]
+        if self.assignment_allowed and not self.assignment_allowed(job):
+            raise execution.ExecutionError("not_granted")
         if action not in capabilities(self.settings) or not self.jobs.allowed(owner, action):
             raise execution.ExecutionError("not_granted")
         last = 0.0

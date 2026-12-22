@@ -55,6 +55,11 @@ def main():
     peer = commands.add_parser("cache", help="Manage allowed temporary-copy destinations")
     peer.add_argument("operation", choices=["identity", "trust", "list", "forget"])
     peer.add_argument("device", nargs="?")
+    board = commands.add_parser(
+        "coordinator", help="Manage the pinned VPS that coordinates tasks already approved on iPhone"
+    )
+    board.add_argument("operation", choices=["identity", "trust", "list", "forget"])
+    board.add_argument("device", nargs="?")
     bark = commands.add_parser(
         "bark", help="Allow a paired iPhone to register the optional Bark transport"
     )
@@ -137,14 +142,17 @@ def main():
         except (ValueError, OSError):
             parser.error("Check the label, local source name and monitor configuration")
         return
-    if args.action == "cache":
+    if args.action in ("cache", "coordinator"):
         from .cache_peers import CachePeer, Peers
+        from .plan_worker import Coordinators
 
-        peers = Peers(store, settings)
+        peers = Peers(store, settings) if args.action == "cache" else Coordinators(store, settings)
         if (args.operation == "forget") != bool(args.device):
             parser.error("Only forget expects an additional device ID")
         try:
             if args.operation == "identity":
+                if args.action == "coordinator" and (settings.role != "host" or not settings.gateway):
+                    parser.error("Only the configured assistant host can coordinate jobs")
                 print(CachePeer.describe(home, settings).model_dump_json())
             elif args.operation == "trust":
                 if sys.stdin.isatty():

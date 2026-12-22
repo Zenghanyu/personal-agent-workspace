@@ -26,6 +26,10 @@ from .forwarding import router as forwarding_router
 from .identity import Store
 from .monitor import Monitor
 from .monitor import router as monitor_router
+from .plan_worker import PlanWorker
+from .plan_worker import router as hold_router
+from .plans import Board
+from .plans import router as plan_router
 from .push import PushRelay
 from .push import router as push_router
 from .reviews import router as review_router
@@ -55,13 +59,15 @@ def create_app(home: Path, settings: Settings):
         cleanup = asyncio.create_task(app.state.terminals.watch_revocations())
         delivery = asyncio.create_task(app.state.push.run())
         expiry = asyncio.create_task(app.state.copies.run())
+        coordination = asyncio.create_task(app.state.plan_worker.run())
         try:
             yield
         finally:
             cleanup.cancel()
             delivery.cancel()
             expiry.cancel()
-            await asyncio.gather(cleanup, delivery, expiry, return_exceptions=True)
+            coordination.cancel()
+            await asyncio.gather(cleanup, delivery, expiry, coordination, return_exceptions=True)
             await app.state.forwarding.close()
             await app.state.engine.stop()
 
@@ -71,6 +77,8 @@ def create_app(home: Path, settings: Settings):
     app.state.settings = settings
     app.state.catalog = Catalog(settings)
     app.state.engine = Engine(store, settings, app.state.catalog)
+    app.state.board = Board(store, settings)
+    app.state.plan_worker = PlanWorker(store, settings, app.state.engine, app.state.board)
     app.state.reviews = app.state.engine.reviews
     app.state.push = PushRelay(store, settings, app.state.reviews)
     app.state.terminals = Terminals(store, settings)
@@ -83,6 +91,8 @@ def create_app(home: Path, settings: Settings):
     app.state.monitor = Monitor(home, settings.monitor)
     app.include_router(monitor_router)
     app.include_router(assistant_router)
+    app.include_router(plan_router)
+    app.include_router(hold_router)
     app.include_router(web_router)
     app.include_router(screen_router)
     app.include_router(review_router)
@@ -151,6 +161,8 @@ def create_app(home: Path, settings: Settings):
             uptime=time.time() - psutil.boot_time(),
             projects=sorted(settings.projects),
             assistantSettings="chat" in client["grants"],
+            planHost=app.state.board.enabled and "chat" in client["grants"],
+            planTargets=app.state.plan_worker.hosts(client),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
             cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],

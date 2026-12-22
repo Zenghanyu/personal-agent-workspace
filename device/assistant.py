@@ -1,19 +1,18 @@
 """Pairing-specific preferences, conversation settings and conservative usage estimates."""
 
 import json
-import os
 import secrets
-import stat
 import time
 from dataclasses import dataclass, field
 from typing import Literal
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from .access import requires
 from .execution import ExecutionError
+from .private_state import private_cipher
 
 router = APIRouter(prefix="/api/assistant")
 chat = requires("chat")
@@ -118,24 +117,7 @@ class Profiles:
             """)
 
     def cipher(self, create=False):
-        if create and not self.key.exists():
-            fd = os.open(self.key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(fd, "wb") as f:
-                f.write(Fernet.generate_key())
-        fd = os.open(self.key, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        try:
-            info = os.fstat(fd)
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_size != 44
-                or info.st_nlink != 1
-                or os.name == "posix"
-                and (info.st_mode & 0o077 or info.st_uid != os.geteuid())
-            ):
-                raise ValueError("invalid_profile_key")
-            return Fernet(os.read(fd, 44))
-        finally:
-            os.close(fd)
+        return private_cipher(self.key, create)
 
     @staticmethod
     def authorized(db, owner):
