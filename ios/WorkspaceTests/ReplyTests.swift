@@ -2,6 +2,32 @@ import XCTest
 @testable import Workspace
 
 final class ReplyTests: XCTestCase {
+    func testExportRestoresOnlyTheCompleteAnswerAndPreservesUTF8() throws {
+        let body = String(repeating: "测", count: 127) + "👩‍💻\r\n    **原文**\n\u{0}尾行"
+        let prompt = String(repeating: "秘密问题", count: 45)
+        func sample(_ result: String?, input: String = "", id: String = "job",
+                    state: String = "completed", updated: Double = 2) -> WorkItem {
+            WorkItem(id: id, thread: "thread", prompt: input.isEmpty ? prompt : input, action: "resume",
+                     mode: "assisted", state: state, ref: "ref", project: "private", result: result,
+                     error: nil, created: 1, updated: updated, started: 1, tokens: 42)
+        }
+        let short = sample(String(body.unicodeScalars.prefix(128)), input: String(prompt.unicodeScalars.prefix(128)))
+        let full = sample(body)
+        for chosen in [short, full] {
+            let document = try ReplyDocument(full: full, selected: chosen)
+            XCTAssertEqual(document.bytes, Data(body.utf8))
+        }
+        for other in [sample("bad"), sample(body, input: "bad"), sample(nil), sample(body, id: "other"),
+                      sample(body, state: "running"), sample(body, updated: 3)] {
+            XCTAssertThrowsError(try ReplyDocument(full: other, selected: short))
+        }
+        XCTAssertThrowsError(try ReplyDocument(full: full, selected: sample(String(body.prefix(48)))))
+        XCTAssertThrowsError(try ReplyDocument(full: full, selected: sample(body, state: "failed")))
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 28800))
+        XCTAssertEqual(ReplyDocument.filename(at: 0, format: .text, timeZone: zone), "Workspace-19700101-080000.txt")
+        XCTAssertEqual(ReplyDocument.filename(at: 0, format: .markdown, timeZone: zone), "Workspace-19700101-080000.md")
+    }
+
     func testStoredIdentityMatchesTheDesktopLabelsWithoutDisplayingTheCredential() {
         let first = "123456789abc", last = "9876543210ab"
         let address = NodeAddress(endpoint: "https://127.0.0.1:17443",
@@ -160,6 +186,15 @@ final class ReplyTests: XCTestCase {
         else { throw NodeError.invite }
         try await fleet.pair(invite)
         XCTAssertEqual(fleet.host?.name, invite.name)
+        let target = "WorkspaceReplyFilesQA.json"
+        if FileManager.default.fileExists(atPath: URL.cachesDirectory.appending(path: target).path) {
+            let recipient = try disposableInvite(target)
+            guard recipient.name == "Workspace Reply Files QA", Set(recipient.grants ?? []) == ["files", "upload"],
+                  recipient.address != invite.address else { throw NodeError.invite }
+            try await fleet.pair(recipient)
+            XCTAssertEqual(fleet.answerDestinations.map(\.name), [recipient.name])
+            XCTAssertTrue(UserDefaults.standard.synchronize())
+        }
     }
     #endif
 }

@@ -260,6 +260,7 @@ struct AssistantRequestPanel: View {
                 Text(verbatim: job.item.prompt).foregroundStyle(.secondary)
                 Divider()
                 if let reply = job.item.result { Text(verbatim: reply).textSelection(.enabled) }
+                ReplyExportButton(job: job)
                 TaskDeliveries(item: job.item, device: job.device)
                 if let code = job.item.error {
                     Text(WorkFailure(code: code).localizedDescription).foregroundStyle(.red)

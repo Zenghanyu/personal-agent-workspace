@@ -5,7 +5,7 @@ import XCTest
 @testable import Workspace
 
 /// A single-use, explicitly staged physical-device acceptance run.
-/// No new pairing, outgoing commands, user documents or captured frames leave the app.
+/// Exercise tickets are restricted to temporary nodes with synthetic projects.
 @MainActor
 final class FieldTests: XCTestCase {
     struct Ticket: Decodable {
@@ -92,9 +92,34 @@ final class FieldTests: XCTestCase {
                 try? await fleet.unpair(device, localOnly: true)
                 XCTFail("Could not revoke a disposable device remotely")
             }
+            XCTAssertTrue((try? device.credential.read()) == nil)
         }
         XCTAssertTrue(fleet.devices.isEmpty)
         UserDefaults.standard.removePersistentDomain(forName: "Workspace.Exercise." + nonce)
+    }
+
+    /// Only after both disposable servers have confirmed revocation and shut down.
+    func testRetireInterruptedExercise() async throws {
+        let nonce = try ticket("RetireExercise")
+        let original = Fleet().devices
+        let (fleet, prefs) = try privateFleet(nonce)
+        guard !fleet.devices.isEmpty, fleet.devices.count <= 2,
+              fleet.devices.allSatisfy({ ["primary", "host"].contains($0.role) })
+        else { throw NodeError.identity }
+        for device in fleet.devices {
+            try await fleet.unpair(device, localOnly: true)
+            XCTAssertTrue((try? device.credential.read()) == nil)
+        }
+        XCTAssertTrue(fleet.devices.isEmpty)
+        let domain = "Workspace.Exercise." + nonce
+        prefs.removePersistentDomain(forName: domain)
+        XCTAssertTrue(prefs.synchronize())
+        XCTAssertTrue(prefs.persistentDomain(forName: domain)?.isEmpty != false)
+        XCTAssertTrue(Fleet().devices == original)
+        for device in original {
+            let key = try device.credential.read()
+            XCTAssertFalse(key.isEmpty)
+        }
     }
 
     func testPublishPrivatePlan() async throws {
@@ -132,7 +157,9 @@ final class FieldTests: XCTestCase {
                 fleet.approval(for: target.device, action: target.action, project: target.project,
                                mode: .custom, askOnce: ask, fallback: target.action == "resume")
             }
-            guard !plan.items[0].task.wouldStart, plan.items[0].task.collect,
+            guard worker.checksPlanSession, let reviewed = worker.session?.updated,
+                  plan.items[0].task.sessionUpdated == reviewed,
+                  !plan.items[0].task.wouldStart, plan.items[0].task.collect,
                   plan.items[1].task.wouldStart else { throw NodeError.forbidden }
             guard case .submitted = try await plan.publish() else { throw NodeError.reply }
             let origin = try Node(primary), board = try Node(host)
@@ -191,12 +218,31 @@ final class FieldTests: XCTestCase {
             guard files.count == 1, let file = files.first, file.name == "Workspace.txt", !answer.isEmpty,
                   (524288...2097152).contains(file.size) else { throw NodeError.integrity }
             try await verifyTransfer(file, answer: answer, from: primary, to: host)
+            try await verifyAnswerExport(work, from: primary, to: host)
             print("Recovered two real agent results, one execution per step")
         } catch {
             await retire(fleet, nonce)
             throw error
         }
         await retire(fleet, nonce)
+    }
+
+    private func verifyAnswerExport(_ preview: WorkItem, from primary: Device, to host: Device) async throws {
+        let full = try await Node(primary).job(preview.id)
+        let exported = try ReplyDocument(full: full, selected: preview)
+        let name = ReplyDocument.filename(at: full.updated, format: .markdown)
+        let target = try Node(host)
+        guard try await target.deliveries().isEmpty else { throw NodeError.identity }
+        try await Uploads.send(.answer(exported.bytes), name: name, device: host) { _, _ in }
+        let files = try await target.deliveries()
+        guard files.count == 1, let saved = files.first, saved.name == name else { throw NodeError.reply }
+        let root = URL.cachesDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = try await Downloads(cache: root).fetch(saved, device: host) { _ in }
+        let bytes = try Data(contentsOf: url)
+        let original = try XCTUnwrap(full.result)
+        guard bytes == Data(original.utf8) else { throw NodeError.integrity }
+        print("Verified one exported Markdown reply on the disposable VPS", bytes.count)
     }
 
     private func verifyTransfer(_ file: Delivery, answer: String, from primary: Device, to host: Device) async throws {

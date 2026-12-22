@@ -12,7 +12,7 @@ struct UploadPage: View {
 
     init(draft: UploadDraft) {
         self.draft = draft
-        _name = State(initialValue: draft.url.lastPathComponent)
+        _name = State(initialValue: draft.name)
     }
 
     var body: some View {
@@ -20,6 +20,9 @@ struct UploadPage: View {
             Form {
                 Section {
                     Label(draft.device.name, systemImage: draft.device.icon)
+                    if case .answer = draft.source {
+                        LabeledContent("配对标识末六位", value: draft.device.pairedPhoneSuffix)
+                    }
                     TextField("文件名", text: $name)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .disabled(operation != nil || cursor != nil)
@@ -71,7 +74,7 @@ struct UploadPage: View {
         operation = Task {
             defer { operation = nil }
             do {
-                try await Uploads.send(draft.url, name: name, device: draft.device) { state, total in
+                try await Uploads.send(draft.source, name: name, device: draft.device) { state, total in
                     await MainActor.run { cursor = state; bytes = total }
                 }
             } catch {

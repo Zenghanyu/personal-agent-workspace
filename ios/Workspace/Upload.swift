@@ -1,9 +1,28 @@
+import CryptoKit
 import Foundation
 
-struct UploadDraft: Identifiable {
+struct UploadDraft: Identifiable, Sendable {
+    enum Source: Sendable {
+        case file(URL)
+        case answer(Data)
+    }
+
     let id = UUID()
-    let url: URL
+    let source: Source
+    let name: String
     let device: Device
+
+    init(url: URL, device: Device) {
+        source = .file(url)
+        name = url.lastPathComponent
+        self.device = device
+    }
+
+    init(answer: Data, name: String, device: Device) {
+        source = .answer(answer)
+        self.name = name
+        self.device = device
+    }
 }
 
 struct UploadOffer: Encodable {
@@ -44,32 +63,57 @@ enum Uploads {
 
     static func send(_ url: URL, name: String, device: Device,
                      progress: @Sendable (UploadCursor, Int64) async -> Void) async throws {
+        try await send(.file(url), name: name, device: device, progress: progress)
+    }
+
+    static func send(_ source: UploadDraft.Source, name: String, device: Device,
+                     progress: @Sendable (UploadCursor, Int64) async -> Void) async throws {
         guard device.grants.contains("files"), device.grants.contains("upload") else { throw NodeError.forbidden }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard url.isFileURL, info.isRegularFile == true, info.isSymbolicLink != true,
-              let count = info.fileSize, count >= 0 else { throw TransferError.invalidSource }
-        let size = Int64(count)
-        guard size <= maxSize else { throw TransferError.tooLarge }
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !name.hasPrefix("."),
               name.utf8.count <= 240,
               name.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:"))) == nil
         else { throw TransferError.invalidName }
+        switch source {
+        case .file(let url):
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard url.isFileURL, info.isRegularFile == true, info.isSymbolicLink != true,
+                  let count = info.fileSize, count >= 0 else { throw TransferError.invalidSource }
+            guard Int64(count) <= maxSize else { throw TransferError.tooLarge }
+            let offer = UploadOffer(name: name, sha256: try Downloads.checksum(url), size: Int64(count))
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            try await transfer(offer, device: device, progress: progress) { offset, length in
+                try input.seek(toOffset: UInt64(offset))
+                return try input.read(upToCount: length)
+            }
+        case .answer(let bytes):
+            // Keep replies in memory. A cancelled transfer leaves no plaintext file on the phone.
+            guard Int64(bytes.count) <= maxSize else { throw TransferError.tooLarge }
+            let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            let offer = UploadOffer(name: name, sha256: hash, size: Int64(bytes.count))
+            try await transfer(offer, device: device, progress: progress) { offset, length in
+                let start = bytes.startIndex + Int(offset)
+                return bytes.subdata(in: start..<(start + length))
+            }
+        }
+    }
+
+    private static func transfer(_ offer: UploadOffer, device: Device,
+                                 progress: @Sendable (UploadCursor, Int64) async -> Void,
+                                 read: (Int64, Int) throws -> Data?) async throws {
+        let size = offer.size
         let node = try Node(device)
-        let offer = UploadOffer(name: name, sha256: try Downloads.checksum(url), size: size)
         try Task.checkCancellation()
         var cursor: UploadCursor = try await node.post("uploads", offer)
         try cursor.check(size: size)
         await progress(cursor, size)
         if cursor.complete { return }
-        let input = try FileHandle(forReadingFrom: url)
-        defer { try? input.close() }
-        try input.seek(toOffset: UInt64(cursor.offset))
         while cursor.offset < size {
             try Task.checkCancellation()
             let length = Int(min(Int64(chunkSize), size - cursor.offset))
-            guard let bytes = try input.read(upToCount: length), bytes.count == length else { throw NodeError.integrity }
+            guard let bytes = try read(cursor.offset, length), bytes.count == length else { throw NodeError.integrity }
             let next = try await node.sendPart(id: cursor.id, offset: cursor.offset, bytes: bytes)
             try next.check(size: size, previous: cursor, added: Int64(length))
             guard !next.complete else { throw NodeError.reply }

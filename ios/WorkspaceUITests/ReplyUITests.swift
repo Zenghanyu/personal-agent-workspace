@@ -37,6 +37,64 @@ final class ReplyUITests: XCTestCase {
     }
 
     @MainActor
+    private func openReplyExport() throws -> XCUIApplication {
+        let app = try simulator()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 8))
+        tabs.buttons["设备"].tap()
+        guard app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Workspace Reply Files QA"))
+            .firstMatch.waitForExistence(timeout: 4) else { throw XCTSkip("Requires --export recipients") }
+        tabs.buttons["助手"].tap()
+        app.buttons["新对话"].tap()
+        let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Export")
+        app.buttons["发送"].tap()
+        let export = app.buttons["exportReply"].firstMatch
+        XCTAssertTrue(export.waitForExistence(timeout: 12))
+        if !export.isHittable { app.swipeUp() }
+        export.tap()
+        XCTAssertTrue(app.buttons["saveReply"].waitForExistence(timeout: 6))
+        let preview = app.staticTexts["exportAnswerPreview"].firstMatch
+        XCTAssertTrue(preview.label.contains("导出自查纪要"))
+        XCTAssertFalse(preview.label.contains("private-stub"))
+        return app
+    }
+
+    @MainActor
+    func testSaveReplyToSimulatorFiles() throws {
+        let app = try openReplyExport()
+        app.buttons["Markdown"].firstMatch.tap()
+        app.buttons["saveReply"].firstMatch.tap()
+        let local = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@",
+            ["On My iPhone", "我的 iPhone", "在我的 iPhone 上"])).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 10))
+        let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "存储", "储存", "保存"])).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["已存储到「文件」。"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
+    func testExportOneReplyToFileOnlyDevice() throws {
+        let app = try openReplyExport()
+        app.buttons["Markdown"].firstMatch.tap()
+        let targets = app.buttons.matching(identifier: "forwardReply")
+        XCTAssertEqual(targets.count, 1)
+        targets.firstMatch.tap()
+        let file = app.textFields["文件名"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 5))
+        XCTAssertTrue((file.value as? String)?.hasSuffix(".md") == true)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "所有获得")).firstMatch.exists)
+        app.buttons["确认发送"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["文件已送达并通过校验"].waitForExistence(timeout: 10))
+        app.buttons["完成"].firstMatch.tap()
+        app.buttons["关闭"].firstMatch.tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "exportReply").count, 1)
+    }
+
+    @MainActor
     func testReplySequence() throws {
         let app = try simulator()
         let tabs = app.tabBars.firstMatch

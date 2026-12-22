@@ -87,6 +87,7 @@ struct ComposerAction: View {
 struct ReplyFooter: View {
     let reply: String
     var summary = ""
+    var job: LocatedJob? = nil
     let canRegenerate: Bool
     let regenerate: () -> Void
     @State private var copied = false
@@ -127,6 +128,7 @@ struct ReplyFooter: View {
                 do { try await Task.sleep(for: .seconds(1.8)) } catch { return }
                 copied = false
             }
+            if let job { ReplyExportButton(job: job, compact: true) }
             Button(action: regenerate) {
                 Image(systemName: "arrow.clockwise")
                     .frame(width: 44, height: 44).contentShape(Rectangle())

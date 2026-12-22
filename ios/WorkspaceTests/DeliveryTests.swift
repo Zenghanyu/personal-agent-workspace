@@ -57,6 +57,35 @@ final class DeliveryTests: XCTestCase {
                 try await Uploads.send(local, name: name, device: to) { state, _ in
                     XCTAssertTrue(state.complete)
                 }
+                #if targetEnvironment(simulator)
+                // Transfer from memory through the same resumable protocol, including
+                // a non-zero Data.startIndex and a split inside a UTF-8 sequence.
+                let text = String(repeating: "测", count: Uploads.chunkSize) + "📌\n    end"
+                let body = Data(("X" + text).utf8).dropFirst()
+                let replyName = "Workspace-" + UUID().uuidString + ".md"
+                let stopped = Task {
+                    try await Uploads.send(.answer(body), name: replyName, device: to) { state, _ in
+                        if state.offset > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                    }
+                }
+                do { try await stopped.value; XCTFail("Expected a paused reply transfer") }
+                catch is CancellationError {}
+                let partial = try await target.deliveries()
+                XCTAssertFalse(partial.contains { $0.name == replyName })
+                let progress = ProgressSamples()
+                try await Uploads.send(.answer(body), name: replyName, device: to) { state, _ in
+                    await progress.record(state.offset)
+                }
+                let offsets = await progress.values
+                XCTAssertEqual(offsets.first, Int64(Uploads.chunkSize))
+                let output = try await target.deliveries()
+                let result = try XCTUnwrap(output.first { $0.name == replyName })
+                let saved = try await downloads.fetch(result, device: to) { _ in }
+                XCTAssertEqual(try Data(contentsOf: saved), Data(text.utf8))
+                try await Uploads.send(.answer(body), name: replyName, device: to) { state, _ in
+                    XCTAssertTrue(state.complete)
+                }
+                #endif
             } catch {
                 try? await target.delete("pair")
                 throw error

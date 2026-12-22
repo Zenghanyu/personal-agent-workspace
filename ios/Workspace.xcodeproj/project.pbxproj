@@ -80,6 +80,7 @@
 		CA48831570018EDA57D47585 /* DiagnosticsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EB6067213368AEB876C809 /* DiagnosticsUITests.swift */; };
 		CC45AD737B885A33C4487FBE /* AssistantProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48EF16B8C782790F6E24E0EF /* AssistantProfileTests.swift */; };
 		CC6D1C3BCB39BE51491E8A90 /* ShellPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C6DEE2BF48341A6F7BBD7B /* ShellPages.swift */; };
+		CE125BFFBB3E6FC5E4CA1673 /* ReplyExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F1C6760CB8F94FE2F97305 /* ReplyExport.swift */; };
 		D2F6BC88AE3EAE4B08468FF1 /* NavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F4A3FAB29B3D6A9A6E346F3 /* NavigationTests.swift */; };
 		D48D2E27A57D3CC088379625 /* AssistantProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6694331BB23E31B3A8ACE860 /* AssistantProfile.swift */; };
 		D4D4D2157B761B964D644729 /* WebTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26A67E4334C1506A9BDFA44 /* WebTests.swift */; };
@@ -195,6 +196,7 @@
 		A2314A0867C82AEB6D95BA3A /* TaskDeliveries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDeliveries.swift; sourceTree = "<group>"; };
 		A382F204445EFF4B6A6D266A /* SwiftTerm-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "SwiftTerm-LICENSE.txt"; sourceTree = "<group>"; };
 		A3C888F4BB50D2DCE0475E60 /* DeviceCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCopyTests.swift; sourceTree = "<group>"; };
+		A3F1C6760CB8F94FE2F97305 /* ReplyExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyExport.swift; sourceTree = "<group>"; };
 		A5817570BB4AD2443A22F827 /* DeviceCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCopy.swift; sourceTree = "<group>"; };
 		A752F0435E1DFD2E1A17023C /* PhotoExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoExport.swift; sourceTree = "<group>"; };
 		AA4BED7715F06940190A407E /* Screen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screen.swift; sourceTree = "<group>"; };
@@ -342,6 +344,7 @@
 				606CA486BA4B8AD5AE4B8CE2 /* PlanReportPage.swift */,
 				64F2D97EEA0AC3AEA25B6C32 /* PlanReview.swift */,
 				97294BC22A6D34469D04AA73 /* ProjectWeb.swift */,
+				A3F1C6760CB8F94FE2F97305 /* ReplyExport.swift */,
 				129EFCC59062F5C47EFB8402 /* ReplyViews.swift */,
 				1F56C313390CE3B281ABF56F /* Reviews.swift */,
 				AA4BED7715F06940190A407E /* Screen.swift */,
@@ -581,6 +584,7 @@
 				4FB5D28DC9B3BE5748D48C25 /* PlanReportPage.swift in Sources */,
 				7584DE4A5C7201E6BC7E5C65 /* PlanReview.swift in Sources */,
 				928AC3D04C5453C15CF3574F /* ProjectWeb.swift in Sources */,
+				CE125BFFBB3E6FC5E4CA1673 /* ReplyExport.swift in Sources */,
 				E6FE49DF2090F069B58270B3 /* ReplyViews.swift in Sources */,
 				E9D4F538CB47C13D27B19256 /* Reviews.swift in Sources */,
 				75D5F39C60546989F7AA144F /* Screen.swift in Sources */,
@@ -703,7 +707,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 27;
+				CURRENT_PROJECT_VERSION = 28;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
@@ -758,7 +762,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 27;
+				CURRENT_PROJECT_VERSION = 28;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;

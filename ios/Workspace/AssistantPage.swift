@@ -686,6 +686,7 @@ struct MessagePair: View {
                         TaskDeliveries(item: item, device: device)
                     }
                     ReplyFooter(reply: item.result ?? "", summary: item.summary,
+                                job: device.map { LocatedJob(device: $0, item: item) },
                                 canRegenerate: canRegenerate, regenerate: regenerate)
                 }
                 if let error = item.error {

@@ -128,6 +128,7 @@ struct PlanReportPage: View {
                     }
                 }
                 if !job.summary.isEmpty { Text(job.summary).font(.caption).foregroundStyle(.secondary) }
+                ReplyExportButton(job: LocatedJob(device: device, item: job))
                 if fleet.supportsTaskFiles(on: device) {
                     TaskDeliveries(item: job, device: device, tool: step.tool).id(job.id)
                 }

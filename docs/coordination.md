@@ -103,6 +103,10 @@ python -m device coordinator forget DEVICE_ID
 4. 用 `xcrun devicectl device info processes --device "$UDID"` 确认 Workspace 已退出。记录两端 `status` 的 `phone` 计数，在 Mac 开始等待后的 90 秒内向 Mac 发送 `release`。控制命令每行一条，读完一条响应后再发下一条。定期读取 `status`，等 VPS 的计划进入 `completed`，核实两端 `invocations` 各为 1，`phone` 计数未变。
 5. 用同一编号和新时间写入 `WorkspaceFieldFinishExercise.json`，单独运行 `WorkspaceTests/FieldTests/testRecoverPrivatePlanAndFiles`。检查两端 `clients` 归零，临时副本已删除。无论测试是否成功，都向两端发送 `close`，确认 `retired` 和退出状态，清理未消费的测试标记及临时样本。进程六分钟超时。
 
+第 28 版测试还要求 Mac 支持会话版本核对，并把 OMP 的原始答复另存为 Markdown，发送到临时 VPS 后下载核对。服务关闭时，测试目录和该文件一起清除。通过 `status` 的请求计数判断手机是否参与接力。系统可能在测试期间重新启动应用，单看进程列表无法判断手机是否发出请求。
+
+若发布后意外中断，先确认两端临时服务已撤销身份并退出。使用原编号和新时间写入 `WorkspaceFieldRetireExercise.json`，运行 `WorkspaceTests/FieldTests/testRetireInterruptedExercise`。此检查只在本机清除匹配该编号且与日常配对不重叠的临时记录，并复核原钥匙串凭据可读。不要把这个检查当作服务端撤权操作。
+
 ```sh
 #!/bin/sh
 exec omp --model=deepseek/deepseek-flash --thinking=low --no-prewalk --no-tools \
