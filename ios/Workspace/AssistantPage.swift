@@ -271,8 +271,10 @@ struct AssistantPage: View {
         VStack(spacing: 12) {
             HStack {
                 Button { choosing = true } label: {
-                    Label(session?.session.tool ?? target?.name ?? "选择会话", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label(session.map { "\($0.device.name) · \($0.session.project) · \($0.session.tool)" }
+                          ?? target?.name ?? "选择会话", systemImage: "point.3.connected.trianglepath.dotted")
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }.disabled(busy || pending != nil)
                 Spacer()
                 Menu {

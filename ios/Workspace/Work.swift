@@ -174,6 +174,9 @@ struct WorkFailure: LocalizedError {
     var errorDescription: String? {
         switch code {
         case "ambiguous_session": "有多个最近使用的会话，请选一个继续。"
+        case "ambiguous_device": "匹配到多台电脑。请写明一台电脑的名称，或从会话列表选择。"
+        case "ambiguous_project": "匹配到多个项目。请写明一个项目，或从会话列表选择。"
+        case "session_conflict": "指定的电脑或项目和当前会话不同。请切换会话后再发送。"
         case "session_missing": "没有找到对应的会话，请确认工作电脑在线且已授权项目目录。"
         case "session_busy", "writer_busy": "这个会话仍在执行任务，稍后再试。"
         case "read_only": "此会话目前只读。请检查工具是否可用、工作是否结束，以及设备授权。"
@@ -262,23 +265,38 @@ extension Fleet {
     }
 
     func route(_ prompt: String, from previous: Conversation) async throws -> (Device, Conversation) {
+        let continuing = SessionSelection.isContinuation(prompt)
+        let known = online.filter { $0.value.grants.contains("sessions") }.mapValues(\.projects)
         if let id = previous.deviceID {
             guard let device = devices.first(where: { $0.id == id }) else { throw WorkFailure(code: "device_missing") }
-            if previous.ref != nil { return (device, previous) }
+            if let ref = previous.ref {
+                guard online[id] != nil else { throw WorkFailure(code: "device_missing") }
+                guard let pinned = sessions.first(where: { $0.device.client == device.client && $0.id == ref })
+                else { throw WorkFailure(code: "session_missing") }
+                if continuing {
+                    let selected = SessionSelection(prompt, devices: devices, sessions: sessions,
+                                                    online: Set(online.keys), projects: known, pinned: pinned)
+                    if let issue = selected.issue { throw WorkFailure(code: issue) }
+                }
+                return (device, previous)
+            }
         }
-        guard let coordinator = host ?? devices.first(where: { $0.grants.contains("sessions") }) else {
-            throw WorkFailure(code: "host_missing")
-        }
-        let candidates = sessions.filter { online[$0.device.id] != nil }.prefix(400)
-        let route: Route = try await Node(coordinator).post("route",
-            Routing(prompt: prompt, sessions: candidates.map(\.session)))
-        if route.action == "resume", let ref = route.ref, let target = candidates.first(where: { $0.id == ref }),
-           target.session.resumable, target.device.grants.contains("resume") {
-            return (target.device, Conversation(deviceID: target.device.id, ref: ref))
-        }
-        if route.action == "chat" {
+        if !continuing {
             guard let host else { throw WorkFailure(code: "host_missing") }
             return (host, Conversation(thread: previous.thread, deviceID: host.id))
+        }
+        let scope = SessionSelection(prompt, devices: devices, sessions: sessions, online: Set(online.keys), projects: known)
+        if let issue = scope.issue { throw WorkFailure(code: issue) }
+        guard let first = scope.choices.first else { throw WorkFailure(code: "session_missing") }
+        if host == nil && scope.choices.contains(where: { $0.device.client != first.device.client }) {
+            throw WorkFailure(code: "ambiguous_device")
+        }
+        let coordinator = host ?? first.device
+        let route: Route = try await Node(coordinator).post("route",
+            Routing(prompt: scope.prompt, sessions: scope.choices.map(\.session)))
+        if route.action == "resume", let ref = route.ref {
+            let target = try scope.target(for: ref, current: sessions, online: Set(online.keys))
+            return (target.device, Conversation(deviceID: target.device.id, ref: ref))
         }
         throw WorkFailure(code: route.reason ?? "session_missing")
     }

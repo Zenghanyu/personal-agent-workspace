@@ -71,9 +71,7 @@ module Workspace
     end
 
     def matching_names(field, text)
-      names = @options.map { |item| item[field] }.compact.uniq
-      names.select! { |name| name.length > 1 && text.downcase.include?(name.downcase) }
-      names.reject { |name| names.any? { |other| other.length > name.length && other.downcase.include?(name.downcase) } }
+      Planner.matching_names(@options.map { |item| item[field] }, text)
     end
 
     def candidate(text)

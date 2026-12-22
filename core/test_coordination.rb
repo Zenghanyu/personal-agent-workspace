@@ -41,6 +41,13 @@ class CoordinationTest < Minitest::Test
     assert_equal "ambiguous_session", preview("OMP test then Studio review")["steps"][0]["issue"]
   end
 
+  def test_overlapping_device_names_and_explicit_pairs
+    @options << @options[1].merge("slot" => 3, "device" => "Mac Mini", "updated" => 300)
+    assert_equal 3, preview("Mac Mini上的OMP测试，然后 OpenClaw 汇总")["steps"][0]["slot"]
+    assert_equal 1, preview("Mac上的OMP测试，然后 OpenClaw 汇总")["steps"][0]["slot"]
+    assert_equal "ambiguous_session", preview("Mac 和 Mac Mini OMP，然后 OpenClaw 汇总")["steps"][0]["issue"]
+  end
+
   def test_parallel_writers_and_limits
     steps = preview("并行：OMP 检查；OMP 改代码")["steps"]
     assert_equal "same_session", steps[1]["issue"]

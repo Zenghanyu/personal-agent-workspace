@@ -6,7 +6,7 @@ require_relative "planner"
 class PlannerTest < Minitest::Test
   def setup
     @recent = { "ref" => "abc", "tool" => "Codex App", "project" => "web",
-                "updated" => 500, "resumable" => true }
+                "updated" => 500, "resumable" => true, "state" => "idle" }
     @older = @recent.merge("ref" => "def", "tool" => "OMP", "project" => "ios", "updated" => 100)
   end
 
@@ -34,6 +34,19 @@ class PlannerTest < Minitest::Test
     @older["updated"] = 499
     assert_equal "ambiguous_session", plan["reason"]
     assert_equal "def", plan("继续", "ref" => "def")["ref"]
+  end
+
+  def test_exact_names_and_multiple_mentions
+    @older["project"] = "web-api"
+    assert_equal "def", plan("继续WEB-API项目")["ref"]
+    assert_equal "abc", plan("继续 web 项目")["ref"]
+    assert_equal "ambiguous_project", plan("继续 web 和 web-api")["reason"]
+    assert_equal "chat", plan("继续 解释一下")["action"]
+    @older["project"] = "C++"
+    assert_equal "def", plan("接续 C++")["ref"]
+    @recent["state"] = "unknown"
+    assert_equal "read_only", plan["reason"]
+    assert_empty Workspace::Planner.matching_names(%w[web Mac], "webkit machine sample-web")
   end
 
   def test_grants_bound_all_modes

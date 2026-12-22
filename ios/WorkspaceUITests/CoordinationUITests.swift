@@ -63,6 +63,29 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertTrue(read.exists)
     }
 
+    func testAutomaticSessionSelectionAndConflictingTargetKeepsDraft() throws {
+        try open()
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        tap("新对话")
+        let text = "Continue Plan Mac QA OMP report"
+        enter("prompt", text)
+        tap("发送")
+        wait("taskDelivery", "QA · OMP", timeout: 18)
+        let both = "Continue Plan Mac QA and Plan Host QA"
+        enter("prompt", both)
+        tap("发送")
+        let warning = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "匹配到多台电脑")).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertEqual(item("prompt").value as? String, both)
+        XCTAssertTrue(app.buttons["选择会话"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Host test complete"].exists)
+        tap("新对话")
+        enter("prompt", "Summarize the OMP project")
+        tap("发送")
+        wait("replyText", "Host test complete", timeout: 14)
+        XCTAssertFalse(item("taskDelivery").exists)
+    }
+
     func testScheduledPlanWaitsAcrossRelaunchAndCancels() throws {
         try open()
         activity()
