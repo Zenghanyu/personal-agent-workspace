@@ -92,6 +92,8 @@ class BarkTests(unittest.TestCase):
     def test_explicit_consent_validation_and_scope(self):
         for body in (
             {"key": "short"},
+            {"key": "YOUR_KEY"},
+            {"key": "your_device_key"},
             {"key": "https://example.org/untrusted"},
             {"key": "someurl?x=1"},
             {"key": self.key, "endpoint": "https://example.org"},

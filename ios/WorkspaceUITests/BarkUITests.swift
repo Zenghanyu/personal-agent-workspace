@@ -34,8 +34,14 @@ final class BarkUITests: XCTestCase {
         let key = app.secureTextFields["barkKey"]
         XCTAssertTrue(key.waitForExistence(timeout: 7))
         key.tap()
-        key.typeText("simulatedDeviceKey")
+        key.typeText("YOUR_KEY")
         let test = app.buttons["barkTest"]
+        XCTAssertFalse(test.isEnabled)
+        let placeholder = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "YOUR_KEY 是示例")).firstMatch
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 3))
+        app.buttons["barkClear"].tap()
+        key.tap()
+        key.typeText("curl -X GET 'https://api.day.app/simulatedDeviceKey/title/body?group=example&ttl=600'")
         XCTAssertTrue(test.isEnabled)
         test.tap()
         openWorkspaceIfAsked(app, timeout: 5)

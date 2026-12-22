@@ -14,17 +14,35 @@ struct BarkStatus: Codable, Equatable, Sendable {
 }
 
 enum BarkKey {
-    /// Accept a raw key or an example URL copied from Bark. Never send to a user-supplied origin.
-    static func parse(_ input: String) -> String? {
+    private static let base = "https://api.day.app/"
+
+    /// Recognize only the text printed by Bark's GET example. Never interpret a shell command.
+    private static func candidate(_ input: String) -> String? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 4096, text.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-        let value: String
-        if text.hasPrefix("https://api.day.app/") {
-            let key = text.dropFirst("https://api.day.app/".count).prefix { !"/?#".contains($0) }
-            value = String(key)
-        } else {
-            value = text
+        var url = text[...]
+        if text.hasPrefix("curl ") {
+            url = text.dropFirst(text.hasPrefix("curl -X GET ") ? 12 : 5)
+            if let quote = url.first, quote == "'" || quote == "\"" {
+                guard url.count > 2, url.last == quote else { return nil }
+                url = url.dropFirst().dropLast()
+                guard !url.contains(quote) else { return nil }
+            } else if url.contains(where: \.isWhitespace) { return nil }
+            guard url.hasPrefix(base) else { return nil }
         }
+        if url.hasPrefix(base) {
+            return String(url.dropFirst(base.count).prefix { !"/?#".contains($0) })
+        }
+        return text
+    }
+
+    static func placeholder(_ input: String) -> Bool {
+        guard let key = candidate(input)?.lowercased() else { return false }
+        return ["your_key", "yourkey", "your_device_key", "yourdevicekey"].contains(key)
+    }
+
+    static func parse(_ input: String) -> String? {
+        guard let value = candidate(input), !placeholder(value) else { return nil }
         guard (8...128).contains(value.utf8.count),
               value.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
                                       (97...122).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
@@ -104,9 +122,26 @@ extension Fleet {
     }
 
     func handleBark(_ link: BarkLink) async {
-        guard case .verify(let ticket, let code) = link,
-              let device = devices.first(where: { barkTicket(for: $0)?.ticket == ticket }) else { return }
+        guard case .verify(let ticket, let code) = link else { return }
+        // A tap can arrive while the original POST is returning from the paired computer.
+        if let pending = barkRegistration { await pending.value }
+        guard let device = devices.first(where: { barkTicket(for: $0)?.ticket == ticket }) else { return }
         await confirmBark(ticket: ticket, code: code, device: device)
+    }
+
+    func beginBark(key: String, on device: Device) {
+        guard barkRegistration == nil, !barkVerifying, BarkKey.parse(key) == key,
+              devices.contains(where: { $0.client == device.client }) else { return }
+        barkMessage = nil
+        barkRegistration = Task {
+            defer { barkRegistration = nil }
+            do {
+                let ticket = try await Node(device).startBark(key: key)
+                guard devices.contains(where: { $0.client == device.client }) else { return }
+                setBarkTicket(ticket, for: device)
+                barkMessage = "测试通知已提交，请到 Bark 查看。"
+            } catch { barkMessage = Self.describeBarkFailure(error) }
+        }
     }
 
     func confirmBark(ticket: String, code: String, device: Device) async {

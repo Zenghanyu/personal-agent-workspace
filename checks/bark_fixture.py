@@ -49,6 +49,9 @@ async def main():
         assert key == "simulatedDeviceKey"
         assert owner not in url and "Workspace Alert QA" not in body and "private" not in body
         await outbox.put(url)
+        if url.startswith("paw-workspace://verify/"):
+            # Tap the banner before the originating POST has finished.
+            await asyncio.sleep(3)
         return "sent"
 
     bark.post = simulated_post
@@ -79,7 +82,6 @@ async def main():
         print("Isolated TLS service ready", flush=True)
         verification = await asyncio.wait_for(outbox.get(), timeout=130)
         assert verification.startswith("paw-workspace://verify/")
-        await asyncio.sleep(2)
         await tap(verification)
         print("Returned via test notification", flush=True)
         async with asyncio.timeout(40):

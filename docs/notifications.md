@@ -14,7 +14,7 @@
 使用个人签名也可以通过 [Bark · 给你的手机发推送](https://apps.apple.com/cn/app/id1403753865) 收到后台通知。支持官方默认服务器。只在你信任的节点上启用。它会知道这台手机的 Bark 推送 Key，获得 Key 的人可以向这台手机发通知。
 
 1. 在需要提醒的电脑或 VPS 上执行 `python -m device bark enable`，然后重启对应的 Workspace 节点。使用自定义数据目录时，将 `--home NODE_DIRECTORY` 放在 `bark` 之前。已安装旧版项目回调的用户需要[更新该项目的回调并按工具要求重新审阅](agent-reviews.md)。
-2. 在 iPhone 打开 Bark，允许通知。复制默认地址，它以 `https://api.day.app/` 开头。地址中含有私密 Key，请勿分享或截图。
+2. 在 iPhone 打开 Bark，点 Enable 并允许通知。选择默认服务器 api.day.app，点 GET 示例下方的 Copy。如果仍显示 YOUR_KEY，先到「设置 → 通知 → Bark」检查是否允许通知，并在 Bark 中确认注册成功。复制的内容包含手机的私密 Key，请勿分享或截图。Workspace 可以直接提取完整地址或 GET 示例中的 Key，不会执行命令。
 3. 进入 Workspace「助手 → 铃铛 → Bark 后台提醒」，选择一台设备，粘贴地址，点「发送绑定测试」。只会向该设备发送解析后的 Key。点收到的验证通知返回，或者手动填写六位验证码。五分钟内验证有效，五次错误后失效。若要另一台设备也能通知，请单独为它绑定。
 4. 看到「已验证并开启」后，按主屏幕手势离开 Workspace。遇到授权或提问，点 Bark 通知并选择打开 Workspace。确认 iPhone 仍能通过 Tailscale 连接原设备。
 

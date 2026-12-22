@@ -2,6 +2,23 @@ import XCTest
 @testable import Workspace
 
 final class BarkTests: XCTestCase {
+    func testBarkGETExampleAndMissingNotificationPermission() {
+        let key = "Device_Key-123456"
+        let url = "https://api.day.app/\(key)/title/body?group=example&ttl=600"
+        for example in ["curl -X GET '\(url)'", "curl \"\(url)\"", "curl \(url)", "curl -X GET \(url)"] {
+            XCTAssertEqual(BarkKey.parse(example), key)
+            let disabled = example.replacingOccurrences(of: key, with: "YOUR_KEY")
+            XCTAssertNil(BarkKey.parse(disabled))
+            XCTAssertTrue(BarkKey.placeholder(disabled))
+        }
+        for input in ["YOUR_KEY", "your_key", "Your_Device_Key", "https://api.day.app/your_key/example",
+                      "curl -X POST '\(url)'", "curl -X GET '\(url)' extra", "curl '\(url)' '\(url)'",
+                      "curl '\(url)'\\", "curl -X GET '\(url)\n'", "curl -X GET 'http://api.day.app/\(key)'",
+                      "curl -X GET 'https://api.day.app.fake/\(key)'"] {
+            XCTAssertNil(BarkKey.parse(input))
+        }
+    }
+
     func testExtractOnlyOfficialDeviceKey() {
         let key = "Sample-Private_Key123456"
         for value in [key, " https://api.day.app/\(key)/这里改为推送内容  \n",

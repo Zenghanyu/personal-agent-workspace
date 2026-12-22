@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .access import authenticated, capabilities
 
@@ -56,6 +56,13 @@ def load_secret(home):
 class BindRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     key: str = Field(pattern="^[a-zA-Z0-9_-]{8,128}$", repr=False)
+
+    @field_validator("key")
+    @classmethod
+    def reject_example(cls, value):
+        if value.lower() in {"your_key", "yourkey", "your_device_key", "yourdevicekey"}:
+            raise ValueError("bark_example_key")
+        return value
 
 
 class Verification(BaseModel):

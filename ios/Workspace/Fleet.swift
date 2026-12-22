@@ -14,6 +14,7 @@ final class Fleet: ObservableObject {
     @Published var alertedDevice: Device?
     @Published var barkMessage: String?
     @Published var barkVerifying = false
+    @Published var barkRegistration: Task<Void, Never>?
     @Published private var barkTickets: [String: BarkTicket] = [:]
     @Published private(set) var unavailable = Set<String>()
     private var consecutiveErrors: [String: Int] = [:]

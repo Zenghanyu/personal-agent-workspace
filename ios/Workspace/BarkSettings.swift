@@ -16,7 +16,7 @@ struct BarkSettings: View {
             .sorted { $0.role == "primary" && $1.role != "primary" }
     }
     private var device: Device? { devices.first { $0.client == choice } ?? devices.first }
-    private var working: Bool { busy || fleet.barkVerifying }
+    private var working: Bool { busy || fleet.barkVerifying || fleet.barkRegistration != nil }
     private var key: String? { BarkKey.parse(address) }
 
     var body: some View {
@@ -24,7 +24,7 @@ struct BarkSettings: View {
             Section {
                 Label("离开 Workspace 后也能收到请求", systemImage: "bell.badge.fill")
                     .font(.headline).foregroundStyle(.indigo)
-                Text("在 Bark 中允许通知，复制默认服务器的推送地址，再为每台需要提醒的设备单独绑定。")
+                Text("Bark 首页点 Enable 并允许通知，再点 GET 示例下方的 Copy。回到这里粘贴即可。")
                     .font(.callout)
                 Link("在 App Store 打开 Bark", destination: URL(string: "https://apps.apple.com/app/id1403753865")!)
             }
@@ -82,15 +82,33 @@ struct BarkSettings: View {
                         }
                     } else if !bark.active || updating {
                         Section {
-                            SecureField("粘贴 Bark 推送地址或设备 Key", text: $address)
-                                .textInputAutocapitalization(.never).autocorrectionDisabled().focused($writing)
-                                .accessibilityIdentifier("barkKey")
+                            HStack {
+                                SecureField("推送地址、GET 示例或 Key", text: $address)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($writing)
+                                    .accessibilityIdentifier("barkKey")
+                                if address.isEmpty {
+                                    PasteButton(payloadType: String.self) { strings in
+                                        writing = false
+                                        address = strings.first ?? ""
+                                    }.labelStyle(.titleOnly).buttonStyle(.borderless)
+                                        .accessibilityIdentifier("barkPaste")
+                                } else {
+                                    Button("清空", systemImage: "xmark.circle.fill") { address = "" }
+                                        .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("barkClear")
+                                }
+                            }
                             if !address.isEmpty && key == nil {
-                                Text("请使用默认的 https://api.day.app/ 地址或完整设备 Key。")
+                                Text(BarkKey.placeholder(address)
+                                     ? "YOUR_KEY 是示例。请在 Bark 点 Enable 并允许通知，再点 Copy 重新复制。"
+                                     : "请粘贴 Bark 的 GET 示例、默认服务器地址或完整设备 Key。")
                                     .font(.footnote).foregroundStyle(.orange)
+                            } else if key != nil {
+                                Label("已识别 Bark 设备 Key", systemImage: "checkmark.circle")
+                                    .font(.footnote).foregroundStyle(.green)
                             }
                             Button { send(device) } label: {
-                                if busy { ProgressView() }
+                                if busy || fleet.barkRegistration != nil { ProgressView() }
                                 else { Label("发送绑定测试", systemImage: "paperplane") }
                             }.disabled(key == nil || working).accessibilityIdentifier("barkTest")
                         } header: { Text("绑定到 " + device.name) } footer: {
@@ -134,20 +152,9 @@ struct BarkSettings: View {
 
     private func send(_ device: Device) {
         guard !working, let key else { return }
-        busy = true
         writing = false
         address = ""
-        fleet.barkMessage = nil
-        Task {
-            defer { busy = false }
-            do {
-                let ticket = try await Node(device).startBark(key: key)
-                guard fleet.devices.contains(where: { $0.client == device.client }) else { return }
-                fleet.setBarkTicket(ticket, for: device)
-                fleet.barkMessage = "测试通知已提交，请到 Bark 查看。"
-                try? await fleet.verifyConnection(to: device)
-            } catch { fleet.barkMessage = Fleet.describeBarkFailure(error) }
-        }
+        fleet.beginBark(key: key, on: device)
     }
 
     private func disable(_ device: Device) {
