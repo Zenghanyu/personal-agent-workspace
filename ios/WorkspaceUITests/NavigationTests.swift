@@ -101,6 +101,12 @@ final class NavigationTests: XCTestCase {
         app.navigationBars["设备"].buttons["添加设备"].tap()
         let pairing = app.navigationBars["添加设备"]
         XCTAssertTrue(pairing.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["在电脑上打开 Workspace"].waitForExistence(timeout: 3))
+        let instructions = app.buttons["VPS 或命令行配对"]
+        XCTAssertTrue(instructions.waitForExistence(timeout: 3))
+        instructions.tap()
+        XCTAssertTrue(app.staticTexts["python -m device invite"].waitForExistence(timeout: 3))
+        instructions.tap()
         let field = app.secureTextFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         let confirm = app.buttons["确认配对"]

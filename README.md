@@ -12,6 +12,7 @@
 
 ## 文档
 
+- [双击启动 Mac 或 Windows 电脑端，扫码配对并调整权限](docs/desktop.md)
 - [产品需求](docs/product-requirements.md)
 - [架构与开发路线](docs/architecture.md)
 - [当前进度与 iPhone 实机联调清单](docs/iphone-checkpoint.md)
@@ -35,7 +36,7 @@
 
 ### iPhone 客户端
 
-1. 先按[节点说明](docs/iphone-checkpoint.md)在自有电脑或 VPS 上配置设备服务。
+1. 在 Mac 或 Windows 上用[桌面窗口](docs/desktop.md)设置电脑。VPS 及高级配置按[节点说明](docs/iphone-checkpoint.md)操作。
 2. 用 Xcode 打开 [Workspace.xcodeproj](ios/Workspace.xcodeproj)，选择 Workspace，运行到 iOS 17 及以上系统。真机需要签名团队。
 3. 在 iPhone 打开「添加设备」，扫描设备生成的单次二维码，或粘贴完整配对信息。核对名称与证书指纹后连接。手机密钥存入本机钥匙串。
 4. 在「助手」发起任务，在「动态」查看任务和会话，在「工作台」选择一台已授权终端的设备。高级选项中的 OpenClaw 直连只供网关所有者调试。

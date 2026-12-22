@@ -14,11 +14,15 @@ struct PairDevice: View {
         NavigationStack {
             Form {
                 Section {
-                    Label("在电脑或 VPS 上生成配对码", systemImage: "terminal")
-                    Text("python -m device invite")
-                        .font(.subheadline.monospaced()).textSelection(.enabled)
-                    Text("确保这台 iPhone 能通过 Tailscale 访问设备。每个配对码只能使用一次，5 分钟内有效。")
+                    Label("在电脑上打开 Workspace", systemImage: "desktopcomputer")
+                    Text("连接同一个 Tailscale 网络。在电脑上选择要给这台 iPhone 的权限，点「生成配对码」。")
                         .font(.footnote).foregroundStyle(.secondary)
+                    DisclosureGroup("VPS 或命令行配对") {
+                        Text("python -m device invite")
+                            .font(.subheadline.monospaced()).textSelection(.enabled)
+                        Text("不方便扫码时，加上 --json 获取完整配对信息。请核对邀请中的权限。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     Button {
@@ -30,7 +34,7 @@ struct PairDevice: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onChange(of: text) { failure = nil }
                 } footer: {
-                    Text("无图形界面的 VPS 可使用 invite --json 输出配对信息。请勿分享配对码。")
+                    Text("每个配对码只能使用一次，5 分钟内有效。连接前请核对名称、指纹与权限。不要转发配对码。")
                 }
                 if let invite = try? Invitation.parse(text) {
                     Section("核对设备") {

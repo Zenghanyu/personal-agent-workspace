@@ -1,5 +1,7 @@
 # Windows 安装说明
 
+首次使用可直接参考[电脑端图形配对](desktop.md)，双击项目根目录中的 `Workspace.cmd`。以下步骤适用于需要手工配置的用户。
+
 Workspace 目前为开发预览，尚未完成 Windows 实机验收。以下步骤适用于已安装 Python 3.13 x64、Ruby、Tailscale 的 Windows 11 普通用户。请先在仓库根目录打开 PowerShell。
 
 ## 安装
