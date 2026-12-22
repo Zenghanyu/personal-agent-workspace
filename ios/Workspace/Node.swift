@@ -56,6 +56,7 @@ struct Invitation: Decodable, Sendable {
         if let grants = invite.grants {
             guard Set(grants).count == grants.count,
                   !grants.contains("skydive") || grants.contains("screen"),
+                  !grants.contains("resume") || grants.contains("sessions"),
                   !grants.contains("replies") || grants.contains("sessions"),
                   grants.allSatisfy({ Device.capabilities[$0] != nil })
             else { throw NodeError.invite }

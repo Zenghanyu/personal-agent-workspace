@@ -41,6 +41,10 @@ final class PairTests: XCTestCase {
             try Invitation.parse(String(decoding: JSONSerialization.data(withJSONObject: input), as: UTF8.self))
         }
         XCTAssertNil(try parse().grants)
+        input["grants"] = ["resume"]
+        XCTAssertThrowsError(try parse())
+        input["grants"] = ["sessions", "resume"]
+        XCTAssertEqual(try parse().grants, ["sessions", "resume"])
         input["grants"] = ["replies"]
         XCTAssertThrowsError(try parse())
         input["grants"] = ["sessions", "replies"]
@@ -96,6 +100,95 @@ final class PairTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor
+    func testDesktopPermissionChangesWithoutRepairing() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Access QA" else {
+            throw XCTSkip("Dedicated desktop pairing simulator required")
+        }
+        let invite = try disposableInvite("WorkspaceAccessQA.json")
+        guard invite.name == "Workspace Access QA", invite.grants == ["files"] else { throw NodeError.invite }
+        let suite = "test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fleet = Fleet(defaults: defaults)
+        try await fleet.pair(invite)
+        let first = try XCTUnwrap(fleet.devices.first)
+        let node = try Node(first)
+        defer { try? first.credential.remove() }
+        XCTAssertEqual(fleet.online[first.id]?.projects, [])
+
+        // The local test harness alone edits the grant. No admin route exists on the node.
+        func step(_ name: String) async throws {
+            let signal = URL.cachesDirectory.appending(path: "WorkspaceAccessQA-" + name)
+            try Data().write(to: signal, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: signal) }
+            for _ in 0..<150 {
+                if !FileManager.default.fileExists(atPath: signal.path) { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTFail("Desktop fixture timeout at " + name)
+            throw NodeError.offline
+        }
+
+        try await step("project")
+        await fleet.refresh()
+        XCTAssertEqual(fleet.online[first.id]?.projects, [])
+        XCTAssertTrue(fleet.sessions.isEmpty)
+        try await step("read")
+        await fleet.refresh()
+        let read = try XCTUnwrap(fleet.sessions.first)
+        XCTAssertEqual(read.device.client, first.client)
+        XCTAssertEqual(read.session.project, "Example")
+        XCTAssertFalse(read.session.resumable)
+        let replies = try await node.recentReplies(for: read.session)
+        XCTAssertEqual(replies.messages, ["Fixture ready"])
+
+        try await step("resume")
+        await fleet.refresh()
+        let restored = Fleet(defaults: defaults)
+        XCTAssertEqual(restored.devices.first?.client, first.client)
+        XCTAssertEqual(restored.devices.first?.address, first.address)
+        XCTAssertEqual(restored.devices.first?.grants, ["files", "resume", "sessions"])
+        await restored.refresh()
+        let current = try XCTUnwrap(restored.sessions.first)
+        XCTAssertTrue(current.session.resumable)
+        XCTAssertFalse(SessionReplies.allowed(on: current.device))
+        XCTAssertEqual(current.session.ref, read.session.ref)
+        do {
+            _ = try await node.recentReplies(for: read.session)
+            XCTFail("Stale session was allowed to read replies")
+        } catch NodeError.forbidden {}
+        let request = Submission(thread: UUID().uuidString.lowercased(), prompt: "继续 OMP",
+                                 ref: current.session.ref, mode: .assisted, automatic: [], project: "Example")
+        let waiting = try await node.submit(request)
+        XCTAssertEqual(waiting.state, "waiting")
+        var result = try await node.update(waiting.id, approve: true)
+        for _ in 0..<100 {
+            if ["completed", "failed", "cancelled"].contains(result.state) { break }
+            try await Task.sleep(for: .milliseconds(100))
+            result = try await node.job(waiting.id)
+        }
+        XCTAssertEqual(result.state, "completed")
+        XCTAssertEqual(result.result, "plain")
+        await restored.refresh()
+        XCTAssertEqual(restored.history[first.id]?.first?.id, waiting.id)
+        try await step("withdraw")
+        await restored.refresh()
+        XCTAssertEqual(restored.online[first.id]?.projects, [])
+        XCTAssertTrue(restored.sessions.isEmpty)
+        XCTAssertTrue(restored.jobs.isEmpty)
+        do {
+            let _: SessionCatalog = try await node.get("sessions")
+            XCTFail("Stale device was allowed to discover sessions")
+        } catch NodeError.forbidden {}
+        let final = try XCTUnwrap(Fleet(defaults: defaults).devices.first)
+        XCTAssertEqual(final.grants, ["files"])
+        XCTAssertEqual(final.client, first.client)
+        try await restored.unpair(final)
+        XCTAssertTrue(restored.devices.isEmpty)
+        try await step("done")
+    }
+
     @MainActor
     func testDeclinesChangedPermissions() async throws {
         let invite = try disposableInvite("WorkspaceGrantsTest.json")

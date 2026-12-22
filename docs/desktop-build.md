@@ -14,7 +14,7 @@ python3.13 -m venv .build/packaging
 
 Apple 芯片 Mac 生成 `.build/desktop/Workspace-macOS-arm64.zip`。ZIP 内保留应用的资源、插件、辅助程序和符号链接。打包使用本机临时签名，不选择开发者团队，不申请证书或公证。
 
-本次 Apple 芯片预览版为 0.1.0，电脑端构建号 2，与 iPhone 的构建号分别管理。构建器检查主程序、Python、Qt、tmux、录屏组件及其动态库，以最高的部署目标填写 `LSMinimumSystemVersion`。本次构建需要 macOS 27.0 或更高版本，在 macOS 27.2.1 测试。要支持更早系统，需要换用兼容的依赖并在目标系统上测试。
+本次 Apple 芯片预览版为 0.1.0，电脑端构建号 3，与 iPhone 的构建号分别管理。构建器检查主程序、Python、Qt、tmux、录屏组件及其动态库，以最高的部署目标填写 `LSMinimumSystemVersion`。本次构建需要 macOS 27.0 或更高版本，在 macOS 27.2.1 测试。要支持更早系统，需要换用兼容的依赖并在目标系统上测试。
 
 单独运行原生组件测试时需要完整 Xcode。若默认命令行工具找不到 `XCTest`，可以只为本次命令选择 Xcode。下面的测试使用合成画面和模拟的桌面操作，不会开启录屏和 Skydive。
 
@@ -45,9 +45,27 @@ py -3.13 -m venv .build\packaging
 脚本把生成的 ZIP 解压到一个带空格的临时目录，清除命令搜索路径中的开发工具后启动程序。Mac 会检查签名和内置 tmux 的实际位置。两端都应打印 `Workspace package checked`、文件名和 SHA-256 摘要。默认不会覆盖旧产物。再次构建可加 `--output .build/preview-2`。
 
 - 测试使用临时节点、测试证书和仅监听本机的 HTTPS 服务。检查离屏窗口、图标和配对码图像、单次注册、服务重启后的身份连续性及撤权。没有调用 Tailscale、模型、相机或录屏。
-- 使用合成的 OMP 会话检查项目发现。能找到 Ruby 时，重启后发起辅助模式任务，在等待批准时取消，随后撤回接续权限并核对只读状态。找不到 Ruby 时，检查接续授权被拒绝且会话仍可见。自检输出分别包含 `assisted session` 或 `read-only without Ruby`。
+- 启动时跳过项目，连接后再登记首个项目。使用合成的 OMP 会话检查项目发现。能找到 Ruby 时，重启后发起辅助模式任务，在等待批准时取消，随后撤回接续权限并核对只读状态。找不到 Ruby 时，检查接续授权被拒绝且会话仍可见。自检输出分别包含 `assisted session` 或 `read-only without Ruby`。
 - 测试程序模拟手机上传 `测试 1.bin`，传到一半时检查文件仍不可见。重启后续传，分段下载并核对内容，撤权后再试一次下载应被拒绝。
 - 加上 `--terminal` 会新建一条临时终端连接，通过 WebSocket 发送固定指令。Mac 验证分段组成的输出，Windows 核对 PowerShell 计算出的乘积。只回显按键不能通过。测试结束后删除临时终端。预览包的 `--check` 跳过终端，`--check-terminal` 包含终端。
 - 脚本检查的是包内运行环境。首次从互联网下载后的系统拦截、真人扫码、外网连通性、实际录屏和系统授权仍需在目标电脑与手机上验证。
 
 自托管的 OpenClaw、各 Agent 工具、Ruby、Tailscale 与用户项目不会打入 ZIP。任务规划和接续依赖外部 Ruby 与对应工具。此包不安装开机服务。只有在窗口明确确认[授权接续](desktop.md)时才会开启本机接续能力，运行中的高级节点请继续按原部署方式维护。发行前仍需完成依赖及其许可复核和平台正式签名流程。
+
+## 用 iPhone 模拟器验证权限变化
+
+在 Mac 上准备一个名为 `Workspace Access QA` 的空白模拟器并启动。两边的终端都设置 `SIM` 为这台模拟器的 UDID，`DD` 为同一个独立的构建目录。在仓库根目录使用带 Ruby、Xcode 和 `desktop/test-requirements.txt` 依赖的环境运行。
+
+```sh
+xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" build-for-testing -only-testing:WorkspaceTests
+xcrun simctl install "$SIM" "$DD/Build/Products/Debug-iphonesimulator/Workspace.app"
+python -m checks.access_fixture --simulator "$SIM"
+```
+
+等待第一边显示 `Ready for PairTests`，四分钟内在第二个终端执行测试。
+
+```sh
+xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test-without-building -only-testing:WorkspaceTests/PairTests/testDesktopPermissionChangesWithoutRepairing
+```
+
+核对测试通过且第一边打印 `Completed done`。测试使用仅监听回环地址的临时电脑端、模拟器缓存中的一次性配对码、合成会话及模拟 OMP 子进程。Python 进程在本机执行授权操作，手机没有改权接口。测试模拟重新加载配对数据，结束时解除测试配对，不接触日常服务。
