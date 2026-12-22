@@ -153,6 +153,32 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(record["issue"])
         self.assertEqual(self.client.get("/api/skydive", headers=self.also).json()["history"], [])
 
+    def test_disconnect_receipt_is_private_and_does_not_probe_or_restart_gui(self):
+        self.view()
+        payload = order("hold this")
+        path = "/api/skydive/runs/" + payload["id"]
+        ws = self.enterContext(self.connect())
+        ws.send_json(payload)
+        for phase in ["opening", "sent", "working"]:
+            self.assertEqual(ws.receive_json()["phase"], phase)
+        with patch("device.skydive.spawn", side_effect=AssertionError("must not launch")):
+            self.assertIsNone(self.client.get(path, headers=self.auth).json()["elapsed"])
+            self.assertEqual(self.client.get(path, headers=self.also).status_code, 404)
+            self.assertEqual(self.client.get(path, headers=self.limited).status_code, 403)
+            ws.close()
+            for _ in range(100):
+                result = self.client.get(path, headers=self.auth)
+                if result.json()["elapsed"] is not None:
+                    break
+                time.sleep(0.03)
+            self.assertEqual(result.json()["id"], payload["id"])
+            self.assertEqual(result.json()["issue"], "connectionLost")
+            self.assertTrue(result.json()["closed"])
+            self.assertNotIn(payload["prompt"], result.text)
+            self.assertEqual((self.home / "attempts").read_text(), "started\n")
+            self.app.state.store.set_grants(self.owner, ["screen"])
+            self.assertEqual(self.client.get(path, headers=self.auth).status_code, 403)
+
     def test_explicit_consent_duration_and_executable_pin(self):
         self.view()
         for body in [
@@ -211,7 +237,9 @@ class DesktopTests(unittest.TestCase):
         ws = self.open_active()
         screen.close()
         self.assertEqual(ws.receive_json()["phase"], "closing")
-        self.assertTrue(ws.receive_json()["closed"])
+        event = ws.receive_json()
+        self.assertTrue(event["closed"])
+        self.assertEqual(event["issue"], "connectionLost")
 
     def test_stop_on_control_disconnect(self):
         self.view()

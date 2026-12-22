@@ -229,12 +229,13 @@ class Desktop:
                 (max(0, elapsed), event.issue, event.sent, event.closed, event.forced, owner, order.id),
             )
 
-    def history(self, owner):
+    def history(self, owner, run_id=None):
         with self.store.db() as db:
             rows = db.execute(
                 """SELECT id,reason,created,seconds,elapsed,issue,sent,closed,forced
-                  FROM desktop_runs WHERE owner=? AND created>? ORDER BY created DESC LIMIT 24""",
-                (owner, time.time() - 86400 * 30),
+                  FROM desktop_runs WHERE owner=? AND created>? AND (? IS NULL OR id=?)
+                  ORDER BY created DESC LIMIT 24""",
+                (owner, time.time() - 86400 * 30, run_id, run_id),
             ).fetchall()
         return [
             {
@@ -257,9 +258,15 @@ class Desktop:
                 final = Event(phase="ended", issue="screenRequired", sent=False)
             else:
                 final = Event(phase="ended", issue="exitUnconfirmed")
-                final = await watch(
-                    socket, proc, order, lambda: authorized() and socket.app.state.view_lease is lease
-                )
+
+                def interrupted():
+                    if not authorized():
+                        return "not_granted"
+                    if socket.app.state.view_lease is not lease:
+                        return "connectionLost"
+                    return None
+
+                final = await watch(socket, proc, order, interrupted)
         except ValueError:
             if proc is None:
                 final = Event(phase="ended", issue="helperChanged", sent=False)
@@ -288,7 +295,7 @@ async def transmit(socket, event):
         return False
 
 
-async def watch(socket, proc, order, valid):
+async def watch(socket, proc, order, interrupted):
     loop = asyncio.get_running_loop()
     last = loop.time()
     end = last + order.seconds
@@ -299,8 +306,8 @@ async def watch(socket, proc, order, valid):
         nonlocal last, reason
         try:
             while True:
-                if not valid():
-                    reason = "not_granted"
+                if problem := interrupted():
+                    reason = problem
                     break
                 now = loop.time()
                 if now >= end:
@@ -322,8 +329,9 @@ async def watch(socket, proc, order, valid):
                         action, "connectionLost"
                     )
                     break
-                if loop.time() - last >= 5 or not valid():
-                    reason = "connectionLost"
+                problem = interrupted()
+                if loop.time() - last >= 5 or problem:
+                    reason = problem or "connectionLost"
                     break
                 if loop.time() - last >= 0.25:
                     proc.stdin.write(b"watch\n")
@@ -338,8 +346,8 @@ async def watch(socket, proc, order, valid):
                         proc.stdin.write(b"takeover\n" if reason == "takeover" else b"cancel\n")
                     proc.stdin.close()
 
-    if not valid():
-        return Event(phase="ended", issue="not_granted", sent=False)
+    if problem := interrupted():
+        return Event(phase="ended", issue=problem, sent=False)
     request = dict(nonce=order.id, prompt=order.prompt, seconds=order.seconds)
     proc.stdin.write(json.dumps(request, ensure_ascii=False).encode() + b"\n")
     await asyncio.wait_for(proc.stdin.drain(), 2)
@@ -384,6 +392,18 @@ async def info(request: Request, client=Depends(requires("skydive"))):
     if desktop.allowed(request.headers.get("authorization")) != client["id"]:
         raise HTTPException(403, "not_granted")
     return dict(status=status, history=desktop.history(client["id"]))
+
+
+@router.get("/api/skydive/runs/{run_id}")
+async def receipt(run_id: ID, request: Request, client=Depends(requires("skydive"))):
+    """Reconcile a disconnected viewer without starting or probing any desktop process."""
+    desktop = request.app.state.desktop
+    if not GRANTS <= set(client["grants"]):
+        raise HTTPException(403, "not_granted")
+    rows = desktop.history(client["id"], run_id)
+    if not rows:
+        raise HTTPException(404, "unknown_run")
+    return rows[0]
 
 
 @router.websocket("/api/skydive/run")
