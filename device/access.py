@@ -15,7 +15,7 @@ def capabilities(settings):
     if settings.terminal and os.name == "posix" and shutil.which("tmux"):
         grants.add("terminal")
     if os.name == "posix" and settings.directory.is_dir() and not settings.directory.is_symlink():
-        grants.add("files")
+        grants.update({"files", "upload"})
     return grants
 
 

@@ -1,5 +1,7 @@
 """Private API for paired iOS clients."""
 
+import asyncio
+import contextlib
 import platform
 import time
 from contextlib import asynccontextmanager
@@ -22,6 +24,8 @@ from .tasks import Engine
 from .tasks import router as task_router
 from .terminal import Terminals
 from .terminal import router as terminal_router
+from .uploads import Uploads
+from .uploads import router as upload_router
 
 
 class PairRequest(BaseModel):
@@ -46,6 +50,8 @@ def create_app(home: Path, settings: Settings):
     app.state.engine = Engine(store, settings, app.state.catalog)
     app.state.terminals = Terminals(store, settings)
     app.state.deliveries = Deliveries(settings.directory)
+    app.state.uploads = Uploads(store, app.state.deliveries)
+    app.include_router(upload_router)
     app.include_router(delivery_router)
     app.include_router(terminal_router)
     app.include_router(sessions_router)
@@ -81,6 +87,9 @@ def create_app(home: Path, settings: Settings):
         store.revoke(client["id"])
         await app.state.engine.revoke(client["id"])
         await app.state.terminals.revoke(client["id"])
+        if "upload" in client["grants"]:
+            with contextlib.suppress(HTTPException):
+                await asyncio.to_thread(app.state.uploads.revoked)
         return Response(status_code=204)
 
     @app.get("/api/status")

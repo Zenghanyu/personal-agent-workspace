@@ -83,6 +83,8 @@ def main():
             parser.error(f"Available grants: {sorted(available)}")
         if "resume" in grants and "sessions" not in grants:
             parser.error("The resume grant also needs sessions")
+        if "upload" in grants and "files" not in grants:
+            parser.error("The upload grant also needs files")
         payload = store.invite(settings, grants)
         encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
         if args.json:
