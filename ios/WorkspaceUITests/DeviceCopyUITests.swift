@@ -27,7 +27,13 @@ final class DeviceCopyUITests: XCTestCase {
         app.launch()
         showOriginal()
         hit("cacheToDevice").tap()
+        let automatic = app.switches["cacheRecovery"].firstMatch
+        XCTAssertTrue(automatic.waitForExistence(timeout: 7))
+        XCTAssertEqual(automatic.value as? String, "0")
+        automatic.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(automatic.value as? String, "1")
         hit("confirmCache").tap()
+        _ = hit("cacheRecoveryUntil", timeout: 9)
         _ = hit("cacheComplete", timeout:30)
         XCTAssertFalse(app.staticTexts["文件已校验"].exists)
         app.buttons["关闭"].firstMatch.tap()

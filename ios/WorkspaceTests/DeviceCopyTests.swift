@@ -7,6 +7,20 @@ final class DeviceCopyTests: XCTestCase {
     private let checksum = String(repeating: "b", count: 64)
     private let slot = String(repeating: "c", count: 64)
 
+    func testAutomaticRecoveryRetainsLegacySendingAndChecksDeadline() throws {
+        func read(_ body: String) throws -> SendingState {
+            try JSONDecoder().decode(SendingState.self, from: Data(body.utf8)).checked()
+        }
+        XCTAssertTrue(try read(#"{"state":"sending","issue":null}"#).active)
+        XCTAssertFalse(try read(#"{"state":"failed","issue":"receiver_offline"}"#).active)
+        let waiting = try read(#"{"state":"waiting","issue":"receiver_offline","expires":120,"retryAt":60}"#)
+        XCTAssertTrue(waiting.active)
+        XCTAssertEqual(waiting.expires, 120)
+        XCTAssertThrowsError(try read(#"{"state":"waiting"}"#))
+        XCTAssertThrowsError(try read(#"{"state":"waiting","expires":0,"retryAt":-1}"#))
+        XCTAssertThrowsError(try read(#"{"state":"inactive"}"#))
+    }
+
     func testMetadataAndMatching() throws {
         let address = NodeAddress(endpoint: "https://127.0.0.1:17468", pin: key)
         let source = Device(id: id, name: "Mac", role: "primary", platform: "Darwin",
@@ -56,6 +70,7 @@ final class DeviceCopyTests: XCTestCase {
         let origin = try XCTUnwrap(fleet.devices.first { $0.role == "primary" })
         let target = try XCTUnwrap(fleet.devices.first { $0.role == "host" })
         XCTAssertEqual(fleet.cacheTargets(from: origin), [target])
+        XCTAssertEqual(fleet.online[origin.id]?.transferRecovery, true)
         let item = try XCTUnwrap(fleet.deliveries[origin.client]?.files.first)
         XCTAssertEqual(item.name,"Workspace-Relay.txt")
         XCTAssertGreaterThan(item.size, Int64(2 * Downloads.chunkSize))

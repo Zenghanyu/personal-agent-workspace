@@ -82,11 +82,17 @@ struct CacheEditor: View {
     @State private var sending = false
     @State private var issue: String?
     @State private var recent: SendingState?
+    @State private var autoResume = false
     @State private var revision = 0
     @State private var cancelling = false
 
     private var permitted: Bool {
         fleet.cacheTargets(from: source).contains { $0.client == target.client }
+    }
+
+    private var canChooseRecovery: Bool {
+        permitted && fleet.online[source.id]?.transferRecovery == true &&
+            record?.complete != true && recent?.active != true
     }
 
     var body: some View {
@@ -102,8 +108,17 @@ struct CacheEditor: View {
                         Text("7 天").tag(7)
                     }.disabled(sending)
                 }
+                if canChooseRecovery {
+                    Toggle("断线后自动续传", isOn: $autoResume)
+                        .disabled(sending || !checked).accessibilityIdentifier("cacheRecovery")
+                }
             } footer: {
-                Text("这份副本只在目标设备上向当前配对提供。目标系统账号仍能读取。文件内容和名称会传到该设备。")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("这份副本只在目标设备上向当前配对提供。目标系统账号仍能读取。文件内容和名称会传到该设备。")
+                    if canChooseRecovery {
+                        Text("开启后，原设备会加密保留这份文件的临时写入凭证，最长 1 小时。服务重启后也会尝试续传。")
+                    }
+                }
             }
             Section {
                 if let record, record.complete {
@@ -113,15 +128,23 @@ struct CacheEditor: View {
                         .formatted(date: .abbreviated, time: .shortened))
                 } else if let record {
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(recent?.state == "failed" ? "传输暂停" :
+                        Text(recent?.state == "waiting" ? "等待自动续传" :
+                             recent?.state == "failed" ? "传输暂停" :
                              (record.offset == record.size ? "正在校验文件" : "设备间传输中"))
                         ProgressView(value: Double(record.offset), total: Double(max(record.size, 1)))
                         Text(record.progress).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
+                    if let recent, recent.active, let expires = recent.expires {
+                        let end = Date(timeIntervalSince1970: min(expires, record.expires))
+                        Label("可自动续传至 \(end.formatted(date: .omitted, time: .shortened))",
+                              systemImage: "arrow.triangle.2.circlepath")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("cacheRecoveryUntil")
+                    }
                     if recent?.state == "failed" {
                         Text(CopyIssue.explain(recent?.issue)).font(.callout).foregroundStyle(.secondary)
                     }
-                    if recent?.state != "sending" && permitted {
+                    if recent?.active != true && permitted {
                         Button("继续暂存") { begin() }.disabled(sending)
                     }
                     Button("取消暂存", role: .destructive) { cancelling = true }.disabled(sending)
@@ -138,7 +161,7 @@ struct CacheEditor: View {
                     Button("刷新进度") { revision += 1 }.disabled(sending)
                 }
             } footer: {
-                Text("确认后手机可以退出。传输完成前，请保持原设备和目标设备在线。中断的副本可在 1 小时内续传。")
+                Text("确认后手机可以退出。两台设备都在线时才能传输。请等暂存完成后再关闭原设备。")
             }
         }
         .navigationTitle("设备间暂存").navigationBarTitleDisplayMode(.inline)
@@ -149,6 +172,8 @@ struct CacheEditor: View {
                     do {
                         try await Node(target).removeCopy(record.id)
                         self.record = nil
+                        recent = nil
+                        autoResume = false
                         revision += 1
                     } catch { issue = CopyIssue.explain(error) }
                 }
@@ -163,13 +188,14 @@ struct CacheEditor: View {
 
     @MainActor private func begin() {
         guard !sending, permitted else { return }
+        let recover = canChooseRecovery && autoResume
         sending = true
         issue = nil
         revision += 1
         Task {
             defer { sending = false; revision += 1 }
             do {
-                try await Node.copy(file, from: source, to: target, days: days)
+                try await Node.copy(file, from: source, to: target, days: days, autoResume: recover)
                 recent = SendingState(state: "sending", issue: nil)
             } catch { issue = CopyIssue.explain(error) }
         }
@@ -182,7 +208,7 @@ struct CacheEditor: View {
                 guard fleet.canReadFiles(target) else { throw NodeError.forbidden }
                 let next = try await Node(target).copies().first { $0.matches(file, from: source) }
                 try Task.checkCancellation()
-                guard let next else { record = nil; return }
+                guard let next else { record = nil; recent = nil; return }
                 record = next
                 days = next.days
                 if next.complete {
@@ -190,15 +216,22 @@ struct CacheEditor: View {
                     await fleet.synchronizeFiles(target, force: true)
                     return
                 }
-                let state = try? await Node(source).transfer(next.id)
+                let state: SendingState?
+                do {
+                    state = try await Node(source).transfer(next.id)
+                } catch NodeError.response(404, _) {
+                    state = nil
+                }
                 try Task.checkCancellation()
                 recent = state
                 if state?.state == "failed" || state == nil { return }
                 issue = nil
                 try await Task.sleep(for: .seconds(1.5))
             } catch {
-                if !Task.isCancelled { issue = CopyIssue.explain(error) }
-                return
+                guard !Task.isCancelled else { return }
+                issue = CopyIssue.explain(error)
+                guard ReadRecovery.retryable(error), recent?.active == true else { return }
+                try? await Task.sleep(for: .seconds(4))
             }
         }
     }

@@ -60,6 +60,18 @@ struct CacheRecord: Identifiable, Decodable, Equatable, Sendable {
 struct SendingState: Decodable, Sendable {
     let state: String
     let issue: String?
+    var expires: Double? = nil
+    var retryAt: Double? = nil
+
+    var active: Bool { state == "sending" || state == "waiting" }
+
+    func checked() throws -> SendingState {
+        guard ["sending", "waiting", "failed", "complete"].contains(state),
+              expires.map({ (0...253_402_300_799).contains($0) }) ?? true,
+              retryAt.map({ (0...253_402_300_799).contains($0) }) ?? true,
+              state != "waiting" || (expires != nil && retryAt != nil) else { throw NodeError.reply }
+        return self
+    }
 }
 
 enum CopyIssue {
@@ -73,6 +85,7 @@ enum CopyIssue {
         case "transfer_limit": "源设备当前传输较多，请稍后再试。"
         case "cache_limit": "目标设备的暂存空间或并发名额不足，请先管理暂存。"
         case "copy_busy": "暂存正在进行，请稍后刷新进度。"
+        case "recovery_unavailable": "原设备暂时无法保存续传信息。请检查电脑端，或关闭自动续传后重试。"
         case "storage_full": "目标设备空间不足。"
         case "upload_corrupt": "校验失败，请取消暂存并重新发送。"
         default: "传输已中断。核对两端设备状态后再试。"
@@ -98,7 +111,8 @@ extension Node {
 
     func transfer(_ id: String) async throws -> SendingState {
         guard BarkLink.isHex(id, length: 64) else { throw NodeError.reply }
-        return try await get("transfers/" + id)
+        let state: SendingState = try await get("transfers/" + id)
+        return try state.checked()
     }
 
     func removeCopy(_ id: String) async throws {
@@ -106,13 +120,17 @@ extension Node {
         try await delete("cache/" + id)
     }
 
-    static func copy(_ file: Delivery, from source: Device, to destination: Device, days: Int) async throws {
+    static func copy(_ file: Delivery, from source: Device, to destination: Device,
+                     days: Int, autoResume: Bool = false) async throws {
         struct Reservation: Encodable {
             let source, original, name, sha256: String
             let size: Int64
             let days: Int
         }
-        struct Send: Encodable { let target, original, copy, ticket: String }
+        struct Send: Encodable {
+            let target, original, copy, ticket: String
+            let autoResume: Bool?
+        }
         struct Accepted: Decodable { let accepted: Bool }
         try file.validate()
         guard source.id != destination.id, file.cache == nil, source.grants.contains("files"),
@@ -125,20 +143,34 @@ extension Node {
         let origin = try Node(source)
         let target = try Node(destination)
         let config = try await origin.status()
+        guard !autoResume || config.transferRecovery == true else {
+            throw NodeError.response(409, "recovery_unavailable")
+        }
         guard config.id == source.id, config.cacheTargets?.contains(destination.cacheMarker) == true,
               config.grants.contains("files"), file.job == nil || config.hasTaskFileGrants else {
             throw NodeError.forbidden
         }
         let status = try await target.status()
         guard status.id == destination.id, status.cacheReceiver == true else { throw NodeError.identity }
+        // Reserving a second time invalidates the credential of an existing transfer.
+        if config.transferRecovery == true, let existing = try await target.copies().first(where: {
+            !$0.complete && $0.matches(file, from: source)
+        }) {
+            do {
+                if try await origin.transfer(existing.id).active { throw NodeError.response(409, "copy_busy") }
+            } catch NodeError.response(404, _) {
+                // No queued request on the source. It is safe to request a fresh ticket.
+            }
+        }
         let reservation: CacheRecord = try await target.post("cache", offer)
         try reservation.validate()
         guard reservation.matches(file, from: source) else { throw NodeError.reply }
         if reservation.complete { return }
         guard let ticket = reservation.ticket, reservation.days == days else { throw NodeError.reply }
-        // Never persist the write-only credential. The two nodes now finish without the phone.
+        // The phone never persists the ticket. Only an explicitly opted-in source may seal it.
         let receipt: Accepted = try await origin.post("transfers", Send(target: destination.cacheMarker,
-                    original: file.id, copy: reservation.id, ticket: ticket))
+                    original: file.id, copy: reservation.id, ticket: ticket,
+                    autoResume: autoResume ? true : nil))
         guard receipt.accepted else { throw NodeError.reply }
     }
 }

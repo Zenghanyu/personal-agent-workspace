@@ -128,6 +128,7 @@ struct DeviceStatus: Codable, Sendable {
     var sessionVersionCheck: Bool? = nil
     var cacheReceiver: Bool? = nil
     var cacheTargets: [String]? = nil
+    var transferRecovery: Bool? = nil
     var assistantSettings: Bool? = nil
     var planHost: Bool? = nil
     var planScheduling: Bool? = nil

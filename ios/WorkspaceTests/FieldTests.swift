@@ -253,7 +253,7 @@ final class FieldTests: XCTestCase {
         let expected = try Data(contentsOf: source)
         guard expected.starts(with: Data(answer.utf8)), QLPreviewController.canPreview(source as NSURL)
         else { throw NodeError.integrity }
-        try await Node.copy(file, from: primary, to: host, days: 1)
+        try await Node.copy(file, from: primary, to: host, days: 1, autoResume: true)
         let board = try Node(host)
         for _ in 0..<60 {
             if let replica = try await board.deliveries().first(where: {
