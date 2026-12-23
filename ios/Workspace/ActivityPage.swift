@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct ActivityTime: View {
+struct ActivityTime: View {
     let timestamp: Double
 
     var body: some View {

@@ -2,6 +2,48 @@ import XCTest
 @testable import Workspace
 
 final class ReviewTests: XCTestCase {
+    private func writeRequest(_ payload: String, tool: String = "Claude Code", action: String = "Write",
+                              kind: String = "permission") -> AgentReview {
+        AgentReview(id: UUID().uuidString, tool: tool, project: "Demo", kind: kind, title: action,
+                    detail: payload, state: "pending", ref: nil, job: nil, decision: nil, created: 1,
+                    updated: 1, expires: 500, questions: [])
+    }
+
+    func testWriteReviewPreservesFullPathAndLiteralContent() throws {
+        let path = #""file_path": "/tmp/资料/周报.md""#
+        let content = ##""content": "# 本周进展\n\n- \"完成\"\n""##
+        for payload in ["{\n  \(path),\n  \(content)\n}", "{\n  \(content),\n  \(path)\n}"] {
+            let file = try XCTUnwrap(ReviewFileWrite(writeRequest(payload)))
+            XCTAssertEqual(file.name, "周报.md")
+            XCTAssertEqual(file.path, "/tmp/资料/周报.md")
+            XCTAssertEqual(file.content, "# 本周进展\n\n- \"完成\"\n")
+        }
+        let empty = "{\n  \(path),\n  \"content\": \"\"\n}"
+        XCTAssertEqual(ReviewFileWrite(writeRequest(empty))?.content, "")
+    }
+
+    func testUnknownWriteFormatsKeepRawDetails() {
+        let path = #""file_path": "/tmp/summary.md""#
+        let content = #""content": "Hello""#
+        let raw = "{\n  \(path),\n  \(content)\n}"
+        XCTAssertNil(ReviewFileWrite(writeRequest(raw, tool: "OMP")))
+        XCTAssertNil(ReviewFileWrite(writeRequest(raw, action: "Edit")))
+        XCTAssertNil(ReviewFileWrite(writeRequest(raw, kind: "question")))
+        for payload in [
+            "Write", "{}", "{\n  \(path)\n}",
+            "{\n  \(path),\n  \(path),\n  \(content)\n}",
+            "{\n  \(path),\n  \(content),\n  \"other\": \"extra\"\n}",
+            "{\n  \(path),\n  \"content\": null\n}",
+            raw.replacingOccurrences(of: "/tmp/", with: ""),
+            raw.replacingOccurrences(of: "/tmp/", with: "/tmp/\\n"),
+            raw.replacingOccurrences(of: "/tmp/", with: "/tmp/\u{202E}"),
+            raw.replacingOccurrences(of: "summary.md", with: ".."),
+            raw.replacingOccurrences(of: "Hello", with: String(repeating: "a", count: 70_000))
+        ] {
+            XCTAssertNil(ReviewFileWrite(writeRequest(payload)))
+        }
+    }
+
     func testNotificationRoutesAreBoundToOneClientAndRequest() {
         let client = String(repeating: "a", count: 24)
         let id = UUID().uuidString.lowercased()

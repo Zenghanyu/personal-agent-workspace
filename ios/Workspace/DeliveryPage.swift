@@ -175,6 +175,7 @@ private struct VerifiedDelivery: View {
     }
     @State private var completed: URL?
     @State private var preview: URL?
+    @State private var showingText = false
     @State private var received: Int64 = 0
     @State private var transfer: Task<Void, Never>?
     @State private var failure: String?
@@ -191,7 +192,9 @@ private struct VerifiedDelivery: View {
                 }.padding(.vertical, 6)
                 if let completed {
                     Label("文件已校验", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-                    if QLPreviewController.canPreview(completed as NSURL) {
+                    if ["md", "markdown"].contains(completed.pathExtension.lowercased()), file.size <= 262_144 {
+                        Button("预览", systemImage: "eye") { showingText = true }
+                    } else if QLPreviewController.canPreview(completed as NSURL) {
                         Button("预览", systemImage: "eye") { preview = completed }
                     }
                     ShareLink(item: completed) { Label("分享或存储到文件", systemImage: "square.and.arrow.up") }
@@ -251,6 +254,9 @@ private struct VerifiedDelivery: View {
         }
         .navigationTitle("文件详情").navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
+        .sheet(isPresented: $showingText) {
+            if let completed { MarkdownSource(url: completed) }
+        }
         .sheet(item: $forwarding) { UploadPage(draft: $0) }
         .sheet(item: $caching) { chosen in
             NavigationStack {
@@ -289,6 +295,41 @@ private struct VerifiedDelivery: View {
                 }
                 received = (try? await Downloads.shared.partialSize(file, device: device)) ?? 0
                 if !Task.isCancelled { failure = TransferError.explain(error) }
+            }
+        }
+    }
+}
+
+private struct MarkdownSource: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var source: String?
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let source {
+                    if source.isEmpty {
+                        ContentUnavailableView("文件为空", systemImage: "doc")
+                    } else {
+                        ScrollView {
+                            Text(verbatim: source).font(.system(.body, design: .monospaced))
+                                .textSelection(.enabled).lineSpacing(5)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                                .accessibilityIdentifier("markdownSource")
+                        }
+                    }
+                } else if failed {
+                    ContentUnavailableView("无法读取 UTF-8 文本", systemImage: "doc.badge.ellipsis",
+                        description: Text("请存入「文件」后打开。"))
+                } else { ProgressView() }
+            }
+            .navigationTitle(url.lastPathComponent).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("关闭") { dismiss() } }
+            .task(id: url) {
+                do { source = try String(contentsOf: url, encoding: .utf8) }
+                catch { failed = true }
             }
         }
     }

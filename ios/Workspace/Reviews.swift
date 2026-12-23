@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// Only format the exact two-field payload produced by the Claude Code adapter.
+/// Unknown fields, duplicate keys or ambiguous paths must keep the full raw view.
+struct ReviewFileWrite {
+    let path: String
+    let name: String
+    let content: String
+
+    init?(_ item: AgentReview) {
+        guard item.permission, item.tool == "Claude Code", item.title == "Write",
+              item.detail.utf8.count <= 65_536,
+              let fields = try? JSONDecoder().decode([String: String].self, from: Data(item.detail.utf8)),
+              fields.count == 2, let path = fields["file_path"], let content = fields["content"],
+              path.first == "/", path.last != "/", !path.contains("\\"),
+              path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
+              let name = path.split(separator: "/").last, name != ".", name != "..",
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        // A dictionary decoder alone silently coalesces repeated JSON keys.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let encodedPath = try? encoder.encode(path),
+              let encodedContent = try? encoder.encode(content) else { return nil }
+        let a = "\"file_path\": " + String(decoding: encodedPath, as: UTF8.self)
+        let b = "\"content\": " + String(decoding: encodedContent, as: UTF8.self)
+        guard item.detail.utf8.elementsEqual("{\n  \(a),\n  \(b)\n}".utf8) ||
+                item.detail.utf8.elementsEqual("{\n  \(b),\n  \(a)\n}".utf8) else { return nil }
+        self.name = String(name)
+        self.path = path
+        self.content = content
+    }
+}
+
 struct AgentReview: Decodable, Identifiable, Equatable, Sendable {
     struct Question: Decodable, Identifiable, Equatable, Sendable {
         struct Choice: Decodable, Identifiable, Equatable, Sendable {
@@ -257,7 +288,7 @@ struct ReviewInbox: View {
             HStack {
                 Text(item.tool)
                 Spacer()
-                Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                ActivityTime(timestamp: item.updated)
             }.font(.caption).foregroundStyle(.secondary)
             if open {
                 Text(verbatim: item.questions.first?.text ?? item.title).font(.callout).lineLimit(2)
@@ -586,6 +617,7 @@ private struct ReviewForm: View {
     private var item: AgentReview { entry.review }
 
     var body: some View {
+        let file = ReviewFileWrite(item)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -595,18 +627,36 @@ private struct ReviewForm: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let original { ReviewInstruction(task: original) }
                 Divider()
-                Text(verbatim: item.title).font(.title3.bold())
-                if !item.detail.isEmpty {
-                    Text(verbatim: item.detail).font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                if let file {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Label("写入文件", systemImage: "doc.badge.plus").font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text(verbatim: file.name).font(.title3.bold()).textSelection(.enabled)
+                        Text(verbatim: file.path).font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("writePath")
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("写入内容").font(.subheadline.weight(.medium))
+                        if file.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(file.content.isEmpty ? "内容为空" : "仅含空白字符")
+                                .font(.callout).foregroundStyle(.orange)
+                        }
+                        if !file.content.isEmpty { literalBlock(file.content).accessibilityIdentifier("writeContent") }
+                    }
+                    DisclosureGroup("原始请求") { literalBlock(item.detail).padding(.top, 6) }
+                        .font(.subheadline)
+                } else {
+                    Text(verbatim: item.title).font(.title3.bold())
+                    if !item.detail.isEmpty { literalBlock(item.detail) }
                 }
                 ForEach(item.questions) { question in
                     questionBody(question)
                 }
                 if item.permission {
-                    Label("请核对设备、项目和完整操作。允许后，Agent 可能立即执行。", systemImage: "exclamationmark.shield")
+                    Label(file == nil ? "请核对设备、项目和完整操作。允许后，Agent 可能立即执行。" :
+                            "允许后可能立即覆盖同名文件。", systemImage: "exclamationmark.shield")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if let failure { Text(failure).font(.callout).foregroundStyle(.red) }
@@ -621,9 +671,17 @@ private struct ReviewForm: View {
             Button("仅允许这一次") { submit(ReviewReply(action: "allow")) }
             Button("返回核对", role: .cancel) {}
         } message: {
-            Text("\(entry.device.name) · \(item.project) · \(item.tool)\n\(item.title)")
+            let action = file.map { "写入 " + $0.name } ?? item.title
+            Text(verbatim: "\(entry.device.name) · \(item.project) · \(item.tool)\n\(action)")
         }
         .disabled(sending)
+    }
+
+    private func literalBlock(_ value: String) -> some View {
+        Text(verbatim: value).font(.system(.callout, design: .monospaced))
+            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
     }
 
     @ViewBuilder private func questionBody(_ q: AgentReview.Question) -> some View {
