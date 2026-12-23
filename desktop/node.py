@@ -18,6 +18,7 @@ from pathlib import Path
 
 import uvicorn
 
+from desktop.peer_setup import PeerSetup
 from desktop.recovery import OriginalNode, SetupError, preview_node
 from device import execution
 from device.access import capabilities
@@ -245,8 +246,11 @@ class DesktopNode:
                 raise
 
     def _serve(self, settings, sock):
+        application = create_app(self.home, settings)
+        if settings.role != "host" and not settings.via_host:
+            PeerSetup(application)
         config = uvicorn.Config(
-            create_app(self.home, settings),
+            application,
             host=settings.address,
             port=settings.port,
             ssl_keyfile=str(self.home / "identity.key"),
@@ -266,6 +270,12 @@ class DesktopNode:
             if not self.thread.is_alive() or time.monotonic() > deadline:
                 raise SetupError("节点启动失败，请核对组件和端口。")
             time.sleep(0.025)
+
+    @property
+    def links(self):
+        if self.serving:
+            return getattr(self.server.config.app.state, "peer_setup", None)
+        return None
 
     def available(self):
         allowed = capabilities(self.settings) & GRANTS

@@ -266,6 +266,11 @@ def verify(terminal=False):
                     require(
                         status["id"] == node.settings.id and set(status["grants"]) == grants, "identity"
                     )
+                    require(
+                        status.get("peerSetup") is True and status.get("transferRecovery") is True,
+                        "desktop setup capabilities",
+                    )
+                    require(client.get("/api/peer-setup").status_code == 404, "setup closed by default")
                     check_resume(client, node, "resume" in grants)
                     if terminal:
                         terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
@@ -276,7 +281,7 @@ def verify(terminal=False):
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, file resume, revocation, first project, original folder"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder"
         + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

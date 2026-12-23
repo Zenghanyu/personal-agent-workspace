@@ -189,6 +189,9 @@ def create_app(home: Path, settings: Settings):
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
             transferRecovery="files" in client["grants"],
+            peerSetup=getattr(app.state, "peer_setup", None) is not None and (
+                "files" in grants or {"sessions", "resume"}.issubset(grants)
+            ),
             cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],
             **app.state.push.status(client),
         )

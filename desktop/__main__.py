@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.awake_menu import IdleButton
+from desktop.peer_dialog import PeerDialog
 from desktop.node import (
     DesktopNode,
     SetupError,
@@ -297,6 +298,8 @@ class Window(QWidget):
         row.addWidget(self.revoke)
         self.edit = button("调整权限", self.edit_phone)
         row.addWidget(self.edit)
+        self.manage_links = button("设备互联", self.open_links)
+        row.addWidget(self.manage_links)
         row.addWidget(button("刷新列表", self.show_clients))
         row.addStretch()
         self.back = button("返回权限选择", self.permissions, "primary")
@@ -545,6 +548,7 @@ class Window(QWidget):
 
     def list_clients(self, clients):
         self.pages.setCurrentIndex(3)
+        self.manage_links.setVisible(self.node.links is not None)
         self.paired.hide()
         self.clients = clients
         self.phones.clear()
@@ -553,6 +557,21 @@ class Window(QWidget):
             self.phones.addItem(f"{name}     ·     {record['id'][-6:]}")
         self.phones.setCurrentRow(0 if clients else -1)
         self.selection(self.phones.currentRow())
+
+    def open_links(self):
+        row = self.phones.currentRow()
+        phone = self.clients[row] if row >= 0 else None
+
+        def present(_):
+            if self.node.links is None:
+                raise SetupError("本机服务已停止。")
+            dialog = PeerDialog(self, phone)
+            dialog.exec()
+            dialog.deleteLater()
+            self.show_clients()
+
+        if self.node.links is not None:
+            self.run(self.node.verify_owned, present)
 
     def selection(self, row):
         self.revoke.setEnabled(row >= 0)

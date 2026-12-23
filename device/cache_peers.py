@@ -104,18 +104,21 @@ class Peers:
         return True
 
     def trust(self, peer):
-        if not self.suitable(peer):
-            raise ValueError("Cannot relay to this node")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            previous = db.execute("SELECT profile FROM cache_peers WHERE id=?", (peer.id,)).fetchone()
-            if previous:
-                if previous["profile"] != peer.model_dump_json():
-                    raise ValueError("Forget the former identity first")
-                return
-            if db.execute("SELECT count(*) FROM cache_peers").fetchone()[0] >= 32:
-                raise ValueError("Cache destination limit reached")
-            db.execute("INSERT INTO cache_peers VALUES(?,?)", (peer.id, peer.model_dump_json()))
+            self.trust_in(db, peer)
+
+    def trust_in(self, db, peer):
+        if not self.suitable(peer):
+            raise ValueError("Cannot relay to this node")
+        previous = db.execute("SELECT profile FROM cache_peers WHERE id=?", (peer.id,)).fetchone()
+        if previous:
+            if previous["profile"] != peer.model_dump_json():
+                raise ValueError("Forget the former identity first")
+            return
+        if db.execute("SELECT count(*) FROM cache_peers").fetchone()[0] >= 32:
+            raise ValueError("Cache destination limit reached")
+        db.execute("INSERT INTO cache_peers VALUES(?,?)", (peer.id, peer.model_dump_json()))
 
     def remove(self, identifier):
         with self.db() as db:

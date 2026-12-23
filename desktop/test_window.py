@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import ssl
 import sys
 import tempfile
@@ -23,8 +24,12 @@ from PySide6.QtWidgets import QApplication
 from desktop.__main__ import Window
 from desktop.bundle_check import sample_session
 from desktop.node import DesktopNode, SetupError
+from desktop.peer_dialog import PeerDialog
 from desktop.test_node import ephemeral_settings
 from device import interactive
+from device.cache_peers import CachePeer
+from device.config import Settings
+from device.identity import certificate
 from device.test_task_files import SCRIPT
 
 
@@ -179,6 +184,58 @@ class WindowTests(unittest.TestCase):
             start.assert_not_called()
         win.close()
         self.assertTrue(other.serving)
+
+    def test_peer_dialog_local_preview_before_save_and_removal(self):
+        self.win.connect_button.click()
+        self.settle(1)
+        phone = self.node.store.enroll(self.node.invite({"files"})["code"], "Phone")
+        self.win.paired.click()
+        self.settle(3)
+        self.assertTrue(self.win.manage_links.isVisible())
+        home = self.node.home.parent / "server"
+        target = Settings(role="host", directory=home / "drop", port=17472)
+        target.initialize(home)
+        certificate(home, target)
+        peer = CachePeer.describe(home, target)
+        dialog = PeerDialog(self.win, self.win.clients[0])
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.app.processEvents()
+        dialog.purpose.setCurrentIndex(1)
+        self.assertFalse(dialog.start.isEnabled())
+        dialog.purpose.setCurrentIndex(0)
+        tls = ssl.create_default_context(cafile=str(self.node.home / "identity.pem"))
+        with httpx.Client(
+            base_url=self.node.settings.endpoint, verify=tls,
+            headers={"Authorization": "Bearer " + phone["token"]}, trust_env=False
+        ) as client:
+            for approve in (False, True):
+                dialog.start.click()
+                self.assertFalse(dialog.purpose.isEnabled())
+                item = client.get("/api/peer-setup").raise_for_status().json()
+                body = {"nonce": item["nonce"], "purpose": "cache", "peer": peer.model_dump()}
+                client.post("/api/peer-setup", json=body).raise_for_status()
+                dialog.tick()
+                self.assertIn(peer.pin[-12:], dialog.details.text())
+                self.assertEqual(self.node.links.entries("cache"), [])
+                with patch.object(self.win, "confirm", return_value=approve):
+                    dialog.accept_peer.click()
+                self.assertEqual(bool(self.node.links.entries("cache")), approve)
+                self.assertTrue(dialog.start.isVisible())
+            dialog.servers.setCurrentRow(0)
+            with patch.object(self.win, "confirm", return_value=True):
+                dialog.remove.click()
+            self.assertFalse(self.node.links.entries("cache"))
+            dialog.start.click()
+            with patch.object(self.node.links, "db", side_effect=sqlite3.OperationalError):
+                dialog.tick()
+                self.assertFalse(dialog.start.isEnabled())
+                self.assertIsNone(self.node.links.review)
+                self.assertFalse(dialog.timer.isActive())
+            dialog.refresh()
+            dialog.start.click()
+            dialog.close()
+            self.assertEqual(client.get("/api/peer-setup").status_code, 404)
 
     def test_open_original_node_cancel_check_permissions_and_reconnect(self):
         original = DesktopNode(self.node.home.parent / "原数据目录")

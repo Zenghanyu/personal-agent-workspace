@@ -31,7 +31,10 @@ QPushButton#primary { background: #096b5d; color: white; }
 QPushButton#primary:hover { background: #045448; }
 QPushButton#danger { color: #a83022; }
 QPushButton:focus { border: 1px solid #4d9d92; }
-QPushButton:disabled, QPushButton#primary:disabled { background: #edf0f2; color: #86939c; }
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#danger:disabled { background: #edf0f2; color: #76868d; }
+QTabBar#linkPurpose::tab { padding: 9px 15px; background: #eef2f4; margin-left: 4px; border-radius: 9px; }
+QTabBar#linkPurpose::tab:selected { background: #096b5d; color: white; font-weight: 600; }
+QTabBar#linkPurpose::tab:disabled:!selected { color: #76868d; }
 QMenu#idleMenu { background: white; border: 1px solid #d7dfe3; padding: 6px; }
 QMenu#idleMenu::separator { height: 1px; background: #e2e8ec; margin: 6px 10px; }
 QMenu#idleMenu::item { padding: 8px 12px; border-radius: 5px; }

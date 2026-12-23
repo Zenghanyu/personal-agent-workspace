@@ -66,7 +66,7 @@ jobs:
         run: >-
           python -m unittest -v device.test_windows_node device.test_windows_protocol
           desktop.test_node desktop.test_window desktop.test_bundled desktop.test_tailnet desktop.test_recovery
-          desktop.test_awake
+          desktop.test_awake desktop.test_peer_setup
           device.test_session_replies
           device.test_sessions.SessionTests.test_torn_newest_event_never_exposes_a_previous_idle_turn
           device.test_sessions.SessionTests.test_torn_harness_frame_does_not_uncover_an_old_end_event

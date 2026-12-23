@@ -55,18 +55,19 @@ class Coordinators:
         )
 
     def trust(self, peer):
-        if not self.allowed(peer):
-            raise ValueError("Invalid coordinator")
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT profile FROM coordinators WHERE id=?", (peer.id,)).fetchone()
-            if current and current[0] != peer.model_dump_json():
-                raise ValueError("Forget the previous coordinator first")
-            if not current and db.execute("SELECT count(*) FROM coordinators").fetchone()[0] >= 8:
-                raise ValueError("Coordinator limit reached")
-            db.execute(
-                "INSERT OR IGNORE INTO coordinators VALUES(?,?)", (peer.id, peer.model_dump_json())
-            )
+            self.trust_in(db, peer)
+
+    def trust_in(self, db, peer):
+        if not self.allowed(peer):
+            raise ValueError("Invalid coordinator")
+        current = db.execute("SELECT profile FROM coordinators WHERE id=?", (peer.id,)).fetchone()
+        if current and current[0] != peer.model_dump_json():
+            raise ValueError("Forget the previous coordinator first")
+        if not current and db.execute("SELECT count(*) FROM coordinators").fetchone()[0] >= 8:
+            raise ValueError("Coordinator limit reached")
+        db.execute("INSERT OR IGNORE INTO coordinators VALUES(?,?)", (peer.id, peer.model_dump_json()))
 
     def remove(self, key):
         with self.db() as db:
