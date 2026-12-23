@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from rl.policies import ALLOWED_CONTEXT_KEYS, FixedThresholdPolicy
-from .analyze import by_action, profile_sensitivity
+from .analyze import arm_scores, by_action, profile_sensitivity
 from .observer import Event, Shadow
 from .run import experiment, trial
 
@@ -61,6 +61,13 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(result, json.loads((Path(__file__).parent / "results/paired.json").read_text()))
         for text in ("Bearer", "Markdown", "prompt", "draft.md", "fixture.jsonl", "继续", "Project/"):
             self.assertNotIn(text, json.dumps(result, ensure_ascii=False))
+        scores = arm_scores(result)
+        self.assertEqual(len(scores), 64)
+        self.assertEqual(sum(r["selected"] for r in scores), 16)
+        for item in scores:
+            self.assertAlmostEqual(item["estimate"] + item["bonus"], item["score"], places=7)
+        chosen, = [r for r in scores if r["index"] == 9 and r["selected"]]
+        self.assertAlmostEqual(chosen["score"], 0.68136303, places=7)
         runs = profile_sensitivity(result)
         self.assertEqual(len(runs), 30)
         self.assertEqual([sum(r["delta"] < 0 for r in runs), sum(r["delta"] == 0 for r in runs),

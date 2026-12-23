@@ -7,6 +7,8 @@ from pathlib import Path
 from statistics import median
 
 from rl.policies import AnonymousContext, FixedThresholdPolicy, LinUCBContextualBanditPolicy
+from rl.policies import extract_context_features
+from .observer import frozen_policy
 from rl.simulator import generate_seed_scenario, run_policy_on_scenario
 
 
@@ -53,6 +55,25 @@ def profile_sensitivity(paired):
     return rows
 
 
+def arm_scores(paired):
+    """Explain each recommendation with the exact simulator implementation."""
+    model = frozen_policy()
+    rows = []
+    for item in paired["rows"]:
+        if not item["consulted"]:
+            continue
+        context = AnonymousContext.from_dict(item["context"])
+        scores, estimates, bonuses = model._compute_ucb_scores(extract_context_features(context))
+        selected = model.advise(context)
+        if selected.threshold != item["threshold"] or selected.should_remind != item["suggested"]:
+            raise ValueError("arm and API record diverged")
+        for arm, threshold in enumerate(model.thresholds):
+            rows.append(dict(index=item["index"], risk=context.risk_score, threshold=threshold,
+                             estimate=round(float(estimates[arm]), 8), bonus=round(float(bonuses[arm]), 8),
+                             score=round(float(scores[arm]), 8), selected=int(selected.threshold == threshold)))
+    return rows
+
+
 def save(folder, file, rows):
     with (folder / file).open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
@@ -69,6 +90,7 @@ if __name__ == "__main__":
     profiles = profile_sensitivity(paired)
     save(args.out, "by_action.csv", actions)
     save(args.out, "profiles.csv", profiles)
+    save(args.out, "arm_scores.csv", arm_scores(paired))
     y = [r["linucb"] for r in profiles]
     d = [r["delta"] for r in profiles]
     print("Offline optional cases:", sum(a["n"] for a in actions),
