@@ -140,7 +140,7 @@ struct MonitorPage: View {
                 }.padding(.vertical, 3)
             }
         } header: { Text("当前账号的进程 · 共 \(sample.total) 个") }
-          footer: { Text("显示所选指标最高的 20 个进程。单个进程占满一核为 100%，多核时可以超过 100%。") }
+          footer: { Text("仅显示前 20 项。单核占满为 100%。") }
     }
 
     private func update() async {
@@ -181,7 +181,7 @@ private struct MonitorLog: View {
                     Text(lines.lines.joined(separator: "\n")).font(.system(.footnote, design: .monospaced))
                         .textSelection(.enabled).accessibilityIdentifier("monitorLogText")
                 } header: { Text(lines.truncated ? "仅显示最近的部分内容" : "最新记录") }
-                  footer: { Text("仅在打开或手动刷新时读取。日志不会附在助手分析请求中。") }
+                  footer: { Text("日志不会发给助手。") }
             } else { ProgressView("正在读取") }
         }
         .navigationTitle(source.label).navigationBarTitleDisplayMode(.inline)
@@ -223,7 +223,7 @@ private struct DiagnosticPreview: View {
                 Section {
                     Text(details.request.prompt).lineSpacing(5)
                 } header: { Text("发给 \(details.host.name) 上的助手") }
-                  footer: { Text("只发送以上数字摘要，按当前对话权限处理。设备名称、进程列表和日志不会一同发送。") }
+                  footer: { Text("只发送数字摘要，不含设备名、进程和日志。") }
                 if let failure { Text(failure).font(.footnote).foregroundStyle(.red) }
                 Button("发送摘要") { Task { await send() } }.disabled(sending)
             }

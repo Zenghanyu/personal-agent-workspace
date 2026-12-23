@@ -227,8 +227,7 @@ struct ReviewInbox: View {
         .overlay {
             if records.isEmpty && waiting.isEmpty {
                 if query.isEmpty {
-                    ContentUnavailableView("暂无待处理请求", systemImage: "checkmark.bubble",
-                        description: Text("连接的 Agent 需要授权或询问你时，会在这里显示设备和项目。"))
+                    QuietState(title: "暂无待处理请求", symbol: "checkmark.bubble")
                 } else { ContentUnavailableView.search(text: query) }
             }
         }

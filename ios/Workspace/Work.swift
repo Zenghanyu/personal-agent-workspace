@@ -203,9 +203,9 @@ enum Autonomy: String, CaseIterable, Identifiable, Codable, Sendable {
     }
     var detail: String {
         switch self {
-        case .autonomous: "已授权的对话与会话接续可直接执行。"
-        case .assisted: "每次发送后先向你确认，再交给助手执行。"
-        case .custom: "按设备和项目设置哪些任务需要先确认。"
+        case .autonomous: "授权范围内直接执行。"
+        case .assisted: "每次执行前确认。"
+        case .custom: "按设备和项目设置。"
         }
     }
 }

@@ -92,7 +92,7 @@ final class ReplyUITests: XCTestCase {
         let file = app.textFields["文件名"].firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 5))
         XCTAssertTrue((file.value as? String)?.hasSuffix(".md") == true)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "所有获得")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "有读取权限的配对均可见")).firstMatch.exists)
         app.buttons["确认发送"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["文件已送达并通过校验"].waitForExistence(timeout: 10))
         app.buttons["完成"].firstMatch.tap()

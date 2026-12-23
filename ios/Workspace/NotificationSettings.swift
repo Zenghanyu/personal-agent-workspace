@@ -14,19 +14,20 @@ struct NotificationSettings: View {
 
     var body: some View {
         Form {
-            Section {
+            if fleet.devices.contains(where: { device in
+                !Set(device.grants).isDisjoint(with: ["chat", "review", "resume"]) &&
+                (fleet.online[device.id]?.bark != nil || fleet.barkTicket(for: device) != nil)
+            }) {
                 NavigationLink {
                     BarkSettings()
                 } label: {
                     let count = fleet.online.values.filter { $0.bark?.active == true }.count
                     HStack {
-                        Label("Bark 后台提醒", systemImage: "bell.and.waves.left.and.right")
+                        Label("后台提醒", systemImage: "bell.and.waves.left.and.right")
                         Spacer()
-                        Text(count == 0 ? "去绑定" : "\(count) 台已开启").foregroundStyle(.secondary)
+                        Text(count == 0 ? "未绑定" : "\(count) 台已开启").foregroundStyle(.secondary)
                     }
                 }.accessibilityIdentifier("barkSettings")
-            } footer: {
-                Text("可在 Workspace 挂起时收到授权和提问，也可订阅任务结果和协作计划提醒。需另行安装 Bark，允许它发送通知。")
             }
             Section {
                 if notifications.permission == .denied {
@@ -46,27 +47,22 @@ struct NotificationSettings: View {
                     )).disabled(!notifications.ready || busy).accessibilityIdentifier("enableNotices")
                 }
                 if let failure = notifications.failure { Text(failure).font(.footnote).foregroundStyle(.orange) }
-            } header: {
-                Text("Workspace 系统通知")
-            } footer: {
-                Text("点通知回到助手，核对原始请求后再回答或授权。关闭系统通知仍可在助手页处理。")
+            } header: { Text("系统通知") }
+
+            if notifications.active {
+                Section {
+                    Toggle("显示设备、项目与 Agent", isOn: $source)
+                    Toggle("任务完成或失败", isOn: $results)
+                    Toggle("发现新成果文件", isOn: $files)
+                        .accessibilityIdentifier("notifyFiles")
+                        .onChange(of: files) { if !files { fleet.arrivals.removeAll() } }
+                    Toggle("设备连续离线", isOn: $offline)
+                    Toggle("离开后再提醒", isOn: $remind)
+                } header: { Text("本地提醒") }
             }
 
-            Section {
-                Toggle("显示设备、项目与 Agent", isOn: $source)
-                Toggle("任务完成或失败", isOn: $results)
-                Toggle("发现新成果文件", isOn: $files)
-                    .accessibilityIdentifier("notifyFiles")
-                    .onChange(of: files) { if !files { fleet.arrivals.removeAll() } }
-                Toggle("设备连续离线", isOn: $offline)
-                Toggle("离开 App 后再提醒一次", isOn: $remind)
-            } header: { Text("本地提醒") } footer: {
-                Text("App 在前台时发现新请求和文件。离开后可对已收到、仍有时间处理的请求再提醒一次。通知不包含文件名、命令、问题正文或答案。")
-            }.disabled(!notifications.active)
-
-            Section {
-                if let environment = WorkspaceNotifications.environment {
-                    if fleet.devices.isEmpty { Text("先配对一台设备").foregroundStyle(.secondary) }
+            if let environment = WorkspaceNotifications.environment, !fleet.pushNodes.isEmpty {
+                Section {
                     ForEach(fleet.pushNodes, id: \.device.client) { node in
                         let client = node.device.client
                         let selected = notifications.subscriptions.contains(client)
@@ -85,14 +81,8 @@ struct NotificationSettings: View {
                     if let problem = notifications.registrationProblem {
                         Text(problem).font(.footnote).foregroundStyle(.orange)
                     }
-                } else {
-                    Label("未配置 Apple 直推", systemImage: "bell.badge.slash")
-                    Text("本版本可使用上方的 Bark 后台提醒，无需更换开发者账号。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } header: { Text("Apple 远程推送") } footer: {
-                if WorkspaceNotifications.environment != nil {
-                    Text("仅向勾选的设备登记 Apple 推送令牌。远程提醒只含请求类型与随机编号。离线时更改开关，需重连后才能同步。")
+                } header: { Text("Apple 远程推送") } footer: {
+                    Text("仅向选中的设备登记推送令牌。")
                 }
             }
         }

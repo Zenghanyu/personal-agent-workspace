@@ -38,9 +38,9 @@ struct ShellList: View {
             } header: {
                 Text(project ?? device.name)
             } footer: {
-                Text("返回或切换应用会断开连接，终端继续运行。向左滑动可结束会话。终端以该设备的系统用户身份执行命令。")
+                Text("命令以设备系统账号执行。离开后终端继续运行。")
                 if device.platform == "Windows" {
-                    Text("Windows 节点关闭时会结束 PowerShell 会话。重连时仅回放近期的纯文本记录。")
+                    Text("节点关闭即结束 PowerShell。重连仅回放近期文本。")
                 }
             }.disabled(busy)
             if busy || !loaded { ProgressView().frame(maxWidth: .infinity) }

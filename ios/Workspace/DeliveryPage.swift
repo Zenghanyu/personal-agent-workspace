@@ -69,7 +69,7 @@ struct DeliveryPage: View {
             else if files.isEmpty && fetching && issue == nil { ProgressView("读取文件…") }
             else if files.isEmpty && issue == nil {
                 ContentUnavailableView("还没有成果", systemImage: "tray",
-                                       description: Text("将成品放入这台设备的 deliveries 目录，再下拉刷新。"))
+                                       description: Text("下拉刷新文件。"))
             } else if !query.isEmpty && !files.isEmpty && filtered.isEmpty { ContentUnavailableView.search(text: query) }
         }
         .navigationTitle("成果文件").navigationBarTitleDisplayMode(.inline)
@@ -223,7 +223,7 @@ private struct VerifiedDelivery: View {
                     }
                 }
             } footer: {
-                Text("下载的文件保存在临时缓存中。需要长期保留时，请选择「分享或存储到文件」。")
+                Text("下载仅临时保存，请及时存入「文件」。")
             }
             CacheSection(device: device, file: file, destination: $caching)
             Section("文件信息") {

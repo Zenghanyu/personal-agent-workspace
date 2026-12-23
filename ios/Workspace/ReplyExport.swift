@@ -192,7 +192,7 @@ private struct ReplyExportPage: View {
                 Text("Markdown").tag(ReplyDocument.Format.markdown)
             }.pickerStyle(.segmented)
         } footer: {
-            Text("仅导出这一条答复的完整原文，不包含提问、任务记录和附件。")
+            Text("仅导出当前答复原文。")
         }
         Section {
             Button { saving = true } label: { Label("存储到「文件」", systemImage: "folder") }
@@ -216,7 +216,7 @@ private struct ReplyExportPage: View {
                     }.accessibilityIdentifier("forwardReply")
                 }
             } header: { Text("发送到设备") } footer: {
-                Text("只列出已允许上传的在线设备。下一步核对文件名和可见范围后再发送。")
+                Text("仅显示可上传的在线设备。")
             }
         }
     }

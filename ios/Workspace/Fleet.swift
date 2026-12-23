@@ -18,7 +18,6 @@ final class Fleet: ObservableObject {
     @Published private(set) var errors: [String: String] = [:]
     @Published var pairing = false
     @Published var selection = 0
-    @Published var displaySessions = false
     @Published private(set) var executionRules = ExecutionRules()
     @Published var activityTab = 0
     @Published var planReceipt: PlanReceipt?
@@ -578,17 +577,12 @@ final class Fleet: ObservableObject {
 
 struct DeviceMark: View {
     let device: Device
-    @EnvironmentObject private var fleet: Fleet
 
     var body: some View {
         Image(systemName: device.icon)
             .font(.title3.weight(.medium))
             .foregroundStyle(.tint).frame(width: 46, height: 46)
             .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(alignment: .bottomTrailing) {
-                Circle().fill(fleet.online[device.id] != nil ? Color.green : Color.secondary)
-                    .frame(width: 11, height: 11).overlay(Circle().stroke(.background, lineWidth: 2))
-            }
             .accessibilityHidden(true)
     }
 }
@@ -603,11 +597,11 @@ struct DeviceReconnect: View {
             let conflicts = fleet.conflictingDevices(for: device)
             if !conflicts.isEmpty {
                 let names = conflicts.map { $0.name + (fleet.online[$0.id] == nil ? "" : "（在线）") }
-                Label("同一地址还有其他配对，证书不同。请核对「\(names.joined(separator: "、"))」和本机的指纹。", systemImage: "exclamationmark.shield")
+                Label("同地址的「\(names.joined(separator: "、"))」使用另一份证书。", systemImage: "exclamationmark.shield")
                     .foregroundStyle(.orange).font(.callout)
                     .accessibilityIdentifier("addressConflict")
             }
-            Text(error).font(.callout).foregroundStyle(.secondary)
+            if conflicts.isEmpty { Text(error).font(.callout).foregroundStyle(.secondary) }
             Button {
                 guard !checking else { return }
                 checking = true
@@ -639,18 +633,6 @@ struct DevicesPage: View {
         NavigationStack {
             List {
                 if !fleet.devices.isEmpty {
-                    Section {
-                        HStack(spacing: 10) {
-                            Image(systemName: "point.3.connected.trianglepath.dotted")
-                                .font(.title3).foregroundStyle(.tint)
-                            Text("\(fleet.online.count) / \(fleet.devices.count) 台设备在线")
-                                .font(.subheadline.weight(.medium))
-                            Spacer()
-                            Button("刷新", systemImage: "arrow.clockwise") {
-                                Task { await fleet.refresh() }
-                            }.labelStyle(.iconOnly)
-                        }
-                    }
                     ForEach(["primary", "host", "secondary"], id: \.self) { role in
                         let group = filtered.filter { $0.role == role }
                         if let first = group.first {
@@ -662,10 +644,12 @@ struct DevicesPage: View {
                                         HStack(spacing: 14) {
                                             DeviceMark(device: device)
                                             VStack(alignment: .leading, spacing: 5) {
-                                                Text(device.name).font(.headline)
+                                                Text(device.name).font(.headline).lineLimit(2)
                                                 Text(subtitle(device)).font(.footnote).foregroundStyle(.secondary)
                                             }
-                                        }.padding(.vertical, 5)
+                                            Spacer(minLength: 0)
+                                            ConnectionLabel(device: device)
+                                        }.padding(.vertical, 7)
                                     }
                                 }
                             }
@@ -677,8 +661,6 @@ struct DevicesPage: View {
                 if fleet.devices.isEmpty {
                     ContentUnavailableView {
                         Label("连接你的设备", systemImage: "laptopcomputer.and.iphone")
-                    } description: {
-                        Text("把工作电脑和 VPS 加入同一个 Tailscale 网络，再扫描设备端的配对码。")
                     } actions: {
                         Button("添加设备") { fleet.pairing = true }.buttonStyle(.borderedProminent)
                     }
@@ -687,6 +669,7 @@ struct DevicesPage: View {
                 }
             }
             .navigationTitle("设备")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $fleet.alertedDevice) { device in
                 NavigationStack {
                     DevicePage(device: device)
@@ -696,15 +679,24 @@ struct DevicesPage: View {
             .searchable(text: $search, prompt: "设备名、别名、分组或标签")
             .refreshable { await fleet.refresh() }
             .toolbar {
-                Button("添加设备", systemImage: "plus") { fleet.pairing = true }
+                if !fleet.devices.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { Task { await fleet.refresh() } } label: {
+                            Label("\(fleet.online.count)/\(fleet.devices.count)", systemImage: "arrow.clockwise")
+                                .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).monospacedDigit()
+                        }.accessibilityLabel("刷新，\(fleet.online.count) 台在线")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("添加设备", systemImage: "plus") { fleet.pairing = true }
+                }
             }
         }
     }
 
     func subtitle(_ device: Device) -> String {
-        let state = fleet.online[device.id] != nil ? "在线" : (fleet.errors[device.id] == nil ? "正在连接" : "离线")
         let conflict = fleet.online[device.id] == nil && !fleet.conflictingDevices(for: device).isEmpty
-        return [state, conflict ? "同地址需核对" : "", device.platform == "Darwin" ? "macOS" : device.platform, device.group]
+        return [conflict ? "同地址需核对" : "", device.platform == "Darwin" ? "macOS" : device.platform, device.group]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
@@ -729,15 +721,15 @@ private struct PairingIdentity: View {
                     LabeledContent("手机标识末六位", value: device.pairedPhoneSuffix)
                         .accessibilityIdentifier("pairedPhoneSuffix")
                 } footer: {
-                    Text("来自这台 iPhone 保存的配对，离线也能查看。在电脑端的「已配对的手机」中核对末六位。")
+                    Text("请与电脑端「已配对的手机」核对末六位。")
                 }
                 Section("恢复原连接") {
                     if device.role == "host" || device.platform == "Linux" {
-                        Text("请在原主机上用原来的数据目录和启动方式恢复 Workspace 服务。")
+                        Text("在原主机用原目录启动服务。")
                     } else {
-                        Text("电脑端找到原配置时点「连接服务」。如果以前用过其他数据目录，在电脑端第 7 版点「打开原节点目录」，选择原文件夹。")
+                        Text("在电脑端选择「打开原节点目录」。")
                     }
-                    Text("核对设备名、地址和指纹。若不一致，先停止操作，保留现有配对。")
+                    Text("地址或指纹不符时，请停止并保留原配对。")
                     Text("确认一致后启动原服务，回到设备详情点「重新连接」。")
                 }
             }
@@ -774,7 +766,7 @@ private struct DeviceAliasEditor: View {
                 } header: {
                     Text("这台 iPhone 上的名字")
                 } footer: {
-                    Text("别名最多 32 个字符。保存后可在助手输入「在香港节点上继续」。别名不会修改电脑配置。你写进指令的文字会随任务发送。")
+                    Text("仅在本机生效，最多 32 字。写入指令后会随任务发送。")
                 }
             }
             .navigationTitle("设备别名").navigationBarTitleDisplayMode(.inline)
@@ -823,6 +815,8 @@ struct DevicePage: View {
                         Text(device.label + " · " + (device.platform == "Darwin" ? "macOS" : device.platform))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 0)
+                    ConnectionLabel(device: device)
                 }
                 LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
                     .textSelection(.enabled)
@@ -859,20 +853,24 @@ struct DevicePage: View {
                     LabeledContent("已运行", value: Duration.seconds(status.uptime).formatted(.units(allowed: [.days, .hours, .minutes], maximumUnitCount: 2)))
                 }
             }
-            Section(fleet.online[device.id] == nil ? "上次连接时的权限" : "设备权限") {
-                ForEach(fleet.online[device.id]?.grants ?? device.grants, id: \.self) {
-                    Label(Device.capabilities[$0] ?? $0, systemImage: "checkmark.shield")
+            let grants = fleet.online[device.id]?.grants ?? device.grants
+            Section {
+                DisclosureGroup {
+                    ForEach(grants, id: \.self) {
+                        Label(Device.capabilities[$0] ?? $0, systemImage: "checkmark.shield")
+                    }
+                } label: {
+                    LabeledContent(fleet.online[device.id] == nil ? "上次连接时的权限" : "设备权限",
+                                   value: "\(grants.count)")
                 }
-            }
-            Section("归类") {
-                TextField("分组", text: $group)
-                TextField("标签，用逗号分隔", text: $tags)
+                DisclosureGroup("分组与标签") {
+                    TextField("分组", text: $group)
+                    TextField("标签，用逗号分隔", text: $tags)
+                }
             }
             Section {
                 if let failure { Text(failure).foregroundStyle(.red) }
                 Button("解除配对", role: .destructive) { confirming = true }.disabled(busy)
-            } footer: {
-                Text("解除配对会撤销这台手机的设备权限。设备离线时，也可以只移除手机上的密钥。")
             }
         }
         .task {

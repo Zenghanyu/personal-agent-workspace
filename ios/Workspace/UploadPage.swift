@@ -47,7 +47,7 @@ struct UploadPage: View {
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .disabled(operation != nil || cursor != nil)
                 } header: { Text("发送至") } footer: {
-                    Text("文件会出现在目标设备的交付目录，所有获得该设备文件读取权限的配对都能看到它。不会覆盖已有文件。")
+                    Text("有读取权限的配对均可见。不会覆盖同名文件。")
                 }
                 Section {
                     if let cursor {
@@ -74,9 +74,9 @@ struct UploadPage: View {
                 } footer: {
                     if let cursor, !cursor.complete {
                         if cursor.revision != nil {
-                            Text("暂存至最后一次上传后 24 小时。可在「成果文件」的「未完成的上传」中查看进度。续传时会核对原文件。")
+                            Text("进度保留 24 小时，续传时核对原文件。")
                         } else {
-                            Text("关闭后，24 小时内重新选择同一文件和目标设备即可续传。")
+                            Text("24 小时内重选原文件可续传。")
                         }
                     }
                 }
@@ -157,7 +157,7 @@ struct PendingUploadsPage: View {
                     LabeledContent("配对标识末六位", value: device.pairedPhoneSuffix)
                         .foregroundStyle(.secondary)
                 } footer: {
-                    Text("仅显示这台手机发往此设备的上传。刷新不会延长保留时间。")
+                    Text("仅显示本机上传的文件。")
                 }
                 if let failure {
                     Section {

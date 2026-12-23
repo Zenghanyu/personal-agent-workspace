@@ -1,6 +1,62 @@
 import XCTest
 
 final class NavigationTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor func testConnectedLayout() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Visual QA"
+        else { throw XCTSkip("Use the isolated layout fixture") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        func capture(_ title: String) {
+            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            image.name = title
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        func tab(_ title: String) {
+            let control = app.tabBars.firstMatch.buttons[title]
+            XCTAssertTrue(control.waitForExistence(timeout: 8), title)
+            control.tap()
+        }
+        XCTAssertTrue(app.buttons["recentHandoff"].waitForExistence(timeout: 12))
+        capture("assistant")
+        app.buttons["assistantNotifications"].tap()
+        XCTAssertTrue(app.navigationBars["通知"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["未配置 Apple 直推"].exists)
+        XCTAssertFalse(app.buttons["barkSettings"].exists)
+        capture("notifications")
+        app.navigationBars["通知"].buttons["关闭"].tap()
+        app.buttons["个人设置"].tap()
+        XCTAssertTrue(app.navigationBars["个人设置"].waitForExistence(timeout: 6))
+        capture("preferences")
+        app.navigationBars["个人设置"].buttons["完成"].tap()
+        tab("设备")
+        XCTAssertTrue(app.navigationBars["设备"].waitForExistence(timeout: 6))
+        capture("devices")
+        tab("工作台")
+        XCTAssertTrue(app.buttons["workspaceTerminal"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["workspaceTerminal"].isHittable)
+        XCTAssertFalse(app.buttons["网页预览"].exists)
+        capture("workspace")
+        let sessions = app.buttons["workspaceSessions"]
+        XCTAssertTrue(sessions.isHittable)
+        sessions.tap()
+        XCTAssertTrue(app.navigationBars["智能体会话"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["recentSessionStep"].firstMatch.waitForExistence(timeout: 6))
+        capture("tools")
+        app.navigationBars["智能体会话"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["工作台"].waitForExistence(timeout: 5))
+        tab("动态")
+        XCTAssertTrue(app.buttons["会话"].waitForExistence(timeout: 6))
+        capture("tasks")
+        app.buttons["会话"].tap()
+        XCTAssertTrue(app.buttons["recentSessionStep"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.staticTexts["命令不可用"].exists)
+        capture("sessions")
+        tab("助手")
+    }
+    #endif
     @MainActor
     func testWelcomeAndCapabilitiesWithoutNetwork() {
         continueAfterFailure = false
@@ -10,12 +66,10 @@ final class NavigationTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["firstGreeting"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["Link"].exists)
-        let intro = app.buttons["intro.terminal"]
-        XCTAssertTrue(intro.exists)
-        intro.tap()
-        XCTAssertTrue(intro.label.contains("已授权的项目"))
-        intro.tap()
-        XCTAssertFalse(intro.label.contains("已授权的项目"))
+        XCTAssertTrue(app.buttons["startPairing"].isHittable)
+        XCTAssertFalse(app.buttons["intro.terminal"].exists)
+        XCTAssertFalse(app.staticTexts["我能帮你做什么"].exists)
+        XCTAssertFalse(app.buttons["新对话"].exists)
         app.buttons["nameAssistant"].tap()
         let input = app.textFields["assistantName"]
         XCTAssertTrue(input.waitForExistence(timeout: 4))

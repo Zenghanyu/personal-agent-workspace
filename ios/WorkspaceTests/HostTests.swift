@@ -51,6 +51,25 @@ func waitForSimulatorPairings(_ fleet: Fleet, mode: Autonomy? = nil) async throw
 
 final class HostTests: XCTestCase {
     #if targetEnvironment(simulator)
+    @MainActor func testPrepareLayout() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Visual QA"
+        else { throw XCTSkip("Requires the isolated layout fixture") }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        for name in ["Studio", "Cloud"] {
+            let invite = try disposableInvite("Layout" + name + ".json")
+            let expected = name == "Studio" ? ["files", "sessions", "resume", "screen", "terminal"] : ["chat", "files"]
+            guard invite.name == name, try invite.address.checkedURL().host == "127.0.0.1",
+                  Set(invite.grants ?? []) == Set(expected) else { throw NodeError.invite }
+            try await fleet.pair(invite)
+        }
+        XCTAssertEqual(fleet.host?.name, "Cloud")
+        XCTAssertEqual(fleet.sessions.count, 2)
+        XCTAssertEqual(fleet.jobs.count, 2)
+        UserDefaults.standard.set(AssistantIdentity.original, forKey: AssistantIdentity.key)
+        try await waitForSimulatorPairings(fleet, mode: .autonomous)
+    }
+
     @MainActor func testPrepareHostChoice() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Host Choice QA"
         else { throw XCTSkip("Use the dedicated dual-host simulator") }

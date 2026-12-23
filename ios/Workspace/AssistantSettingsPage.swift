@@ -21,25 +21,25 @@ struct AssistantSettingsPage: View {
             } else if let original {
                 Section {
                     LabeledContent("主机默认", value: AssistantProfile.name(original.defaultModel))
-                    Picker("对话模型",selection: $draft.model) {
-                        ForEach(original.choices,id:\.self) { key in
-                            Text(AssistantProfile.name(key)).tag(key)
-                        }
-                        if !original.choices.contains(draft.model) {
-                            Text("已不可用").tag(draft.model)
-                        }
-                    }.accessibilityIdentifier("chatModel")
+                    if original.choices.count > 1 || !original.choices.contains(draft.model) {
+                        Picker("对话模型", selection: $draft.model) {
+                            ForEach(original.choices, id: \.self) { key in
+                                Text(AssistantProfile.name(key)).tag(key)
+                            }
+                            if !original.choices.contains(draft.model) {
+                                Text("已不可用").tag(draft.model)
+                            }
+                        }.accessibilityIdentifier("chatModel")
+                    }
                 } footer: {
-                    Text(original.choices.count == 1 ?
-                         "目前只开放主机默认模型。可在主机端添加可选模型。" :
-                         "不同模型的价格不同。此选项只影响这台手机的助手对话。")
+                    if original.choices.count > 1 { Text("仅用于这部手机的对话。") }
                 }
                 Section {
                     Toggle("对话使用偏好", isOn: $draft.enabled)
                         .accessibilityIdentifier("enableMemory")
                     ZStack(alignment: .topLeading) {
                         if draft.notes.isEmpty {
-                            Text("例如，先给结论，再列步骤。代码示例优先用 Ruby。")
+                            Text("例如，先给结论，再列步骤。")
                                 .foregroundStyle(.secondary).padding(.top, 8).padding(.leading, 4)
                                 .allowsHitTesting(false)
                         }
@@ -61,7 +61,7 @@ struct AssistantSettingsPage: View {
                     }.font(.footnote)
                 } header: { Text("长期记忆") }
                   footer: {
-                      Text("由你手动填写，保存在已配对主机。开启后会随新的助手对话发给模型。关闭仍保留笔记，清空后需保存。请勿填写密码或密钥。")
+                      Text("笔记保存在主机，开启后随新对话发给模型。请勿填写密钥。")
                   }
                 Section {
                     if saving { ProgressView("正在保存") }
@@ -75,7 +75,7 @@ struct AssistantSettingsPage: View {
                             .accessibilityIdentifier("memorySaved")
                     }
                 } footer: {
-                    Text("保存后，模型从新的上下文开始。已有消息仍保留在历史中。接续电脑上的工作和发送运行状态摘要时不附带笔记。")
+                    Text("保存后重置对话上下文，保留历史记录。")
                 }
                 .disabled(saving)
             } else if loading { ProgressView("正在读取") }
@@ -197,7 +197,7 @@ struct UsagePage: View {
                         Link("查看 DeepSeek 官方价格",destination:url)
                     }
                 } footer: {
-                    Text("只统计这台手机与当前主机已完成的助手对话。接续任务和其他客户端不在内。按所选模型及网关用量，用低峰和高峰单价估算范围，缺少缓存明细时使用上下限。实际扣费以服务商账单为准。价格参考日期 \(report.priceVersion)。")
+                    Text("仅统计本机与此主机的已完成对话。费用为估算，以账单为准。参考价格日期 \(report.priceVersion)。")
                 }
             } else if let failure {
                 Text(failure).foregroundStyle(.secondary)

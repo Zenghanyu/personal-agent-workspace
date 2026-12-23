@@ -116,7 +116,7 @@ struct PlanEditor: View {
         } header: {
             Text("描述任务，或在下方手动添加")
         } footer: {
-            Text("点拆分时，\(host.name) 会用本地规则读取描述、候选设备与项目名、工具及会话状态。不会调用模型或启动任务。")
+            Text("由 \(host.name) 拆分，仅预览。")
                 .onTapGesture { typing = false }
         }
     }
@@ -138,11 +138,11 @@ struct PlanEditor: View {
             Text("执行顺序 · \(steps.count)/10")
         } footer: {
             if steps.count == 1 && !enoughSteps {
-                Text("再添加一步，或设置预约时间、前置计划或会话空闲条件。")
+                Text("请再添加一步或设置启动条件。")
             } else if targets.allSatisfy({ $0.session == nil }) {
-                Text("目前只有独立对话。电脑需要登记协作主机，并开放可接续的项目会话。")
+                Text("当前仅支持助手对话。")
             } else {
-                Text("点步骤可更换 Agent、选择前置条件或要求单独确认。向左滑动可删除。")
+                Text("左滑删除步骤")
             }
         }
     }
@@ -196,7 +196,7 @@ struct PlanEditor: View {
                     LabeledContent("等待其他计划成功", value: previous?.name ?? "不等待")
                 }.accessibilityIdentifier("choosePreviousPlan")
                 if previous != nil {
-                    Text("前置计划取消或到期，本计划也会取消。只传递完成状态，所有启动条件都满足后才执行。")
+                    Text("前置计划取消或到期时，本计划一并取消。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -205,7 +205,7 @@ struct PlanEditor: View {
                 Toggle("对话步骤不使用偏好笔记", isOn: $omitMemory)
             }
         } header: { Text("协作设置") } footer: {
-            Text("计划由 \(host.name) 保存。到期后停止派发，离线设备恢复连接后更新状态。")
+            Text("由 \(host.name) 保存，到期停止派发。")
                 .onTapGesture { typing = false }
         }
     }

@@ -1,5 +1,22 @@
 import SwiftUI
 
+private struct ActivityTime: View {
+    let timestamp: Double
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            let date = Date(timeIntervalSince1970: timestamp)
+            if abs(timeline.date.timeIntervalSince(date)) < 60 {
+                Text("刚刚")
+            } else {
+                Text(date, format: .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                    .environment(\.locale, Locale(identifier: "zh_CN"))
+            }
+        }
+        .monospacedDigit()
+    }
+}
+
 struct JobRow: View {
     let job: LocatedJob
     var body: some View {
@@ -13,7 +30,7 @@ struct JobRow: View {
                 HStack {
                     Text("\(job.device.name) · \(item.title)").lineLimit(1)
                     Spacer()
-                    Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                    ActivityTime(timestamp: item.updated)
                 }.font(.caption).foregroundStyle(.secondary)
             }
         }.contentShape(Rectangle()).padding(.vertical, 5)
@@ -22,14 +39,15 @@ struct JobRow: View {
 
 struct ProjectSessions {
     let device: Device
-    let project: String
+    let project: String?
 
     func matches(_ other: Device) -> Bool {
         other.id == device.id && other.client == device.client && other.address == device.address
     }
 
     func includes(_ work: LocatedSession) -> Bool {
-        matches(work.device) && work.device.grants.contains("sessions") && work.session.project == project
+        matches(work.device) && work.device.grants.contains("sessions") &&
+            (project == nil || work.session.project == project)
     }
 }
 
@@ -97,8 +115,6 @@ struct SessionProgress: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("sessionStep\(index)")
                     }
-                    Text("按记录顺序显示，最多 5 步。任务是否成功，请核对最终答复和成品。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.bottom, 4)
@@ -126,12 +142,16 @@ struct SessionList: View {
         guard let current = scopedDevice, current.grants.contains("sessions"),
               let status = fleet.online[current.id], status.grants.contains("sessions")
         else { return false }
-        return status.projects.contains(scope.project)
+        return scope.project.map(status.projects.contains) ?? true
     }
 
     private var sessions: [LocatedSession] {
         guard available else { return [] }
-        let rows = fleet.sessions.filter { scope?.includes($0) ?? true }
+        let rows = fleet.sessions.filter { work in
+            guard scope?.includes(work) ?? true else { return false }
+            guard let status = fleet.online[work.device.id] else { return scope == nil }
+            return status.grants.contains("sessions") && status.projects.contains(work.session.project)
+        }
         return fleet.sessionMarks.rows(rows, matching: search)
     }
 
@@ -151,14 +171,14 @@ struct SessionList: View {
                     if let device = scopedDevice, fleet.online[device.id] == nil {
                         DeviceReconnect(device: device)
                     } else if !available {
-                        Text("项目或配对权限已变化，请返回设备详情核对。").foregroundStyle(.secondary)
+                        Text("项目或权限已变更").foregroundStyle(.secondary)
                     } else if visible.isEmpty {
                         if !search.isEmpty {
-                            Text("本项目没有匹配的会话。").foregroundStyle(.secondary)
+                            Text("没有匹配的会话").foregroundStyle(.secondary)
                         } else if fleet.catalogs[scope.device.id] == nil {
-                            Text("尚未读到会话列表，下拉可重试。").foregroundStyle(.secondary)
+                            Text("下拉刷新会话").foregroundStyle(.secondary)
                         } else {
-                            Text("这个项目暂时没有发现会话。").foregroundStyle(.secondary)
+                            Text("暂无会话").foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -177,30 +197,17 @@ struct SessionList: View {
                             }
                         }
                     }
-                } footer: {
-                    Text("仅显示已授权项目。电脑上的会话结束当前操作后，手机才可接续。")
-                }
-            }
-            ForEach(scope == nil ? fleet.devices : []) { device in
-                if let catalog = fleet.catalogs[device.id], search.isEmpty {
-                    Section(device.name) {
-                        ForEach(catalog.tools) { tool in
-                            LabeledContent(tool.name, value: tool.installed ? "\(tool.count) 个会话" : "命令不可用")
-                                .font(.subheadline)
-                        }
-                    }
                 }
             }
         }
         .overlay {
-            if scope == nil && fleet.catalogs.isEmpty {
-                ContentUnavailableView("未发现已授权会话", systemImage: "terminal",
-                                       description: Text("检查工作电脑是否在线，并在设备端配置项目目录。"))
+            if scope == nil && visible.isEmpty && search.isEmpty {
+                QuietState(title: "暂无会话", symbol: "bubble.left.and.bubble.right")
             } else if scope == nil && !search.isEmpty && visible.isEmpty {
                 ContentUnavailableView.search(text: search)
             }
         }
-        .searchable(text: $search, prompt: scope == nil ? "项目、工具、设备或备注" : "在此项目中搜索")
+        .searchable(text: $search, prompt: scope?.project == nil ? "项目、工具、设备或备注" : "在此项目中搜索")
         .onChange(of: fleet.request) {
             if fleet.request != nil { reading = nil; clearNote() }
         }
@@ -261,7 +268,7 @@ struct SessionList: View {
             }
             Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
             HStack {
-                Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                ActivityTime(timestamp: item.updated)
                 Text("· \(item.ref.prefix(6))").monospaced()
             }.font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical, 4).contentShape(Rectangle())
@@ -326,8 +333,8 @@ struct ActivityPage: View {
                     Text("任务").tag(0)
                     Text("会话").tag(1)
                     Text(fleet.attentionCount > 0 ? "待处理 \(fleet.attentionCount)" : "待处理").tag(2)
-                    Text("协作").tag(3)
-                }.pickerStyle(.segmented).padding()
+                    if !fleet.chatHosts.isEmpty || fleet.activityTab == 3 { Text("协作").tag(3) }
+                }.pickerStyle(.segmented).padding(.horizontal, 20).padding(.vertical, 10)
                 if fleet.activityTab == 0 {
                     List {
                         ForEach(filtered) { job in
@@ -336,8 +343,11 @@ struct ActivityPage: View {
                     }
                     .overlay {
                         if filtered.isEmpty {
-                            ContentUnavailableView("暂无任务", systemImage: "checklist",
-                                                   description: Text("助手的执行进度、待确认操作和结果会显示在这里。"))
+                            if search.isEmpty {
+                                QuietState(title: activeOnly ? "没有进行中的任务" : "暂无任务", symbol: "checklist")
+                            } else {
+                                ContentUnavailableView.search(text: search)
+                            }
                         }
                     }
                     .searchable(text: $search, prompt: "搜索任务和结果")
@@ -350,8 +360,7 @@ struct ActivityPage: View {
                     ReviewInbox()
                 }
             }
-            .navigationTitle("动态")
-            .onAppear { if fleet.displaySessions { fleet.activityTab = 1; fleet.displaySessions = false } }
+            .navigationTitle("动态").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("搜索全部", systemImage: "magnifyingglass") { searching = true }
@@ -389,25 +398,19 @@ struct Preferences: View {
                         HStack {
                             Label("通知", systemImage: "bell.badge")
                             Spacer()
-                            Text(notifications.active ? "已开启" : "未开启").foregroundStyle(.secondary)
+                            let active = notifications.active || fleet.online.values.contains {
+                                $0.bark?.active == true && $0.bark?.paused != true
+                            }
+                            Text(active ? "已开启" : "未开启").foregroundStyle(.secondary)
                         }
                     }.accessibilityIdentifier("notificationPreferences")
                 }
                 Section {
-                    ForEach(Autonomy.allCases) { value in
-                        Button { mode = value } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    Text(value.title).foregroundStyle(.primary)
-                                    Text(value.detail).font(.footnote).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if value == mode { Image(systemName: "checkmark") }
-                            }.padding(.vertical, 4)
-                        }
-                    }
+                    Picker("执行模式", selection: $mode) {
+                        ForEach(Autonomy.allCases) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented)
                 } header: { Text("执行模式") } footer: {
-                    Text("执行模式适用于助手发起的任务。设备端的授权始终生效。")
+                    Text(mode.detail)
                 }
                 if mode == .custom {
                     Section("自动执行") {
@@ -420,9 +423,7 @@ struct Preferences: View {
                     }
                 }
                 Section("主机") {
-                    if fleet.hosts.isEmpty {
-                        LabeledContent("OpenClaw", value: "未连接")
-                    } else {
+                    if !fleet.hosts.isEmpty {
                         NavigationLink { HostPicker() } label: {
                             LabeledContent("默认主机", value: fleet.host?.name ?? "请选择")
                         }.accessibilityIdentifier("assistantHost")
@@ -440,7 +441,7 @@ struct Preferences: View {
                 Section {
                     Button("直连 OpenClaw 网关") { direct = true }
                 } footer: {
-                    Text("高级选项需要网关管理员令牌，并使用网关自身的权限策略。常规使用请通过设备配对。")
+                    Text("需管理员令牌，使用网关权限。")
                 }
                 if let url = Bundle.main.url(forResource: "SwiftTerm-LICENSE", withExtension: "txt"),
                    let license = try? String(contentsOf: url, encoding: .utf8) {
@@ -496,7 +497,7 @@ private struct HostPicker: View {
                         .disabled(!allowed || checking != nil)
                 }
             } header: { Text("智能体主机") } footer: {
-                Text("新对话、跨设备会话匹配和新建协作使用默认主机。旧对话和计划留在原主机，记忆和设备授权不会转移。主机离线时不会自动切换。")
+                Text("更换仅影响新对话和新协作。离线时不自动切换。")
             }
             if let issue {
                 Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)

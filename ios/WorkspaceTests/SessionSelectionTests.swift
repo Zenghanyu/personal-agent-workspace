@@ -259,6 +259,9 @@ final class SessionSelectionTests: XCTestCase {
     }
 
     func testDeviceProjectSessionsRequireOriginalPairingAndExactProject() {
+        let all = ProjectSessions(device: mac, project: nil)
+        XCTAssertEqual(rows.filter(all.includes).map(\.id), [rows[0].id, rows[1].id])
+        XCTAssertFalse(all.includes(item(mini, "web", "a")))
         let scope = ProjectSessions(device: mac, project: "web")
         XCTAssertEqual(rows.filter(scope.includes).map(\.id), [rows[0].id])
         XCTAssertFalse(scope.includes(item(mini, "web", "a")))

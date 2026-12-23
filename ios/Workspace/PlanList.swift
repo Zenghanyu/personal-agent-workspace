@@ -109,7 +109,7 @@ struct PlanList: View {
                         Label("新建协作", systemImage: "plus.circle.fill").font(.body.weight(.medium))
                     }.accessibilityIdentifier("newPlan")
                 } footer: {
-                    Text("由 \(host.name) 协调。启动后，即使手机离线也能继续执行。")
+                    Text("协调主机 · \(host.name)")
                 }
             } else if let host = fleet.planBrowserCoordinator {
                 Section {
@@ -120,7 +120,7 @@ struct PlanList: View {
                         }
                     }
                 } footer: {
-                    Text("正在查看 \(host.name) 上的计划。新协作使用个人设置中的默认主机。")
+                    Text("查看中 · \(host.name)")
                 }
             } else if let host = fleet.planBrowserHost {
                 Label(fleet.online[host.id] == nil ? "正在等待 \(host.name) 上线" : "请将智能体主机更新到支持协作的版本",
@@ -137,8 +137,7 @@ struct PlanList: View {
             if current.isEmpty {
                 if loading { ProgressView("正在读取计划") }
                 else if fleet.planBrowserCoordinator != nil && issue == nil {
-                    ContentUnavailableView("暂无协作计划", systemImage: "arrow.triangle.branch",
-                        description: Text("可以安排不同 Agent 同时工作，也可以让它们按顺序接力。"))
+                    ContentUnavailableView("暂无协作计划", systemImage: "arrow.triangle.branch")
                 }
             } else {
                 group("进行中", current.filter { !$0.finished })

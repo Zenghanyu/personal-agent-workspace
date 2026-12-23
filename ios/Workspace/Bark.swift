@@ -159,14 +159,14 @@ extension Fleet {
     static func describeBarkFailure(_ error: Error) -> String {
         guard case NodeError.response(_, let code) = error else { return error.localizedDescription }
         switch code {
-        case "bark_incorrect_code": return "验证码不正确，请核对最近一条 Bark 绑定通知。"
+        case "bark_incorrect_code": return "验证码不正确，请查看最新通知。"
         case "bark_challenge_expired": return "验证已过期，请重新发送测试通知。"
         case "bark_rate_limit": return "发送过于频繁，请稍后再试。"
-        case "bark_unavailable": return "设备尚未开启 Bark。"
+        case "bark_unavailable": return "设备未开启后台提醒。"
         case "bark_not_bound": return "绑定已过期，请重新绑定这台设备。"
-        case "bark_rejected": return "Bark 未接受这次请求，请重新复制默认服务器的推送地址。"
-        case "bark_unreachable": return "当前设备连接 Bark 失败，请稍后重试。"
-        case "push_conflict": return "这台设备已有 Apple 远程推送，请先关闭再绑定 Bark。"
+        case "bark_rejected": return "绑定失败，请核对地址。"
+        case "bark_unreachable": return "推送服务连接失败，请重试。"
+        case "push_conflict": return "请先关闭此设备上的 Apple 远程推送。"
         default: return "绑定未完成，请核对设备连接。"
         }
     }
@@ -189,7 +189,7 @@ extension Fleet {
                 let ticket = try await Node(device).startBark(key: key)
                 guard devices.contains(where: { $0.client == device.client }) else { return }
                 setBarkTicket(ticket, for: device)
-                barkMessage = "测试通知已提交，请到 Bark 查看。"
+                barkMessage = "测试通知已发送"
             } catch { barkMessage = Self.describeBarkFailure(error) }
         }
     }
@@ -203,7 +203,7 @@ extension Fleet {
             try await Node(device).confirmBark(ticket: ticket, code: code)
             setBarkTicket(nil, for: device)
             try? await verifyConnection(to: device)
-            barkMessage = "\(device.name) 已开启 Bark 后台提醒"
+            barkMessage = "\(device.name) 已开启后台提醒"
             receipt = barkMessage.map(AssistantReceipt.confirmed)
         } catch {
             barkMessage = Self.describeBarkFailure(error)

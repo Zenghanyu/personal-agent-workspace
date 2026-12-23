@@ -114,9 +114,9 @@ struct CacheEditor: View {
                 }
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("这份副本只在目标设备上向当前配对提供。目标系统账号仍能读取。文件内容和名称会传到该设备。")
+                    Text("目标设备将收到文件名和内容。当前配对及目标系统账号可读。")
                     if canChooseRecovery {
-                        Text("开启后，原设备会加密保留这份文件的临时写入凭证，最长 1 小时。服务重启后也会尝试续传。")
+                        Text("原设备加密保存临时凭证 1 小时，重启后仍可续传。")
                     }
                 }
             }
@@ -161,7 +161,7 @@ struct CacheEditor: View {
                     Button("刷新进度") { revision += 1 }.disabled(sending)
                 }
             } footer: {
-                Text("确认后手机可以退出。两台设备都在线时才能传输。请等暂存完成后再关闭原设备。")
+                Text("手机可退出。暂存完成前请保持两台设备在线。")
             }
         }
         .navigationTitle("设备间暂存").navigationBarTitleDisplayMode(.inline)

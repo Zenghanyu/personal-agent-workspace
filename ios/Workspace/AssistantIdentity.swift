@@ -26,30 +26,6 @@ enum AssistantIdentity {
     }
 }
 
-struct FirstGreeting: View {
-    let rename: () -> Void
-    @AppStorage(AssistantIdentity.key) private var savedName = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("你好，我是 \(AssistantIdentity.original)")
-                .font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("firstGreeting")
-            Text("我能接续电脑上的会话，需要你确认时会提醒你。你想怎么称呼我？")
-                .foregroundStyle(.secondary).lineSpacing(4)
-            HStack(spacing: 12) {
-                Button("给我起名", action: rename).buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("nameAssistant")
-                Button("就叫 \(AssistantIdentity.original)") { savedName = AssistantIdentity.original }
-                    .buttonStyle(.bordered)
-            }
-            .buttonBorderShape(.capsule).controlSize(.large)
-            .font(.subheadline.weight(.medium)).padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 struct AssistantNameEditor: View {
     @AppStorage(AssistantIdentity.key) private var savedName = ""
     @State private var name = ""
@@ -74,8 +50,6 @@ struct AssistantNameEditor: View {
                         Text("\(name.count)/\(AssistantIdentity.limit)").font(.caption.monospacedDigit())
                             .foregroundStyle(valid == nil && !name.isEmpty ? Color.red : Color.secondary)
                     }.padding(16).background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 15))
-                    Text("名字保存在这台设备上，以后轻点对话顶部的名字就能修改。")
-                        .font(.footnote).foregroundStyle(.secondary)
                     Button(action: save) {
                         Text(valid.map { "就叫 \($0)" } ?? "确认名字")
                             .fontWeight(.semibold).frame(maxWidth: .infinity)
@@ -111,62 +85,39 @@ struct LinkWelcome: View {
     let paired: Bool
     let rename: () -> Void
     let pair: () -> Void
-    @State private var expanded: String?
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Image(.workspaceLogo).resizable().scaledToFit().frame(width: 88, height: 88)
-                .padding(-12).accessibilityHidden(true)
-            if savedName.isEmpty {
-                FirstGreeting(rename: rename)
-            } else {
-                Text("\(AssistantIdentity.greeting())，我是 \(savedName)")
-                    .font(.title.bold()).fixedSize(horizontal: false, vertical: true)
-            }
-            Text("我能帮你做什么").font(.headline).padding(.top, 8)
-            VStack(spacing: 0) {
-                feature("terminal", "接着电脑上的工作", "继续刚才的代码会话",
-                        "在「动态」里打开「会话」，选中已授权的项目，接下来发的消息就会回到那台电脑。")
-                Divider().padding(.leading, 52)
-                feature("hand.raised", "等你确认时提醒你", "看清设备和项目，再授权或回答",
-                        "有请求时，对话上方会显示待办。点开核对操作，可以允许一次、拒绝，或直接回答问题。")
-                Divider().padding(.leading, 52)
-                feature("tray.and.arrow.down", "把成果带回手机", "预览、保存或转发文件",
-                        "在「工作台」选择设备，打开「成果文件」。下载并校验后，就能预览或存到手机。")
-            }
+        VStack(spacing: 16) {
+            Image(.workspaceLogo).resizable().scaledToFit()
+                .frame(width: 120, height: 120)
+                .background {
+                    RadialGradient(colors: [Color.accentColor.opacity(0.10), .clear],
+                                   center: .center, startRadius: 32, endRadius: 142)
+                        .frame(width: 284, height: 284)
+                }
+                .accessibilityHidden(true)
+            Text("你好，我是 " + (savedName.isEmpty ? AssistantIdentity.original : savedName))
+                .font(.largeTitle.bold()).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("firstGreeting")
             if !paired {
                 Button(action: pair) {
                     Label("连接第一台设备", systemImage: "qrcode.viewfinder")
-                        .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 7)
-                }.buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 16))
-                    .accessibilityIdentifier("startPairing")
-                Text("先扫描助手主机的配对码，再连接工作电脑。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                        .font(.headline).frame(maxWidth: .infinity, minHeight: 38)
+                }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                    .padding(.top, 24).accessibilityIdentifier("startPairing")
+            }
+            Button(savedName.isEmpty ? "给我起名" : "修改名字", action: rename)
+                .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                .accessibilityIdentifier("nameAssistant")
+            if paired && savedName.isEmpty {
+                Button("就叫 Link") { UserDefaults.standard.set(AssistantIdentity.original, forKey: AssistantIdentity.key) }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
             }
         }
-        .padding(.vertical, 14).padding(.horizontal, 2)
-    }
-
-    private func feature(_ icon: String, _ title: String, _ subtitle: String, _ explanation: String) -> some View {
-        let open = expanded == icon
-        return Button {
-            withAnimation(reduced ? nil : .easeInOut(duration: 0.18)) { expanded = open ? nil : icon }
-        } label: {
-            HStack(alignment: .top, spacing: 13) {
-                Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(.indigo)
-                    .frame(width: 38, height: 38).background(.indigo.opacity(0.09), in: .rect(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.body.weight(.medium))
-                    Text(open ? explanation : subtitle).font(.subheadline)
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        .lineSpacing(3)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(open ? 90 : 0)).padding(.top, 12)
-            }.padding(.vertical, 12).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("intro.\(icon)")
+        .frame(maxWidth: 320).frame(maxWidth: .infinity)
+        .padding(.top, height == .compact ? 8 : 76)
     }
 }
 

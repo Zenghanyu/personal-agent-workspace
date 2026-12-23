@@ -17,12 +17,12 @@ struct PairDevice: View {
             Form {
                 Section {
                     Label("在电脑上打开 Workspace", systemImage: "desktopcomputer")
-                    Text("连接同一个 Tailscale 网络。在电脑上选择要给这台 iPhone 的权限，点「生成配对码」。")
+                    Text("连接同一 Tailscale 网络，生成配对码。")
                         .font(.footnote).foregroundStyle(.secondary)
                     DisclosureGroup("VPS 或命令行配对") {
                         Text("python -m device invite")
                             .font(.subheadline.monospaced()).textSelection(.enabled)
-                        Text("不方便扫码时，加上 --json 获取完整配对信息。请核对邀请中的权限。")
+                        Text("加 --json 可复制配对信息。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -36,7 +36,7 @@ struct PairDevice: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onChange(of: text) { failure = nil }
                 } footer: {
-                    Text("每个配对码只能使用一次，5 分钟内有效。连接前请核对名称、指纹与权限。不要转发配对码。")
+                    Text("配对码 5 分钟内有效，仅可用一次。请勿转发。")
                 }
                 if let invite = preview {
                     Section("核对设备") {
@@ -58,15 +58,15 @@ struct PairDevice: View {
                         if let grants = invite.grants {
                             Text((["查看设备状态"] + grants.compactMap { Device.capabilities[$0] }).joined(separator: "、"))
                             if grants.contains("terminal") || grants.contains("resume") {
-                                Label("终端或会话接续可以使用该电脑的系统账号执行命令。仅为可信手机授权。", systemImage: "exclamationmark.shield")
+                                Label("终端和会话接续能以系统账号执行命令。", systemImage: "exclamationmark.shield")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
                             if grants.contains("review") {
-                                Label("此手机可以批准电脑端 Agent 发来的操作。每次批准都可能立即执行。", systemImage: "hand.raised")
+                                Label("批准后，电脑可能立即执行操作。", systemImage: "hand.raised")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
                             if grants.contains("replies") {
-                                Label("已授权项目里的最近答复可能包含代码和私人信息。", systemImage: "text.bubble")
+                                Label("回复可能包含代码和隐私信息。", systemImage: "text.bubble")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
                             if grants.contains("skydive") {

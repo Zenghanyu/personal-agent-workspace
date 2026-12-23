@@ -66,7 +66,7 @@ private struct SearchPage: View {
                         ProgressView()
                     } else if results.total == 0 {
                         ContentUnavailableView("没有符合条件的内容", systemImage: "magnifyingglass",
-                            description: Text("试试设备名、项目名、文件类型或日期。用双引号搜索原文。"))
+                            description: Text("可用双引号精确搜索。"))
                     } else {
                         ForEach(results.rows) { row in
                             if let device = fleet.devices.first(where: { $0.client == row.id.client }) {
@@ -80,7 +80,7 @@ private struct SearchPage: View {
                 } header: {
                     if !firstSearch { Text("匹配 \(results.total) 项") }
                 } footer: {
-                    Text("在本机匹配已同步的名称、状态和任务摘要。默认每台设备最近 40 条任务，搜索词不会发给助手。")
+                    Text("本机搜索，每台设备最近 40 条任务。")
                 }
                 if !nextPages.isEmpty {
                     Button {

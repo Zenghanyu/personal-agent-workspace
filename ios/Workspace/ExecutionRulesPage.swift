@@ -13,8 +13,8 @@ struct ExecutionRulesPage: View {
     var body: some View {
         Form {
             Section {
-                Text("只在自定义模式下生效。发送时先看项目规则，再看设备规则，最后使用个人设置里的默认值。")
-                Text("不改变配对权限，也不会替你回答问题或批准电脑上 Agent 发来的请求。")
+                Text("自定义模式下，项目规则优先于设备规则。")
+                Text("不改变权限，授权与提问仍需手动处理。")
             }.font(.footnote).foregroundStyle(.secondary)
             if devices.isEmpty {
                 Text("没有已授权对话或接续的设备。").foregroundStyle(.secondary)

@@ -79,11 +79,16 @@ struct AssistantPage: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Button { composing = false; editingName = true } label: {
-                        HStack(spacing: 4) {
-                            WorkspaceMark(size: 30).accessibilityHidden(true)
-                            Text(assistantName).font(.headline).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
-                        }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) {
+                                WorkspaceMark(size: 30).accessibilityHidden(true)
+                                Text(assistantName)
+                                Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
+                            }
+                            Text(assistantName)
+                            WorkspaceMark(size: 30)
+                        }.font(.headline).lineLimit(1)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                         .accessibilityLabel("修改助手名字，" + assistantName)
                         .accessibilityIdentifier("renameAssistant")
@@ -115,13 +120,15 @@ struct AssistantPage: View {
                         Button("通知", systemImage: "bell") { showNotifications = true }
                             .accessibilityIdentifier("assistantNotifications")
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("新对话", systemImage: "square.and.pencil") {
-                            draft = ""
-                            askNext = false
-                            pending = nil
-                            fleet.conversation = Conversation()
-                        }.disabled(busy)
+                    if !fleet.devices.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("新对话", systemImage: "square.and.pencil") {
+                                draft = ""
+                                askNext = false
+                                pending = nil
+                                fleet.conversation = Conversation()
+                            }.disabled(busy)
+                        }
                     }
                 }
             }
@@ -222,8 +229,8 @@ struct AssistantPage: View {
                             Label(live.name, systemImage: "hourglass").font(.headline)
                                 .accessibilityIdentifier("waitTarget")
                             Text(live.subtitle).font(.caption).foregroundStyle(.secondary)
-                            Text(live.available ? "原会话已空闲。核对后可立即接续。" :
-                                 "原会话正在工作。可以等它空闲后再接续，6 小时内有效。")
+                            Text(live.available ? "原会话已空闲" :
+                                 "等待原会话空闲，最多 6 小时。")
                             Button("核对接续任务", systemImage: "clock.arrow.circlepath") {
                                 composing = false
                                 do {
@@ -270,9 +277,8 @@ struct AssistantPage: View {
                         showingIntro = true
                     } label: {
                         HStack {
-                            Text("你好，我是 \(AssistantIdentity.original)").fontWeight(.medium)
+                            Label("认识 Link", systemImage: "person.crop.circle")
                             Spacer()
-                            Text("认识我").foregroundStyle(.indigo)
                             Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
                         }
                         .font(.subheadline).padding(.horizontal, 14).frame(minHeight: 44)
@@ -288,7 +294,7 @@ struct AssistantPage: View {
     }
 
     @ViewBuilder private var welcome: some View {
-        if (savedName.isEmpty && session == nil) || fleet.devices.isEmpty {
+        if fleet.devices.isEmpty {
             LinkWelcome(savedName: savedName, paired: !fleet.devices.isEmpty,
                         rename: { composing = false; editingName = true },
                         pair: { fleet.pairing = true })
@@ -300,13 +306,18 @@ struct AssistantPage: View {
                 if !note.isEmpty { Label(note, systemImage: "note.text").font(.subheadline) }
                 Text("\(session.device.name) · \(session.session.label) · \(session.id.prefix(6))")
                     .foregroundStyle(.secondary)
-                Text("下一条消息会发送到这个会话。").font(.callout).foregroundStyle(.secondary)
-            }.padding(.top, 30)
+            }.padding(.top, 24)
         } else {
-            VStack(alignment: .leading, spacing: 18) {
-                Label("\(fleet.online.count) 台设备在线", systemImage: "network").font(.subheadline)
-                    .foregroundStyle(.indigo)
-                Text("\(AssistantIdentity.greeting())，我是 \(assistantName)").font(.title.bold())
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("\(AssistantIdentity.greeting())，我是 \(assistantName)")
+                        .font(.largeTitle.bold()).accessibilityIdentifier("firstGreeting")
+                    HStack(spacing: 6) {
+                        Circle().fill(fleet.online.isEmpty ? Color.secondary : .green)
+                            .frame(width: 7, height: 7).accessibilityHidden(true)
+                        Text("\(fleet.online.count) 台设备在线").monospacedDigit()
+                    }.font(.subheadline).foregroundStyle(.secondary)
+                }
                 if fleet.host == nil {
                     if fleet.hosts.isEmpty {
                         Button("添加智能体主机") { fleet.pairing = true }.buttonStyle(.borderedProminent)
@@ -324,45 +335,59 @@ struct AssistantPage: View {
                         fleet.open(latest)
                         composing = true
                     } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("继续最近的工作", systemImage: "arrow.turn.down.right")
-                                .font(.subheadline.weight(.medium))
-                            Text(action.session.project).font(.title2.weight(.semibold)).foregroundStyle(.primary)
-                            Text(action.device.name + " · " + action.session.tool)
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                            .background(.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
-                    }.accessibilityIdentifier("recentHandoff")
+                        HStack(spacing: 12) {
+                            Image(systemName: "arrow.turn.down.right")
+                                .font(.title3.weight(.semibold)).foregroundStyle(.tint)
+                                .frame(width: 40, height: 40)
+                                .background(.background, in: .circle)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("继续 · " + action.session.project)
+                                    .font(.headline).foregroundStyle(.primary).lineLimit(2)
+                                Text(action.device.name + " · " + action.session.tool)
+                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        }.padding(16)
+                            .background(.tint.opacity(0.075), in: .rect(cornerRadius: 20))
+                    }.buttonStyle(.plain).accessibilityIdentifier("recentHandoff")
                 }
                 if !fleet.jobs.isEmpty {
-                    Text("最近任务").font(.headline).padding(.top, 12)
-                    ForEach(fleet.jobs.prefix(3)) { job in
-                        Button { fleet.open(job) } label: { JobRow(job: job) }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("最近任务").font(.headline)
+                            Spacer()
+                            Button("全部") {
+                                fleet.activityTab = 0
+                                fleet.selection = 3
+                            }.font(.subheadline).frame(minHeight: 44)
+                        }
+                        ForEach(fleet.jobs.prefix(3)) { job in
+                            if job.id != fleet.jobs.first?.id { Divider() }
+                            Button { fleet.open(job) } label: { JobRow(job: job) }.buttonStyle(.plain)
+                        }
                     }
-                } else {
-                    Text("告诉助手你的需求，或输入“继续刚才的工作”，自动寻找已授权的会话。")
-                        .foregroundStyle(.secondary).lineSpacing(4)
                 }
             }.padding(.top, 26)
         }
     }
 
     private var composer: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 4) {
             if conversation.ref == nil, let id = conversation.deviceID, let target,
                let host = fleet.host, id != host.id {
-                Text("这段对话保留在 \(target.name)。点「新对话」使用 \(host.name)。")
+                Text("当前 · \(target.name)　新对话 · \(host.name)")
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("originalChatHost")
             }
             if reconnecting {
-                Label("暂时无法读取对话，正在重连…", systemImage: "arrow.triangle.2.circlepath")
+                Label("正在重连…", systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("conversationReconnecting")
             }
             if !running, !reconnecting, let session, session.session.state == "busy",
                let step = fleet.recentSteps(for: session).last {
-                Label("电脑会话最近一步 · " + step.label, systemImage: step.symbol)
+                Label(step.label, systemImage: step.symbol)
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("selectedSessionStep")
             }
@@ -379,7 +404,7 @@ struct AssistantPage: View {
                         composing = false
                         reading = session
                     } label: {
-                        Image(systemName: "text.bubble").frame(minWidth: 40, minHeight: 36)
+                        Image(systemName: "text.bubble").frame(minWidth: 44, minHeight: 44)
                     }
                     .disabled(fleet.online[session.device.id] == nil)
                     .accessibilityLabel("查看原会话最近回复")
@@ -410,6 +435,7 @@ struct AssistantPage: View {
                 }.accessibilityIdentifier("executionMode")
                     .onChange(of: mode) { askNext = false }
             }.font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .frame(minHeight: 44).padding(.horizontal, 4)
             HStack(alignment: .bottom, spacing: 4) {
                 TextField(session == nil ? "给 \(assistantName) 发消息" : "继续这个会话", text: $draft, axis: .vertical)
                     .focused($composing).lineLimit(1...6).padding(.vertical, 9)
@@ -428,7 +454,7 @@ struct AssistantPage: View {
                 }
             }.padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 7)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24))
-        }.padding(.horizontal, 16).padding(.vertical, 10)
+        }.padding(.horizontal, 16).padding(.bottom, 8)
             .background { Color(.systemBackground).onTapGesture { composing = false } }
     }
 

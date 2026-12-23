@@ -23,10 +23,10 @@ struct ScreenPage: View {
                 if !index.permitted {
                     if device.platform == "Windows" {
                         ContentUnavailableView("Windows 桌面不可用", systemImage: "lock.display",
-                            description: Text("请解锁电脑，并在已登录的桌面中运行 Workspace 节点。"))
+                            description: Text("解锁电脑并打开 Workspace。"))
                     } else {
                         ContentUnavailableView("需要在 Mac 上授权", systemImage: "lock.display",
-                            description: Text("请在 Mac 上运行 WorkspaceCapture request，并允许屏幕录制。手机不能代为授权。"))
+                            description: Text("请在 Mac 上允许 Workspace 录屏。"))
                     }
                     Button("重新检查") { Task { await refresh() } }
                 } else if index.displays.isEmpty {
@@ -47,7 +47,7 @@ struct ScreenPage: View {
                             }
                         }
                     } header: { Text(device.name) } footer: {
-                        Text("选择一台显示器开始只读观看。仅传输画面。离开页面或将 App 切到后台时会断开。")
+                        Text("仅观看。离开页面或切到后台即断开。")
                     }
                 }
             } else { ProgressView("正在读取显示器…") }

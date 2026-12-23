@@ -54,7 +54,6 @@ extension Fleet {
         guard chatHosts.contains(where: { $0.client == host.client && $0.address == host.address }) else { return }
         planBrowserClient = host.client
         planReceipt = PlanReceipt(client: host.client, id: id, uncertain: uncertain, fromNotice: fromNotice)
-        displaySessions = false
         activityTab = 3
         selection = 3
     }

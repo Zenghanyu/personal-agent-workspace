@@ -46,7 +46,7 @@ final class BarkUITests: XCTestCase {
             app.secureTextFields["barkKey"].typeText("simulatedDeviceKey")
             tap("barkTest")
             openWorkspaceIfAsked(app, timeout: 5)
-            check("barkMessage", "已开启 Bark 后台提醒")
+            check("barkMessage", "已开启后台提醒")
         }
         tap("barkPlans")
         tap("仅受阻和到期")
@@ -108,7 +108,7 @@ final class BarkUITests: XCTestCase {
         key.typeText("YOUR_KEY")
         let test = app.buttons["barkTest"]
         XCTAssertFalse(test.isEnabled)
-        let placeholder = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "YOUR_KEY 是示例")).firstMatch
+        let placeholder = app.staticTexts["请使用真实密钥"]
         XCTAssertTrue(placeholder.waitForExistence(timeout: 3))
         app.buttons["barkClear"].tap()
         key.tap()
@@ -116,7 +116,7 @@ final class BarkUITests: XCTestCase {
         XCTAssertTrue(test.isEnabled)
         test.tap()
         openWorkspaceIfAsked(app, timeout: 5)
-        let bound = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已开启 Bark 后台提醒")).firstMatch
+        let bound = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已开启后台提醒")).firstMatch
         XCTAssertTrue(bound.waitForExistence(timeout: 12))
         XCUIDevice.shared.press(.home)
         openWorkspaceIfAsked(app, timeout: 15)

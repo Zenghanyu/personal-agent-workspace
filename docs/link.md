@@ -1,8 +1,8 @@
 # Link 的初次见面与回复操作
 
-首次打开「助手」会看到 Link 的自我介绍。点开每一项可以读到会话、授权和文件的用法。这些内容内置在 iOS 应用里，离线可读，展开示例不会发送消息或启动任务。已有聊天记录的手机会保留原对话，并提供「认识我」入口。
+首次打开「助手」可以直接连接第一台设备。配对后，新对话首页会显示在线设备数、可接续的会话和最近任务。已有对话和草稿保留。
 
-点「给我起名」可以改名，点「就叫 Link」可以沿用默认名。之后轻点顶部名称可改名或恢复默认。自定义名称保存在本机，最多 16 个字符。其他手机的显示名、远端模型配置和设备配对保持原样。
+助手默认叫 Link。点「给我起名」或顶部名称可以改名，也可恢复默认。名称保存在本机，最多 16 个字符。其他手机的显示名、远端模型配置和设备配对保持原样。
 
 ## 用语音写消息
 
@@ -40,6 +40,24 @@ xcodebuild -project ios/Workspace.xcodeproj -scheme WorkspaceUI -destination "pl
 ```
 
 实机需单独验证首次授权、拒绝、支持的语言与断网转写。录音期间接听电话或切换音频设备，离开面板后应停止采音，手动输入仍能使用。使用无敏感内容的测试短句，在点发送前检查原草稿和转写文字即可。
+
+### 已配对的首页和工作台
+
+在 macOS 上准备好 `tmux` 和 `mac/.build/release/WorkspaceCapture`，给名为 `Workspace Visual QA` 的新模拟器装好 App。将 `SIM` 设为该模拟器的 UDID。测试只使用两个临时回环节点，禁止访问真实终端和屏幕。
+
+```sh
+python -m checks.layout_fixture --sim "$SIM" &
+fixture=$!
+trap 'kill -TERM "$fixture" 2>/dev/null || true' EXIT
+# 等待 Layout fixture ready 后再运行以下两项。
+xcodebuild -project ios/Workspace.xcodeproj -scheme Workspace -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test -only-testing:WorkspaceTests/HostTests/testPrepareLayout
+xcodebuild -project ios/Workspace.xcodeproj -scheme WorkspaceUI -destination "platform=iOS Simulator,id=$SIM" -derivedDataPath "$DD" -parallel-testing-enabled NO test -only-testing:WorkspaceUITests/NavigationTests/testConnectedLayout
+kill -TERM "$fixture"
+wait "$fixture"
+trap - EXIT
+```
+
+从第二次测试的附件核对助手、通知、设置、设备、工作台和动态。可用不同尺寸、深浅外观和字体大小的独立模拟器重复运行。停止服务后删除专用模拟器。
 
 ### 重新生成与停止
 

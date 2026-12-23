@@ -213,7 +213,7 @@ private struct WebPanel: View {
                 .overlay {
                     if reader.failed {
                         ContentUnavailableView("无法打开这个页面", systemImage: "safari",
-                            description: Text("请确认服务仍在运行。当前预览仅支持项目内的 GET 请求。"))
+                            description: Text("检查服务状态，仅支持 GET。"))
                             .background(.background)
                     } else if reader.loading { ProgressView() }
                 }
@@ -243,7 +243,7 @@ struct ProjectSites: View {
                         }
                     }
                 } header: { Text(device.name) } footer: {
-                    Text("仅预览授权服务。脚本默认关闭，预览不共享电脑或 Safari 的登录信息。")
+                    Text("默认关闭脚本，不共享登录状态。")
                 }
             }
         }

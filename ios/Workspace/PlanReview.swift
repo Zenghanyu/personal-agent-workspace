@@ -32,7 +32,7 @@ struct StepEditor: View {
                             .disabled(!target.available && step.waitForIdle)
                             .accessibilityIdentifier("waitForIdle")
                         if step.waitForIdle || !target.available {
-                            Text("只等待选中的会话。到期仍未空闲就停止等待，不会改派给其他 Agent。")
+                            Text("只等原会话，过期停止。")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
@@ -60,7 +60,7 @@ struct StepEditor: View {
                                 .accessibilityValue(step.after.contains(parent.id) ? "已选" : "未选")
                         }
                     } header: { Text("等哪些步骤完成") } footer: {
-                        Text("勾选的步骤全部成功后才会启动。不勾选表示可以立即并行执行。前一步的回答和文件不会自动传给这一步。")
+                        Text("勾选的步骤需全部成功。留空可并行。")
                             .onTapGesture { focused = false }
                     }
                 }
@@ -148,7 +148,7 @@ struct PlanReview: View {
                     if let startAt = plan.startAt {
                         LabeledContent("最早开始", value: Date(timeIntervalSince1970: Double(startAt))
                             .formatted(date: .abbreviated, time: .shortened))
-                        Text("现在登记，到时按步骤依赖与权限执行。设备离线可能延后开始，有效期不会顺延。")
+                        Text("设备离线可能延迟执行，有效期不变。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -188,8 +188,8 @@ struct PlanReview: View {
                     } header: { Text("步骤 \(index+1)") }
                 }
                 Section {
-                    Text("主机保存标题、项目名、工具、依赖与进度。各设备收到自己负责的指令，按原权限使用模型和工具。步骤间只同步状态，不会自动传送答案和文件。")
-                    Text("启动后，即使手机离线也会继续执行。取消不能撤回已经发生的操作。")
+                    Text("主机记录计划和进度。设备只接收各自的指令，步骤间仅同步状态。")
+                    Text("手机离线后继续执行。已执行操作无法撤回。")
                 }.font(.footnote).foregroundStyle(.secondary)
             }
             .interactiveDismissDisabled(sending)
