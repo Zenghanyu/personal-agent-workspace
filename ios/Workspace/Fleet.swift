@@ -72,7 +72,7 @@ final class Fleet: ObservableObject {
         }
         if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
-            devices = saved
+            devices = Device.labeled(saved)
         }
         if let data = defaults.data(forKey: Self.hostKey) {
             preferredHost = try? JSONDecoder().decode(HostBinding.self, from: data)
@@ -136,7 +136,7 @@ final class Fleet: ObservableObject {
     }
 
     private func save(_ value: [Device]) {
-        devices = value
+        devices = Device.labeled(value)
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.key)
         rememberFirstHost()
     }
@@ -146,8 +146,40 @@ final class Fleet: ObservableObject {
         conversation = Conversation()
     }
 
+    func aliasIssue(_ value: String, for device: Device) -> String? {
+        guard devices.contains(where: { $0.samePairing(as: device) }) else { return "配对已变更，请重新打开设备详情。" }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return value.allSatisfy(\.isWhitespace) ? nil : "请去掉不可见的字符。"
+        }
+        guard trimmed.count <= 32, trimmed.utf8.count <= 128 else { return "别名最多 32 个字符。" }
+        guard trimmed.unicodeScalars.allSatisfy({ !$0.properties.isBidiControl && $0.properties.generalCategory != .control }),
+              trimmed.unicodeScalars.contains(where: { !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint }),
+              trimmed.rangeOfCharacter(from: .newlines) == nil,
+              trimmed.rangeOfCharacter(from: CharacterSet(charactersIn: "，。,\"“”")) == nil else {
+            return "请去掉换行、控制字符、逗号、中文句号或双引号。"
+        }
+        let key = Device.nameKey(trimmed)
+        if ["主电脑", "主设备", "副设备", "智能体主机"].contains(key) { return "请避开设备角色名称。" }
+        if devices.contains(where: { other in
+            !other.samePairing(as: device) &&
+                (other.searchNames + [other.alias ?? ""]).contains { Device.nameKey($0) == key }
+        }) { return "这个名字已对应其他设备，请换一个。" }
+        return nil
+    }
+
+    @discardableResult func rename(_ device: Device, to value: String) -> Bool {
+        guard aliasIssue(value, for: device) == nil,
+              let index = devices.firstIndex(where: { $0.samePairing(as: device) }) else { return false }
+        var updated = devices
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated[index].alias = text.isEmpty || text == device.pairingName ? nil : text
+        save(updated)
+        return true
+    }
+
     func categorize(_ device: Device, group: String, tags: String) {
-        guard let index = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        guard let index = devices.firstIndex(where: { $0.samePairing(as: device) }) else { return }
         var updated = devices
         updated[index].group = String(group.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         updated[index].tags = tags.split(whereSeparator: { ",， ".contains($0) }).prefix(10).map { String($0.prefix(24)) }
@@ -170,22 +202,22 @@ final class Fleet: ObservableObject {
     }
 
     func unpair(_ device: Device, localOnly: Bool = false) async throws {
+        guard devices.contains(where: { $0.samePairing(as: device) }) else { throw NodeError.identity }
         if !localOnly {
             do { try await Node(device).delete("pair") }
             catch NodeError.unauthorized { /* Already revoked on the computer. */ }
         }
+        guard devices.contains(where: { $0.samePairing(as: device) }) else { return }
         try device.credential.remove()
         defaults.removeObject(forKey: DesktopConnection.key(for: device))
         changeRules(for: device) { $0.forget(device.client) }
         setBarkTicket(nil, for: device)
         Node.forgetConnections(to: device.address)
-        save(devices.filter { $0.id != device.id })
+        save(devices.filter { !$0.samePairing(as: device) })
         if device.role == "host", hosts.isEmpty {
             preferredHost = nil
             defaults.removeObject(forKey: Self.hostKey)
         }
-        await invalidateFiles(device)
-        blockedFiles.remove(device.client)
         online.removeValue(forKey: device.id)
         errors.removeValue(forKey: device.id)
         catalogs.removeValue(forKey: device.id)
@@ -202,6 +234,10 @@ final class Fleet: ObservableObject {
         polls.removeValue(forKey: device.client)?.request()
         if alertedDevice?.id == device.id { alertedDevice = nil }
         if conversation.deviceID == device.id { conversation = Conversation() }
+        // Clear device-wide state before suspension. A newly enrolled phone
+        // on the same computer may appear while its old file cache is removed.
+        await invalidateFiles(device)
+        blockedFiles.remove(device.client)
     }
 
     func refresh(waitForFiles: Bool = true) async {
@@ -535,7 +571,7 @@ struct DevicesPage: View {
     @State private var search = ""
     private var filtered: [Device] {
         fleet.devices.filter { device in
-            search.isEmpty || ([device.name, device.group, device.label, device.platform] + device.tags)
+            search.isEmpty || (device.searchNames + [device.group, device.label, device.platform] + device.tags)
                 .joined(separator: " ").localizedCaseInsensitiveContains(search)
         }
     }
@@ -598,7 +634,7 @@ struct DevicesPage: View {
                         .toolbar { Button("关闭") { fleet.alertedDevice = nil } }
                 }
             }
-            .searchable(text: $search, prompt: "设备、分组或标签")
+            .searchable(text: $search, prompt: "设备名、别名、分组或标签")
             .refreshable { await fleet.refresh() }
             .toolbar {
                 Button("添加设备", systemImage: "plus") { fleet.pairing = true }
@@ -621,7 +657,8 @@ private struct PairingIdentity: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent("设备", value: device.name)
+                    LabeledContent("配对原名", value: device.pairingName)
+                    if let alias = device.alias { LabeledContent("本机别名", value: alias) }
                     LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
                     VStack(alignment: .leading, spacing: 6) {
                         Text("证书指纹")
@@ -650,13 +687,67 @@ private struct PairingIdentity: View {
     }
 }
 
-struct DevicePage: View {
+private struct DeviceAliasEditor: View {
     let device: Device
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+    private var issue: String? { fleet.aliasIssue(draft, for: device) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    LabeledContent("配对原名", value: device.pairingName)
+                    LabeledContent("手机标识末六位", value: device.pairedPhoneSuffix)
+                }
+                Section {
+                    TextField("例如 香港节点", text: $draft)
+                        .focused($focused).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().submitLabel(.go).onSubmit(save)
+                        .accessibilityIdentifier("deviceAliasInput")
+                    if let issue { Text(issue).foregroundStyle(.red).font(.footnote) }
+                    if !draft.isEmpty {
+                        Button("恢复配对原名") { draft = "" }
+                    }
+                } header: {
+                    Text("这台 iPhone 上的名字")
+                } footer: {
+                    Text("别名最多 32 个字符。保存后可在助手输入「在香港节点上继续」。别名不会修改电脑配置。你写进指令的文字会随任务发送。")
+                }
+            }
+            .navigationTitle("设备别名").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: save).disabled(issue != nil).accessibilityIdentifier("saveDeviceAlias")
+                }
+            }
+            .onAppear {
+                draft = device.alias ?? ""
+                focused = true
+            }
+        }
+    }
+
+    private func save() {
+        if fleet.rename(device, to: draft) { dismiss() }
+    }
+}
+
+struct DevicePage: View {
+    private let pairing: Device
+    private var device: Device { fleet.devices.first { $0.samePairing(as: pairing) } ?? pairing }
+
+    init(device: Device) { pairing = device }
+
     @EnvironmentObject private var fleet: Fleet
     @Environment(\.dismiss) private var dismiss
     @State private var group = ""
     @State private var tags = ""
     @State private var checkingIdentity = false
+    @State private var editingAlias = false
     @State private var allProjects = false
     @State private var confirming = false
     @State private var busy = false
@@ -668,13 +759,20 @@ struct DevicePage: View {
                 HStack(spacing: 16) {
                     DeviceMark(device: device)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(device.name).font(.headline)
+                        Text(device.name).font(.headline).accessibilityIdentifier("deviceTitle")
                         Text(device.label + " · " + (device.platform == "Darwin" ? "macOS" : device.platform))
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 LabeledContent("连接地址", value: device.address.endpoint.replacingOccurrences(of: "https://", with: ""))
                     .textSelection(.enabled)
+                Button { editingAlias = true } label: {
+                    HStack {
+                        Label("设备别名", systemImage: "pencil")
+                        Spacer()
+                        Text(device.alias ?? "设置").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.accessibilityIdentifier("editDeviceAlias")
                 Button("核对原配对", systemImage: "checkmark.shield") { checkingIdentity = true }
                     .accessibilityIdentifier("inspectPairing")
                 if fleet.online[device.id]?.peerSetup == true {
@@ -725,6 +823,7 @@ struct DevicePage: View {
         .onDisappear { fleet.categorize(device, group: group, tags: tags) }
         .navigationTitle("设备详情").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $checkingIdentity) { PairingIdentity(device: device) }
+        .sheet(isPresented: $editingAlias) { DeviceAliasEditor(device: device) }
         .refreshable { await fleet.refresh(device) }
         .confirmationDialog("确认解除配对？", isPresented: $confirming, titleVisibility: .visible) {
             Button("撤销权限并移除", role: .destructive) { forget(local: false) }

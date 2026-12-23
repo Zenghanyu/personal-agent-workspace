@@ -54,6 +54,64 @@ final class TaskDeliveryUITests: XCTestCase {
         try checkHandoff(project: "Cloud Codex CLI", request: #"Continue Studio OMP project "Cloud Codex CLI""#)
     }
 
+    @MainActor func testAliasSeparatesSameNamedNodesAfterRelaunch() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Alias QA" else {
+            throw XCTSkip("Only run with the disposable same-name nodes")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let devices = app.tabBars.firstMatch.buttons["设备"]
+        XCTAssertTrue(devices.waitForExistence(timeout: 10))
+        devices.tap()
+        let names = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Compute · "))
+        XCTAssertTrue(names.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(names.count, 2)
+        let other = names.element(boundBy: 1).label
+        XCTAssertNotEqual(names.firstMatch.label, other)
+        names.firstMatch.tap()
+        let edit = app.buttons["editDeviceAlias"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        edit.tap()
+        let alias = app.textFields["deviceAliasInput"]
+        XCTAssertTrue(alias.waitForExistence(timeout: 6))
+        let hint = app.buttons["Continue"].firstMatch
+        if hint.exists && hint.isHittable { hint.tap() }
+        alias.tap()
+        alias.typeText("Compute")
+        let save = app.buttons["saveDeviceAlias"]
+        XCTAssertFalse(save.isEnabled)
+        app.buttons["恢复配对原名"].tap()
+        alias.tap()
+        alias.typeText("Studio")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["deviceTitle"].label, "Studio")
+        app.buttons["inspectPairing"].tap()
+        let lines = app.descendants(matching: .any)
+        func hasRow(_ title: String, _ value: String) -> Bool {
+            let row = lines.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", title, value)).firstMatch
+            return row.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(hasRow("配对原名", "Compute"))
+        XCTAssertTrue(hasRow("本机别名", "Studio"))
+        app.buttons["关闭"].tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(names.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(names.count, 1)
+        XCTAssertEqual(names.firstMatch.label, other)
+        app.terminate()
+        app.launch()
+        devices.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio"))
+            .firstMatch.waitForExistence(timeout: 6))
+        XCTAssertEqual(names.count, 1)
+        app.tabBars.firstMatch.buttons["助手"].tap()
+        try handoff(app, project: "shared", request: #"Continue on "Studio" OMP shared"#)
+    }
+
     @MainActor private func checkHandoff(project: String, request: String) throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
             throw XCTSkip("Only run with the disposable routing fixture")
@@ -61,6 +119,10 @@ final class TaskDeliveryUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launch()
+        try handoff(app, project: project, request: request)
+    }
+
+    @MainActor private func handoff(_ app: XCUIApplication, project: String, request: String) throws {
         XCTAssertTrue(app.buttons["新对话"].waitForExistence(timeout: 10))
         app.buttons["新对话"].tap()
         XCTAssertTrue(app.buttons["executionMode"].waitForExistence(timeout: 8))

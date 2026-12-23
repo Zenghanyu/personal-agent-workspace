@@ -22,17 +22,30 @@ final class SessionSelectionTests: XCTestCase {
     }
 
     @MainActor func testPrepareTwoNodeHandoff() async throws {
-        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
+        let simulator = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"]
+        let aliases = simulator == "Workspace Alias QA"
+        guard simulator == "Workspace Routing QA" || aliases else {
             throw XCTSkip("Only prepare a dedicated simulator")
         }
         let studio = try disposableInvite("WorkspaceRouteStudio.json")
         let cloud = try disposableInvite("WorkspaceRouteCloud.json")
         let fleet = Fleet()
-        guard fleet.devices.isEmpty, studio.name == "Studio", cloud.name == "Cloud",
+        guard fleet.devices.isEmpty, studio.name == (aliases ? "Compute" : "Studio"),
+              cloud.name == (aliases ? "Compute" : "Cloud"),
               Set(studio.grants ?? []) == ["sessions", "resume"],
               Set(cloud.grants ?? []) == ["sessions", "resume", "chat"] else { throw NodeError.invite }
         try await fleet.pair(studio)
         try await fleet.pair(cloud)
+        if aliases {
+            XCTAssertTrue(fleet.devices.allSatisfy { $0.name == "Compute · " + $0.pairedPhoneSuffix })
+            XCTAssertEqual(Set(fleet.sessions.map(\.device.name)).count, 2)
+            do {
+                _ = try await fleet.route("在Compute上继续", from: Conversation())
+                XCTFail("A shared device name must not choose either pairing")
+            } catch let error as WorkFailure { XCTAssertEqual(error.code, "ambiguous_device") }
+            try await waitForSimulatorPairings(fleet, mode: .assisted)
+            return
+        }
         XCTAssertEqual(fleet.sessions.map(\.device.name), ["Cloud", "Studio"])
         let name = try XCTUnwrap(fleet.sessions.first?.session.project)
         XCTAssertTrue(["shared", "Cloud Codex CLI"].contains(name))
@@ -77,6 +90,57 @@ final class SessionSelectionTests: XCTestCase {
         [item(mac, "web", "a"), item(mac, "web-api", "b"), item(mini, "web-api", "c"),
          item(mini, "天气", "d"), item(vps, "财务", "e")]
     }
+    func testAliasesOnlyHandoffToAnExplicitLivePairing() throws {
+        var a = device("Worker", "first")
+        let b = device("worker", "second")
+        a.alias = "香港节点"
+        let pair = Device.labeled([a, b])
+        let rows = [item(pair[0], "web", "a"), item(pair[1], "web", "a", updated: 600)]
+        let live = Set(pair.map(\.id))
+        func match(_ prompt: String, devices: [Device]? = nil, online: Set<String>? = nil,
+                   pinned: LocatedSession? = nil) -> SessionSelection {
+            SessionSelection(prompt, devices: devices ?? pair, sessions: rows, online: online ?? live,
+                             projects: [:], pinned: pinned)
+        }
+        for text in ["在香港节点上用 OMP 继续 web 项目", #"Continue on "香港节点" OMP shared"#,
+                     "Resume on “香港节点”", "在\(pair[1].name)上继续"] {
+            let scope = match(text)
+            XCTAssertNil(scope.issue, text)
+            let target = try scope.target(for: rows[0].id, current: rows, online: live)
+            XCTAssertEqual(target.device.client, text == "在\(pair[1].name)上继续" ? b.client : a.client)
+            XCTAssertFalse(scope.prompt.contains("香港节点"))
+        }
+        XCTAssertEqual(match("在Worker上继续").issue, "ambiguous_device")
+        XCTAssertEqual(match("继续香港节点").issue, "explicit_device_alias")
+        XCTAssertEqual(match("在香港节点上继续", pinned: rows[1]).issue, "session_conflict")
+        XCTAssertEqual(match("在香港节点上继续", online: [b.id]).issue, "device_missing")
+        XCTAssertEqual(match("在香港节点上继续", devices: [b]).issue, "device_missing")
+        XCTAssertEqual(match(#"Continue on "香港节点"#).issue, "device_missing")
+        a.alias = nil
+        XCTAssertEqual(match("在香港节点上继续", devices: [a, b]).issue, "device_missing")
+        XCTAssertEqual(match(#"Continue on "香港节点" OMP"#, devices: [a, b]).issue, "device_missing")
+    }
+
+    func testDeviceNameWinsOverCommandWordsInsideIt() {
+        let short = device("常", "short")
+        var server = device("Node42", "long")
+        for name in ["常用服务器", "常用OMP", "常接续机", "常继续机"] {
+            server.alias = name
+            let devices = [short, server]
+            let history = [item(short, "web", "b", updated: 500), item(server, "web", "a")]
+            for prompt in ["在\(name)上用 OMP 继续 web 项目", "请在\(name)上继续", "在「\(name)」上继续"] {
+                let scope = SessionSelection(prompt, devices: devices, sessions: history,
+                                             online: Set(devices.map(\.id)), projects: [:])
+                XCTAssertNil(scope.issue, prompt)
+                XCTAssertEqual(scope.choices.map(\.device.client), [server.client], prompt)
+            }
+            let unclear = SessionSelection("在\(name)继续", devices: devices, sessions: history,
+                                           online: Set(devices.map(\.id)), projects: [:])
+            XCTAssertEqual(unclear.issue, "ambiguous_device")
+            XCTAssertTrue(unclear.choices.isEmpty)
+        }
+    }
+
     func testProjectSummaryPrioritizesBusyThenRecentAndOmitsOtherProjects() {
         let catalog = SessionCatalog(sessions: [
             item(mac, "api", "a", updated: 90).session, item(mac, "web", "b", updated: 100).session,

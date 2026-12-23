@@ -16,22 +16,29 @@ from device.identity import Store
 from device.sessions import Session
 
 
-async def exercise(root, invites, *, quoted=False):
+async def exercise(root, invites, *, quoted=False, aliases=False):
     project = "Cloud Codex CLI" if quoted else "shared"
+    expected_prompt = None
+    if quoted:
+        expected_prompt = 'Continue Studio OMP project "Cloud Codex CLI"'
+    if aliases:
+        expected_prompt = 'Continue on "Studio" OMP shared'
     revisions = {"Studio": 1797970200.1234567, "Cloud": 1797970500.25}
     # References belong to the pairing. Imported histories can have identical IDs.
     refs = {"Studio": "a" * 32, "Cloud": "a" * 32}
     previews, writes, results, rejected = [], [], [], asyncio.Event()
+    threads, retry_reads = [], []
 
     def scan(settings):
         folder = settings.projects[project]
-        ref = refs[settings.name]
+        label = "Studio" if settings.role == "primary" else "Cloud"
+        ref = refs[label]
         return {
             ref: Session(
                 ref,
                 "OMP",
                 project,
-                revisions[settings.name],
+                revisions[label],
                 "idle",
                 "synthetic",
                 folder,
@@ -45,7 +52,7 @@ async def exercise(root, invites, *, quoted=False):
         primary = label == "Studio"
         settings = Settings(
             role="primary" if primary else "host",
-            name=label,
+            name="Compute" if aliases else label,
             port=port,
             projects={project: home / "shared"},
             directory=home / "deliveries",
@@ -63,11 +70,24 @@ async def exercise(root, invites, *, quoted=False):
         @app.middleware("http")
         async def record(request, call_next):
             path = request.url.path
+            if (
+                request.method == "GET"
+                and path == "/api/sessions"
+                and request.query_params.get("fresh") == "true"
+                and results == [409]
+            ):
+                retry_reads.append(label)
             if request.method != "POST" or path == "/api/pair":
                 return await call_next(request)
             if path == "/api/route":
                 body = await request.json()
                 previews.append((label, [s["ref"] for s in body["sessions"]]))
+                if aliases and (
+                    label != "Studio"
+                    or body["prompt"] != "Continue OMP shared"
+                    or "Studio" in json.dumps(body)
+                ):
+                    return JSONResponse({"detail": "unexpected_alias_preview"}, 403)
                 if quoted and (
                     body["prompt"] not in ("继续", "Continue")
                     or [s["project"] for s in body["sessions"]] != [project]
@@ -78,12 +98,16 @@ async def exercise(root, invites, *, quoted=False):
             if path == "/api/tasks":
                 task = await request.json()
                 writes.append(label)
+                threads.append(task["thread"])
                 if (
                     not primary
                     or task.get("mode") != "assisted"
                     or task.get("ref") != refs[label]
                     or task.get("project") != project
-                    or quoted and task.get("prompt") != 'Continue Studio OMP project "Cloud Codex CLI"'
+                    or (
+                        expected_prompt is not None
+                        and task.get("prompt") != expected_prompt
+                    )
                     or task.get("sessionUpdated") != revisions[label]
                 ):
                     return JSONResponse({"detail": "unexpected_submission"}, 403)
@@ -122,6 +146,15 @@ async def exercise(root, invites, *, quoted=False):
                 assert previews and all(
                     v == ("Studio", [refs["Studio"]]) for v in previews
                 ), previews
+                if aliases:
+                    # The failed submission pinned this conversation. A manual
+                    # retry refreshes that session instead of selecting a new one.
+                    assert len(previews) == 1, len(previews)
+                    assert retry_reads == ["Studio"], retry_reads
+                    assert threads[0] and threads[0] == threads[1]
+                    print(
+                        "Same thread, one selection and one fresh read on Studio after 409"
+                    )
                 assert writes == ["Studio", "Studio"] and results == [409, 200], results
                 for app, states in ((studio, ["cancelled"]), (cloud, [])):
                     with app.state.engine.jobs.db() as db:
@@ -140,9 +173,26 @@ async def exercise(root, invites, *, quoted=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--invites", required=True, type=Path)
-    parser.add_argument("--quoted", action="store_true", help="Use a project named after a device and a different tool")
+    variants = parser.add_mutually_exclusive_group()
+    variants.add_argument(
+        "--quoted",
+        action="store_true",
+        help="Use a project named after a device and a different tool",
+    )
+    variants.add_argument(
+        "--aliases",
+        action="store_true",
+        help="Give both nodes the same name before a local alias is set",
+    )
     os.umask(0o077)
     options = parser.parse_args()
     ensure_private(options.invites)
     with TemporaryDirectory() as directory:
-        asyncio.run(exercise(Path(directory), options.invites, quoted=options.quoted))
+        asyncio.run(
+            exercise(
+                Path(directory),
+                options.invites,
+                quoted=options.quoted,
+                aliases=options.aliases,
+            )
+        )

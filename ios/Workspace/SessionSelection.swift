@@ -50,15 +50,32 @@ struct SessionSelection {
     }
 
     private static func command(_ text: String) -> Command? {
-        let pattern = #"^(?:请帮我|请|帮我)?\s*(?:在\s*([^，。,\n]{1,80}?)\s*上?\s*)?(?:用\s*([^，。,\n]{1,40}?)\s*)?(继续|接着|接续|恢复上次|resume\b|continue\b)([\s\S]*)$"#
+        // Prefer the explicit 在…上 boundary. "常用服务器" can otherwise
+        // turn into the computer "常" and an unrelated tool selector.
+        let pattern = #"^(?:请帮我|请|帮我)?\s*(?:在\s*(?:「([^」\n]{1,96})」\s*上?|([^，。,\n]{1,96}?)\s*上|([^，。,\n]{1,80}?))\s*)?(?:用\s*([^，。,\n]{1,40}?)\s*)?(继续|接着|接续|恢复上次|resume\b|continue\b)([\s\S]*)$"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
         func capture(_ i: Int) -> String? {
             Range(match.range(at: i), in: text).map { String(text[$0]) }
         }
-        let body = capture(4) ?? ""
+        let action = capture(5) ?? ""
+        var body = capture(6) ?? ""
+        var device = capture(1) ?? capture(2) ?? capture(3)
+        // A named device must stay an explicit selector even after the alias
+        // is cleared. Never interpret a missing alias as "most recent device".
+        if device == nil, ["resume", "continue"].contains(action.lowercased()),
+           let start = body.range(of: #"^\s+on\s+["“]"#, options: [.regularExpression, .caseInsensitive]) {
+            let rest = body[start.upperBound...]
+            let quote: Character = body[start].last == "“" ? "”" : "\""
+            if let end = rest.firstIndex(of: quote) {
+                device = String(rest[..<end]).trimmingCharacters(in: .whitespaces)
+                body = String(rest[rest.index(after: end)...])
+            } else {
+                device = ""
+            }
+        }
         let fields = projectFields(body)
-        return Command(device: capture(1), tool: capture(2), action: capture(3) ?? "", body: body,
+        return Command(device: device, tool: capture(4), action: action, body: body,
                        quotedProjects: fields.names, remaining: fields.remaining)
     }
 
@@ -70,7 +87,8 @@ struct SessionSelection {
     }
 
     private static func names(of device: Device) -> Set<String> {
-        var names: Set<String> = [device.name]
+        var names = Set(device.searchNames)
+        if let alias = device.alias { names.insert(alias) }
         if device.role == "primary" { names.formUnion(["主设备", "主电脑"]) }
         else { names.insert("副设备") }
         if device.role == "host" { names.insert("智能体主机") }
@@ -81,7 +99,7 @@ struct SessionSelection {
         let names = mentions(in: command(input)?.deviceText ?? input, names: Set(devices.flatMap(Self.names)))
         return devices.filter { device in
             var aliases = Self.names(of: device)
-            if let defaultHost, defaultHost != device.client, device.name != "智能体主机" {
+            if let defaultHost, defaultHost != device.client, device.pairingName != "智能体主机" {
                 aliases.remove("智能体主机")
             }
             return !aliases.isDisjoint(with: names)
@@ -90,6 +108,33 @@ struct SessionSelection {
 
     static func requestsHost(_ input: String) -> Bool {
         (command(input)?.deviceText ?? input).contains("智能体主机")
+    }
+
+    static func destinationIssue(in input: String, devices: [Device], targets: [Device]) -> String? {
+        let parsed = command(input)
+        if let part = parsed?.device {
+            let key = Device.nameKey(part)
+            guard !key.isEmpty, targets.contains(where: {
+                names(of: $0).contains { Device.nameKey($0) == key }
+            }) else { return "device_missing" }
+            // Without a separator, part of a longer name can look like the
+            // beginning of a tool or action. Require a quoted name in that case.
+            if let prefix = input.range(of: #"^(?:请帮我|请|帮我)?\s*在\s*(?!「)"#, options: .regularExpression) {
+                let phrase = Device.nameKey(String(input[prefix.upperBound...]))
+                if devices.contains(where: { device in
+                    names(of: device).contains { name in
+                        let candidate = Device.nameKey(name)
+                        return candidate != key && candidate.hasPrefix(key) && phrase.hasPrefix(candidate)
+                    }
+                }) { return "ambiguous_device" }
+            }
+        }
+        if targets.count > 1 { return "ambiguous_device" }
+        if parsed?.device == nil, let alias = targets.first?.alias,
+           !mentions(in: parsed?.remaining ?? input, names: [alias]).isEmpty {
+            return "explicit_device_alias"
+        }
+        return nil
     }
 
     // Only interpret explicit project selectors. A bare "继续这个项目" asks for recency.
@@ -131,16 +176,8 @@ struct SessionSelection {
         let targets = Self.destinations(in: input, devices: devices, defaultHost: defaultHost)
         // Only normalize the planning prompt. The executor receives the original text.
         prompt = command?.preview ?? input
-        if let part = command?.device {
-            guard targets.contains(where: {
-                Self.names(of: $0).contains { $0.compare(part, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
-            }) else {
-                issue = "device_missing"
-                return
-            }
-        }
-        if targets.count > 1 {
-            issue = "ambiguous_device"
+        if let reason = Self.destinationIssue(in: input, devices: devices, targets: targets) {
+            issue = reason
             return
         }
         if let target = targets.first {

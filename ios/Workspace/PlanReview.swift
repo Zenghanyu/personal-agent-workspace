@@ -93,7 +93,8 @@ private struct PlanTargetPicker: View {
     let select: (PlanTarget) -> Void
     @State private var search = ""
     private var visible: [PlanTarget] {
-        targets.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        targets.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) ||
+            $0.device.pairingName.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {

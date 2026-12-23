@@ -122,10 +122,17 @@ final class ReviewTests: XCTestCase {
         guard fleet.devices.isEmpty else { throw NodeError.invite }
         for name in ["Studio", "Remote"] {
             let ticket = try disposableInvite("WorkspaceTaskReview" + name + ".json")
-            guard ticket.name == "Review " + name, Set(ticket.grants ?? []) == ["resume", "sessions"],
+            guard ticket.name == "Review Compute", Set(ticket.grants ?? []) == ["resume", "sessions"],
                   try ticket.address.checkedURL().host == "127.0.0.1" else { throw NodeError.invite }
             try await fleet.pair(ticket)
         }
+        XCTAssertEqual(fleet.devices.map(\.pairingName), ["Review Compute", "Review Compute"])
+        for device in fleet.devices {
+            XCTAssertTrue(device.name.hasSuffix(device.pairedPhoneSuffix))
+            let alias = device.role == "primary" ? "Review Studio" : "Review Remote"
+            XCTAssertTrue(fleet.rename(device, to: alias))
+        }
+        XCTAssertEqual(fleet.devices.map(\.name), ["Review Studio", "Review Remote"])
         try await waitForSimulatorPairings(fleet)
         XCTAssertEqual(Set(fleet.devices.map(\.client)).count, 2)
     }

@@ -1,4 +1,4 @@
-"""Two loopback-only nodes with identical task, session and project identifiers."""
+"""Two identically named loopback nodes with matching task, session and project IDs."""
 
 import argparse
 import asyncio
@@ -25,7 +25,7 @@ async def exercise(root, folder):
 
     def setup(label):
         node = Node(
-            root, "primary" if label == "Studio" else "secondary", "Review " + label
+            root, "primary" if label == "Studio" else "secondary", "Review Compute"
         )
         directory = node.home / "project"
         directory.mkdir(mode=0o700)

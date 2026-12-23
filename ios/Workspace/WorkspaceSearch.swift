@@ -47,7 +47,7 @@ struct FinderSource: Sendable {
                        (device.role == "host" ? "副设备 智能体主机 服务器 vps host" : "副设备 secondary")
         let os = device.platform == "Darwin" ? "mac macos 苹果电脑" :
                  (device.platform == "Windows" ? "windows win" : device.platform + " vps 服务器")
-        let facts = ([device.name, device.group, position, os, device.platform] + device.tags).joined(separator: " ")
+        let facts = (device.searchNames + [device.group, position, os, device.platform] + device.tags).joined(separator: " ")
         func emit(_ kind: FinderKind, _ id: String, _ title: String, _ detail: String,
                   _ flags: Set<String> = [], time: Double? = nil, terms: String = "", symbol: String? = nil) {
             guard !Task.isCancelled else { return }

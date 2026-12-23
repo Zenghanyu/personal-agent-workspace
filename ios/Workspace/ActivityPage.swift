@@ -86,7 +86,7 @@ struct SessionList: View {
         guard available else { return [] }
         return fleet.sessions.filter { work in
             if let scope, !scope.includes(work) { return false }
-            let names = [work.device.name, work.session.tool, work.session.project]
+            let names = work.device.searchNames + [work.session.tool, work.session.project]
             return search.isEmpty || names.joined(separator: " ").localizedCaseInsensitiveContains(search)
         }
     }
@@ -198,7 +198,7 @@ struct ActivityPage: View {
 
     private var filtered: [LocatedJob] {
         fleet.jobs.filter { job in
-            let values = [job.item.prompt, job.item.result ?? "", job.device.name, job.item.project ?? ""]
+            let values = job.device.searchNames + [job.item.prompt, job.item.result ?? "", job.item.project ?? ""]
             return (!activeOnly || job.item.active) &&
                 (search.isEmpty || values.joined(separator: " ").localizedCaseInsensitiveContains(search))
         }

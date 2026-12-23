@@ -147,7 +147,7 @@ struct PlanPreview: Encodable, Sendable {
     init(prompt: String, targets: [PlanTarget]) {
         self.prompt = prompt
         candidates = targets.prefix(400).enumerated().map { index, t in
-            Option(slot: index, device: t.device.name, tool: t.tool, project: t.project,
+            Option(slot: index, device: t.device.pairingName, tool: t.tool, project: t.project,
                    updated: t.session?.updated ?? 0, available: t.available)
         }
     }

@@ -89,11 +89,67 @@ struct Device: Codable, Identifiable, Hashable, Sendable {
         "monitor": "只读查看进程、已配置服务与日志",
         "review": "处理电脑端 Agent 的授权和提问"
     ]
-    let id, name, role, platform, client: String
+    let id, pairingName, role, platform, client: String
     let address: NodeAddress
     var grants: [String]
     var group = ""
     var tags: [String] = []
+    var alias: String?
+    private var qualifier: String?
+
+    // The v1 "name" always remains the name supplied at enrollment. An older
+    // app must never mistake an iPhone display preference for a node identity.
+    enum CodingKeys: String, CodingKey {
+        case id, pairingName = "name", role, platform, client, address, grants, group, tags, alias
+    }
+
+    init(id: String, name: String, role: String, platform: String, client: String, address: NodeAddress,
+         grants: [String], group: String = "", tags: [String] = []) {
+        self.id = id
+        self.pairingName = name
+        self.role = role
+        self.platform = platform
+        self.client = client
+        self.address = address
+        self.grants = grants
+        self.group = group
+        self.tags = tags
+    }
+
+    var name: String { (alias ?? pairingName) + (qualifier.map { " · " + $0 } ?? "") }
+    var searchNames: [String] { pairingName == name ? [name] : [name, pairingName] }
+
+    func samePairing(as other: Device) -> Bool {
+        id == other.id && client == other.client && address == other.address
+    }
+
+    static func nameKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    // Recompute on load, pairing, editing and removal. Even after one of two
+    // identical nodes is renamed, its original name is still ambiguous.
+    static func labeled(_ devices: [Device]) -> [Device] {
+        let keys = devices.map { Set([$0.pairingName, $0.alias].compactMap { $0 }.map(nameKey)) }
+        let owners = Dictionary(grouping: keys.flatMap { $0 }, by: { $0 })
+        var used = Set(owners.keys)
+        return devices.map { item in
+            var device = item
+            device.qualifier = nil
+            let base = nameKey(item.alias ?? item.pairingName)
+            if (owners[base]?.count ?? 0) > 1 {
+                let suffix = item.pairedPhoneSuffix
+                device.qualifier = suffix
+                var index = 1
+                while !used.insert(nameKey(device.name)).inserted {
+                    index += 1
+                    device.qualifier = "\(suffix) (\(index))"
+                }
+            }
+            return device
+        }
+    }
 
     var credential: Credential { Credential(account: "paw:\(id):\(client)") }
     var pairedPhoneSuffix: String { String(client.suffix(6)) }

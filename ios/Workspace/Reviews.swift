@@ -181,10 +181,10 @@ struct ReviewInbox: View {
     }
 
     var body: some View {
-        let records = fleet.allReviews.filter { matches([$0.device.name, $0.review.project, $0.review.tool, $0.review.title]) }
+        let records = fleet.allReviews.filter { matches($0.device.searchNames + [$0.review.project, $0.review.tool, $0.review.title]) }
         let active = records.filter { $0.review.state == "pending" }
         let past = records.filter { $0.review.state != "pending" }
-        let waiting = fleet.waitingJobs.filter { matches([$0.device.name, $0.item.project ?? "", $0.item.prompt]) }
+        let waiting = fleet.waitingJobs.filter { matches($0.device.searchNames + [$0.item.project ?? "", $0.item.prompt]) }
         List {
             if !active.isEmpty {
                 Section("等待你的 Agent") {

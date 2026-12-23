@@ -293,6 +293,7 @@ struct WorkFailure: LocalizedError {
         switch code {
         case "ambiguous_session": "有多个最近使用的会话，请选一个继续。"
         case "ambiguous_device": "匹配到多台电脑。请写明一台电脑的名称，或从会话列表选择。"
+        case "explicit_device_alias": "指令包含设备别名。请用「在设备别名上继续」明确指定电脑，或从会话列表选择。"
         case "ambiguous_project": "匹配到多个项目。请写明一个项目，或从会话列表选择。"
         case "ambiguous_tool": "指令中提到了多个 Agent。请指定一个执行，或安排多 Agent 协作。"
         case "session_conflict": "指定的电脑、项目或工具和当前会话不同。请切换会话后再发送。"
@@ -445,7 +446,9 @@ extension Fleet {
         let chosen = host?.client
         if chosen == nil, SessionSelection.requestsHost(prompt) { throw WorkFailure(code: "host_selection") }
         let targets = SessionSelection.destinations(in: prompt, devices: devices, defaultHost: chosen)
-        guard targets.count <= 1 else { throw WorkFailure(code: "ambiguous_device") }
+        if let issue = SessionSelection.destinationIssue(in: prompt, devices: devices, targets: targets) {
+            throw WorkFailure(code: issue)
+        }
         try await refreshForHandoff(targets.isEmpty ? devices : targets)
         guard host?.client == chosen else { throw WorkFailure(code: "session_changed") }
         let scope = try selection(for: prompt)

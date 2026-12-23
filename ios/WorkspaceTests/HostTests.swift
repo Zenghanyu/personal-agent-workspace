@@ -31,13 +31,15 @@ func waitForSimulatorPairings(_ fleet: Fleet, mode: Autonomy? = nil) async throw
     // preferences daemon to finish writing before the UI test relaunch.
     let file = URL.libraryDirectory.appending(path: "Preferences/app.personalagent.workspace.plist")
     var persistedCount: Int?
-    for _ in 0..<100 {
+    // A fresh simulator can take over 13 seconds to persist its first pairings.
+    let deadline = ContinuousClock.now + .seconds(30)
+    while ContinuousClock.now < deadline {
         if let data = try? Data(contentsOf: file),
            let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
            let pairs = saved["workspace.pairedDevices.v1"] as? Data,
            let devices = try? JSONDecoder().decode([Device].self, from: pairs) {
             persistedCount = devices.count
-            if devices == fleet.devices,
+            if Device.labeled(devices) == fleet.devices,
                mode == nil || saved["mode"] as? String == mode?.rawValue,
                fleet.host == nil || saved["workspace.assistantHost.v1"] != nil { return }
         }
@@ -72,6 +74,70 @@ final class HostTests: XCTestCase {
                address: NodeAddress(endpoint: "https://127.0.0.1:" + (id == "Alpha" ? "17471" : "17472"),
                                     pin: String(repeating: id == "Alpha" ? "a" : "b", count: 64)),
                grants: grants)
+    }
+
+    @MainActor func testAliasIsLocalToTheOriginalPairingAndCanBeCleared() async throws {
+        let suite = "alias." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = server("Alpha"), second = server("Beta")
+        let key = "workspace.pairedDevices.v1"
+        let saved = try JSONEncoder().encode([first, second])
+        let old = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        XCTAssertEqual(old[0]["name"] as? String, "Alpha")
+        XCTAssertNil(old[0]["alias"])
+        defaults.set(saved, forKey: key)
+        let fleet = Fleet(defaults: defaults)
+        fleet.conversation = Conversation(deviceID: first.id)
+        for invalid in ["Ｂｅｔａ", " 主电脑 ", "副设备", "智能体主机", "A\u{202E}B", " \u{200b}", "a\nb",
+                        "a，b", String(repeating: "长", count: 33)] {
+            XCTAssertFalse(fleet.rename(first, to: invalid), invalid)
+        }
+        XCTAssertTrue(fleet.rename(first, to: "  香港节点  "))
+        XCTAssertFalse(fleet.rename(second, to: "香港节点"))
+        fleet.categorize(first, group: "  服务器  ", tags: "A，B")
+        let restored = Fleet(defaults: defaults)
+        let host = try XCTUnwrap(restored.host)
+        XCTAssertEqual(host.name, "香港节点")
+        XCTAssertEqual(host.pairingName, "Alpha")
+        XCTAssertEqual(host.planIdentity, first.planIdentity)
+        XCTAssertEqual(host.address, first.address)
+        XCTAssertEqual(host.grants, first.grants)
+        XCTAssertEqual(host.group, "服务器")
+        XCTAssertEqual(host.tags, ["A", "B"])
+        XCTAssertEqual(restored.conversation.thread, fleet.conversation.thread)
+        let preview = PlanPreview(prompt: "拆成步骤", targets: [
+            PlanTarget(device: host, session: nil, offersFiles: false)
+        ])
+        XCTAssertEqual(preview.candidates.first?.device, "Alpha")
+        let foreign = server("Alpha", client: "stale")
+        XCTAssertFalse(restored.rename(foreign, to: "错配"))
+        restored.categorize(foreign, group: "错配", tags: "")
+        do {
+            try await restored.unpair(foreign, localOnly: true)
+            XCTFail("Stale details must not remove a new pairing")
+        } catch NodeError.identity {}
+        XCTAssertEqual(restored.host, host)
+        XCTAssertTrue(restored.rename(host, to: " "))
+        let cleared = Fleet(defaults: defaults)
+        XCTAssertEqual(cleared.host?.name, "Alpha")
+        XCTAssertNil(cleared.host?.alias)
+        XCTAssertEqual(cleared.devices.last, second)
+    }
+
+    func testDuplicateNamesGetDistinctLabelsEvenWithMatchingPhoneSuffixes() {
+        func node(_ id: String, _ name: String) -> Device {
+            Device(id: id, name: name, role: "secondary", platform: "Linux", client: id + "-123456",
+                   address: server(id).address, grants: ["sessions"])
+        }
+        let first = node("A", "Server"), second = node("B", "ＳＥＲＶＥＲ")
+        let third = node("C", "Server · 123456")
+        let devices = Device.labeled([first, second, third])
+        XCTAssertEqual(Set(devices.map { Device.nameKey($0.name) }).count, 3)
+        XCTAssertTrue(devices[0].name.contains(first.pairedPhoneSuffix))
+        XCTAssertEqual(devices[2].name, third.pairingName)
+        XCTAssertEqual(Device.labeled(devices), devices)
+        XCTAssertEqual(Device.labeled([devices[1]]), [second])
     }
 
     @MainActor func testChatNeverChangesServersWhenOpeningAnOldThread() async throws {

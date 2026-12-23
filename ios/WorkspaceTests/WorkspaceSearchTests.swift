@@ -64,6 +64,20 @@ final class WorkspaceSearchTests: XCTestCase {
         XCTAssertEqual(matches("昨天的文件",.file,limit:1).count, 1)
     }
 
+    func testNodeAndAliasFindTheSameSessionWithoutChangingItsIdentity() {
+        var computer = node(true)
+        computer.alias = "Studio"
+        let sessions = source(true).sessions
+        let local = FinderSource(device: computer, online: true, projects: ["QA"], requests: [],
+                                 sessions: sessions, jobs: [], deliveries: [])
+        let machines = [local, source(false)]
+        let alias = FinderQuery("Studio", scope: .session).run(machines).rows
+        let original = FinderQuery("“QA 主机”", scope: .session).run(machines).rows
+        XCTAssertEqual(alias.count, sessions.count)
+        XCTAssertEqual(Set(alias.map(\.id)), Set(original.map(\.id)))
+        XCTAssertTrue(original.allSatisfy { $0.id.client == computer.client && $0.detail.contains("Studio") })
+    }
+
     func testSameNameProjectsAndReferencesOnDifferentMachines() {
         let projects = matches("QA", .project).filter { $0.title == "QA" }
         XCTAssertEqual(Set(projects.map(\.id.client)).count, 2)

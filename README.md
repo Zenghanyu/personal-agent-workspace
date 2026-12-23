@@ -14,6 +14,7 @@
 
 - [双击启动 Mac 或 Windows 电脑端，扫码配对并授权手机接续项目](docs/desktop.md)
 - [添加其他项目，查看哪些手机会获得访问权限](docs/desktop.md#添加其他项目)
+- [给同名电脑或 VPS 设置 iPhone 别名，在助手中点名接续](docs/search.md#区分同名的电脑或-vps)
 - [用已配对的 iPhone 给电脑添加文件暂存目标或协作主机](docs/desktop.md#在手机和电脑上设置设备互联)
 - [更换电脑端版本后，用原来的数据目录恢复手机连接](docs/desktop.md#打开原节点目录)
 - [电脑限时防休眠，Mac 熄屏后继续运行](docs/desktop.md#临时阻止电脑自动睡眠)
