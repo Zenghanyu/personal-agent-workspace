@@ -1,4 +1,4 @@
-"""Disposable endpoints for the two physical FieldTests. Use only with private pipes."""
+"""Disposable endpoints for physical FieldTests. Use only with private pipes."""
 
 import asyncio
 import ipaddress
@@ -7,6 +7,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
@@ -19,7 +20,7 @@ from device import execution
 from device.api import create_app
 from device.cache_peers import CachePeer
 from device.config import Settings, tailnet_ip
-from device.sessions import COMMANDS
+from device.sessions import COMMANDS, Session
 
 
 def address(text):
@@ -33,13 +34,31 @@ def emit(**fields):
     print(json.dumps(fields), flush=True)
 
 
-def protect(app, phone, primary, stats):
+def protect(app, phone, primary, stats, *, reconnect=False, host=False):
     @app.middleware("http")
     async def private_only(request, call_next):
         path = request.url.path
         source = request.client.host if request.client else None
         if source == phone:
             stats["phone"] += 1
+            if reconnect:
+                if path == "/api/pair" and request.method in {"POST", "DELETE"}:
+                    stats["pairing"] += 1
+                elif request.method != "GET" or path not in {"/api/status", "/api/tasks", "/api/sessions"}:
+                    stats["unexpected"] += 1
+                    return JSONResponse({"detail": "not_granted"}, 403)
+                elif path == "/api/status":
+                    stats["checks"] += 1
+                    if stats["checks"] == 3:
+                        stats["started"] = time.monotonic()
+                        if host:
+                            return JSONResponse({"detail": "unavailable"}, 503)
+                        await asyncio.sleep(5)
+                        stats["released"] = True
+                    elif stats["checks"] == 4 and not host and not stats["released"]:
+                        stats["unexpected"] += 1
+                elif path == "/api/sessions" and stats["checks"] == 4:
+                    stats["catalogSeconds"] = round(time.monotonic() - stats["started"], 3)
             if path.startswith("/api/files/") and request.method == "GET":
                 stats["downloads"] += 1
         elif (
@@ -72,7 +91,19 @@ async def exercise(options, root, tcp, stack):
     }
     released = asyncio.Event()
     stats = {"phone": 0, "pulses": 0, "deposits": 0, "downloads": 0, "invocations": 0}
-    if host:
+    reconnect = options.get("check") == "reconnect"
+    if reconnect:
+        # Neither node may see real transcripts, invoke a tool or submit a task.
+        project = root / "shared"
+        project.mkdir(mode=0o700)
+        config = Settings(**details, role="host" if host else "primary", projects={"shared": project})
+        grants = ["sessions"]
+        stats.update(checks=0, unexpected=0, pairing=0, released=False, catalogSeconds=None)
+        ref = "c" * 32  # Deliberate collision across the two independent devices.
+        session = Session(ref, "OMP", "shared", time.time(), "idle", "sample", project, project / "sample", None)
+        stack.enter_context(patch("device.sessions.scan", return_value={ref: session}))
+        stack.enter_context(patch("device.sessions.agent_command", return_value=None))
+    elif host:
         live = Settings.load(Path.home() / ".paw")
         if live.address != ip or live.role != "host" or not live.gateway:
             raise ValueError("Missing gateway")
@@ -137,13 +168,13 @@ async def exercise(options, root, tcp, stack):
     app = create_app(root, config)
     store = app.state.store
     invite = store.invite(config, grants, ttl=180)
-    if not host:
+    if not host and not reconnect:
         peer = CachePeer.model_validate(options["peer"])
         if address(peer.address) in {phone, ip}:
             raise ValueError("Invalid host")
         app.state.plan_worker.trusted.trust(peer)
         app.state.forwarding.peers.trust(peer)
-    protect(app, phone, primary if host else None, stats)
+    protect(app, phone, primary if host and not reconnect else None, stats, reconnect=reconnect, host=host)
     server = uvicorn.Server(
         uvicorn.Config(
             app,

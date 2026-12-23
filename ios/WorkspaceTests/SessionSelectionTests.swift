@@ -72,6 +72,41 @@ final class SessionSelectionTests: XCTestCase {
         [item(mac, "web", "a"), item(mac, "web-api", "b"), item(mini, "web-api", "c"),
          item(mini, "天气", "d"), item(vps, "财务", "e")]
     }
+    func testProjectSummaryPrioritizesBusyThenRecentAndOmitsOtherProjects() {
+        let catalog = SessionCatalog(sessions: [
+            item(mac, "api", "a", updated: 90).session, item(mac, "web", "b", updated: 100).session,
+            item(mac, "api", "c", state: "busy", updated: 10).session,
+            item(mac, "old", "d", updated: 5).session, item(mac, "hidden", "e", updated: 999).session
+        ], tools: [])
+        let names = ["empty", "web", "api", "old"]
+        let visible = ProjectSummary.list(names, catalog: catalog)
+        XCTAssertEqual(visible.map(\.id), ["api", "web", "old", "empty"])
+        XCTAssertEqual(visible.map(\.count), [2, 1, 1, 0])
+        XCTAssertEqual(visible.map(\.busy), [1, 0, 0, 0])
+        XCTAssertTrue(ProjectSummary.list(names, catalog: nil).allSatisfy { $0.count == nil })
+    }
+
+    func testDeviceProjectSessionsRequireOriginalPairingAndExactProject() {
+        let scope = ProjectSessions(device: mac, project: "web")
+        XCTAssertEqual(rows.filter(scope.includes).map(\.id), [rows[0].id])
+        XCTAssertFalse(scope.includes(item(mini, "web", "a")))
+        var readOnly = mac
+        readOnly.grants = ["sessions"]
+        let session = item(readOnly, "web", "a")
+        XCTAssertTrue(scope.includes(session))
+        XCTAssertFalse(session.canResume)
+        readOnly.grants = ["terminal"]
+        XCTAssertFalse(scope.includes(item(readOnly, "web", "a")))
+        for (client, address) in [
+            ("new-owner", mac.address),
+            (mac.client, NodeAddress(endpoint: mac.address.endpoint, pin: String(repeating: "2", count: 64)))
+        ] {
+            let changed = Device(id: mac.id, name: mac.name, role: mac.role, platform: mac.platform,
+                                 client: client, address: address, grants: mac.grants)
+            XCTAssertFalse(scope.includes(item(changed, "web", "a")))
+        }
+    }
+
     private func select(_ prompt: String, online: Set<String> = ["m","n","v"]) -> SessionSelection {
         SessionSelection(prompt, devices: [mac,mini,vps], sessions: rows, online: online,
                          projects: ["m":["web", "web-api"], "n":["web-api", "天气", "empty"]])

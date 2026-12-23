@@ -629,6 +629,7 @@ struct DevicePage: View {
     @State private var group = ""
     @State private var tags = ""
     @State private var checkingIdentity = false
+    @State private var allProjects = false
     @State private var confirming = false
     @State private var busy = false
     @State private var failure: String?
@@ -658,6 +659,7 @@ struct DevicePage: View {
                 DeviceReconnect(device: device)
             }
             if let status = fleet.online[device.id] {
+                if !status.projects.isEmpty { projects(status) }
                 Section("实时资源") {
                     if status.grants.contains("monitor") {
                         NavigationLink { MonitorPage(device: device) } label: {
@@ -669,11 +671,6 @@ struct DevicePage: View {
                     meter("磁盘", status.disk)
                     LabeledContent("剩余空间", value: ByteCountFormatter.string(fromByteCount: status.freeBytes, countStyle: .file))
                     LabeledContent("已运行", value: Duration.seconds(status.uptime).formatted(.units(allowed: [.days, .hours, .minutes], maximumUnitCount: 2)))
-                }
-                if !status.projects.isEmpty {
-                    Section("项目") {
-                        ForEach(status.projects, id: \.self) { Label($0, systemImage: "folder") }
-                    }
                 }
             }
             Section(fleet.online[device.id] == nil ? "上次连接时的权限" : "设备权限") {
@@ -705,6 +702,39 @@ struct DevicePage: View {
             Button("撤销权限并移除", role: .destructive) { forget(local: false) }
             if fleet.errors[device.id] != nil {
                 Button("仅从手机移除，保留远端授权", role: .destructive) { forget(local: true) }
+            }
+        }
+    }
+
+    private func projects(_ status: DeviceStatus) -> some View {
+        let permitted = status.grants.contains("sessions")
+        let items = ProjectSummary.list(status.projects, catalog: permitted ? fleet.catalogs[device.id] : nil)
+        return Section("项目") {
+            ForEach(items.prefix(allProjects ? items.count : 3)) { item in
+                if permitted {
+                    NavigationLink {
+                        SessionList(scope: ProjectSessions(device: device, project: item.id)) { work in
+                            if fleet.alertedDevice?.client == device.client { fleet.alertedDevice = nil }
+                            fleet.open(work)
+                        }
+                        .navigationTitle(item.id).navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        HStack {
+                            Label(item.id, systemImage: "folder")
+                            Spacer()
+                            if let count = item.count {
+                                Text(item.busy == 0 ? "\(count) 个会话" : "\(item.busy) 个工作中 · 共 \(count) 个")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("projectSessions-" + item.id)
+                } else {
+                    Label(item.id, systemImage: "folder")
+                }
+            }
+            if items.count > 3 {
+                Button(allProjects ? "收起项目" : "查看全部 \(items.count) 个项目") { allProjects.toggle() }
             }
         }
     }

@@ -20,30 +20,119 @@ struct JobRow: View {
     }
 }
 
+struct ProjectSessions {
+    let device: Device
+    let project: String
+
+    func matches(_ other: Device) -> Bool {
+        other.id == device.id && other.client == device.client && other.address == device.address
+    }
+
+    func includes(_ work: LocatedSession) -> Bool {
+        matches(work.device) && work.device.grants.contains("sessions") && work.session.project == project
+    }
+}
+
+struct ProjectSummary: Identifiable {
+    let id: String
+    let count: Int?
+    let busy: Int
+    private let newest: Double
+
+    static func list(_ projects: [String], catalog: SessionCatalog?) -> [Self] {
+        let groups = catalog.map { Dictionary(grouping: $0.sessions, by: \.project) }
+        return projects.map { name in
+            let rows = groups?[name] ?? []
+            return ProjectSummary(id: name, count: groups == nil ? nil : rows.count,
+                                  busy: rows.filter { $0.state == "busy" }.count,
+                                  newest: rows.map(\.updated).max() ?? 0)
+        }.sorted { a, b in
+            if (a.busy > 0) != (b.busy > 0) { return a.busy > 0 }
+            if a.newest != b.newest { return a.newest > b.newest }
+            return a.id < b.id
+        }
+    }
+}
+
+private extension LocatedSession {
+    // References are local to a device. Never recycle a row across two pairings.
+    var rowKey: String { device.client + "." + session.ref }
+    var statusLabel: String {
+        session.state == "idle" && !canResume ? "只读" : session.label
+    }
+}
+
 struct SessionList: View {
     @EnvironmentObject private var fleet: Fleet
+    var scope: ProjectSessions? = nil
     let select: (LocatedSession) -> Void
     @State private var search = ""
     @State private var reading: LocatedSession?
+
+    private var scopedDevice: Device? {
+        guard let scope else { return nil }
+        return fleet.devices.first(where: scope.matches)
+    }
+
+    private var available: Bool {
+        guard let scope else { return true }
+        guard let current = scopedDevice, current.grants.contains("sessions"),
+              let status = fleet.online[current.id], status.grants.contains("sessions")
+        else { return false }
+        return status.projects.contains(scope.project)
+    }
+
+    private var sessions: [LocatedSession] {
+        guard available else { return [] }
+        return fleet.sessions.filter { work in
+            if let scope, !scope.includes(work) { return false }
+            let names = [work.device.name, work.session.tool, work.session.project]
+            return search.isEmpty || names.joined(separator: " ").localizedCaseInsensitiveContains(search)
+        }
+    }
+
+    private func choose(_ work: LocatedSession) {
+        guard available, fleet.online[work.device.id] != nil,
+              let current = sessions.first(where: { $0.matchesSource(work) }),
+              current.canResume else { return }
+        select(current)
+    }
+
     var body: some View {
+        let visible = sessions
         List {
-            if !fleet.sessions.isEmpty {
+            if let scope {
                 Section {
-                    ForEach(fleet.sessions.filter { work in
-                        let names = [work.device.name, work.session.tool, work.session.project]
-                        return search.isEmpty || names.joined(separator: " ").localizedCaseInsensitiveContains(search)
-                    }) { work in
+                    Label(scope.device.name, systemImage: scope.device.icon)
+                    if let device = scopedDevice, fleet.online[device.id] == nil {
+                        DeviceReconnect(device: device)
+                    } else if !available {
+                        Text("项目或配对权限已变化，请返回设备详情核对。").foregroundStyle(.secondary)
+                    } else if visible.isEmpty {
+                        if !search.isEmpty {
+                            Text("本项目没有匹配的会话。").foregroundStyle(.secondary)
+                        } else if fleet.catalogs[scope.device.id] == nil {
+                            Text("尚未读到会话列表，下拉可重试。").foregroundStyle(.secondary)
+                        } else {
+                            Text("这个项目暂时没有发现会话。").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            if !visible.isEmpty {
+                Section {
+                    ForEach(visible, id: \.rowKey) { work in
                         let item = work.session
                         let connected = fleet.online[work.device.id] != nil
                         HStack(spacing: 12) {
-                            Button { select(work) } label: {
+                            Button { choose(work) } label: {
                                 VStack(alignment: .leading, spacing: 7) {
                                     HStack {
                                         Text(item.project).font(.headline).foregroundStyle(.primary)
                                         Spacer()
-                                        Text(connected ? item.label : "设备离线")
+                                        Text(connected ? work.statusLabel : "设备离线")
                                             .font(.caption.weight(.medium))
-                                            .foregroundStyle(item.resumable && connected ? Color.indigo : .secondary)
+                                            .foregroundStyle(work.canResume && connected ? Color.indigo : .secondary)
                                     }
                                     Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
                                     HStack {
@@ -52,6 +141,7 @@ struct SessionList: View {
                                     }.font(.caption).foregroundStyle(.secondary)
                                 }.padding(.vertical, 4).contentShape(Rectangle())
                             }.buttonStyle(.plain).disabled(!work.canResume || !connected)
+                                .accessibilityIdentifier("openSession-" + work.rowKey)
                             if SessionReplies.allowed(on: work.device) {
                                 Button { reading = work } label: {
                                     Image(systemName: "text.bubble").frame(width: 42, height: 44)
@@ -66,7 +156,7 @@ struct SessionList: View {
                     Text("仅显示已授权项目。电脑上的会话结束当前操作后，手机才可接续。")
                 }
             }
-            ForEach(fleet.devices) { device in
+            ForEach(scope == nil ? fleet.devices : []) { device in
                 if let catalog = fleet.catalogs[device.id], search.isEmpty {
                     Section(device.name) {
                         ForEach(catalog.tools) { tool in
@@ -78,20 +168,25 @@ struct SessionList: View {
             }
         }
         .overlay {
-            if fleet.catalogs.isEmpty {
+            if scope == nil && fleet.catalogs.isEmpty {
                 ContentUnavailableView("未发现已授权会话", systemImage: "terminal",
                                        description: Text("检查工作电脑是否在线，并在设备端配置项目目录。"))
+            } else if scope == nil && !search.isEmpty && visible.isEmpty {
+                ContentUnavailableView.search(text: search)
             }
         }
-        .searchable(text: $search, prompt: "项目、工具或设备")
+        .searchable(text: $search, prompt: scope == nil ? "项目、工具或设备" : "在此项目中搜索")
         .onChange(of: fleet.request) { if fleet.request != nil { reading = nil } }
         .sheet(item: $reading) { source in
             SessionRepliesPage(source: source) { ready in
                 reading = nil
-                select(ready)
+                choose(ready)
             }
         }
-        .refreshable { await fleet.refresh() }
+        .refreshable {
+            if scope == nil { await fleet.refresh() }
+            else if let current = scopedDevice { await fleet.refresh(current, waitForFiles: false) }
+        }
     }
 }
 

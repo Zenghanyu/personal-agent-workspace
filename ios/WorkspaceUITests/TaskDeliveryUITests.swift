@@ -2,6 +2,50 @@ import XCTest
 
 #if targetEnvironment(simulator)
 final class TaskDeliveryUITests: XCTestCase {
+    @MainActor func testOpenProjectOnlyOnSelectedComputer() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
+            throw XCTSkip("Only run with the disposable routing fixture")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let tab = app.tabBars.buttons["设备"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10))
+        tab.tap()
+        let studio = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Studio")).firstMatch
+        XCTAssertTrue(studio.waitForExistence(timeout: 10))
+        studio.tap()
+        let project = app.buttons["projectSessions-shared"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        if !project.isHittable { app.swipeUp() }
+        XCTAssertTrue(project.label.contains("1 个会话"))
+        project.tap()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "openSession-"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.firstMatch.label.contains("Studio"))
+        XCTAssertFalse(rows.firstMatch.label.contains("Cloud"))
+        rows.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Studio · shared · OMP"].waitForExistence(timeout: 7))
+        let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        let request = "Use local changes"
+        field.tap()
+        field.typeText(request)
+        app.buttons["发送"].tap()
+        let failure = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "电脑上的会话已经更新")
+        ).firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, request)
+        XCTAssertFalse(app.buttons["确认执行"].exists)
+        app.buttons["发送"].tap()
+        XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Studio · shared · OMP"].exists)
+        app.buttons["取消任务"].tap()
+        XCTAssertTrue(app.buttons["确认执行"].waitForNonExistence(timeout: 8))
+    }
+
     @MainActor func testHandoffKeepsDraftWhenSessionChanges() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
             throw XCTSkip("Only run with the disposable routing fixture")

@@ -136,6 +136,62 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testRecoverPrivateProjectSessions() async throws {
+        let nonce = try ticket("ReconnectExercise")
+        let original = Fleet().devices
+        let (fleet, _) = try privateFleet(nonce)
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        do {
+            for role in ["primary", "host"] {
+                let invite = try disposableInvite("WorkspaceExercise-\(role).json")
+                guard invite.name == "Exercise-\(role)-\(nonce)", invite.grants == ["sessions"],
+                      !original.contains(where: { $0.address.endpoint == invite.endpoint })
+                else { throw NodeError.invite }
+                try await fleet.pair(invite)
+            }
+            guard let primary = fleet.devices.first(where: { $0.role == "primary" }),
+                  let host = fleet.devices.first(where: { $0.role == "host" }),
+                  fleet.online.count == 2, fleet.sessions.count == 2,
+                  Set(fleet.sessions.map(\.id)).count == 1 else { throw NodeError.identity }
+            let scope = ProjectSessions(device: primary, project: "shared")
+            let (updates, path) = AsyncStream<ConnectionPath>.makeStream()
+            let watch = Task { await NetworkRefresh.follow(updates) { fleet.pathRecovered() } }
+            let checks = fleet.devices.map { device in Task { await fleet.observe(client: device.client) } }
+            defer { watch.cancel(); checks.forEach { $0.cancel() } }
+            path.yield(.unavailable)
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(8)
+            while fleet.errors[host.id] == nil && clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard fleet.online[host.id] == nil else { throw NodeError.reply }
+            let started = clock.now
+            let restored = ConnectionPath.ready(interfaces: [1], constrained: false, expensive: false)
+            path.yield(restored)
+            path.yield(restored)
+            while fleet.online[host.id] == nil && clock.now < started + .seconds(7) {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let elapsed = started.duration(to: clock.now)
+            print("Phone verified host after simulated route event in \(elapsed)")
+            XCTAssertLessThan(elapsed, .seconds(5))
+            try await clock.sleep(until: started + .seconds(7))
+            XCTAssertEqual(fleet.online.count, 2)
+            XCTAssertEqual(fleet.sessions.count, 2)
+            let visible = fleet.sessions.filter(scope.includes)
+            guard visible.count == 1, visible.first?.device.client == primary.client,
+                  visible.first?.canResume == false else { throw NodeError.identity }
+            watch.cancel()
+            await watch.value
+            for check in checks { check.cancel(); await check.value }
+        } catch {
+            await retire(fleet, nonce)
+            throw error
+        }
+        await retire(fleet, nonce)
+        XCTAssertTrue(Fleet().devices == original)
+    }
+
     func testPublishPrivatePlan() async throws {
         let nonce = try ticket("StartExercise")
         let (fleet, prefs) = try privateFleet(nonce)
