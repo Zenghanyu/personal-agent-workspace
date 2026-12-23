@@ -18,7 +18,7 @@ from device import interactive
 from device.test_task_files import SCRIPT
 
 NAME = "Workspace Access QA"
-STEPS = ("project", "read", "resume", "withdraw", "done")
+STEPS = ("project", "read", "preview", "add", "resume", "withdraw", "done")
 
 
 def caches(simulator):
@@ -48,6 +48,7 @@ def exercise(node, project, simulator, adapter):
         json.dump(node.invite({"files"}), stream)
     print("Ready for PairTests on loopback", flush=True)
     client = None
+    review = None
     try:
         deadline = time.monotonic() + 240
         while not node.store.clients():
@@ -69,6 +70,9 @@ def exercise(node, project, simulator, adapter):
                 if clients:
                     raise RuntimeError("Expected the simulator to unpair")
                 adapter.assert_called_once()
+                (session,) = adapter.call_args.args
+                if session.project != "移动端" or session.cwd != project.parent / "Mobile":
+                    raise RuntimeError("Wrong project selected")
             else:
                 (record,) = clients
                 if client is not None and record["id"] != client:
@@ -76,6 +80,13 @@ def exercise(node, project, simulator, adapter):
                 client = record["id"]
                 if step == "project":
                     node.add_project(project)
+                elif step == "preview":
+                    second, _ = sample_session(project.parent, "Mobile", "qa-mobile")
+                    review = node.preview_project(second, "移动端")
+                    if review.phones != ((client, ("replies", "sessions")),):
+                        raise RuntimeError("Incorrect phone or scope")
+                elif step == "add":
+                    node.add_reviewed_project(review)
                 else:
                     grants = {
                         "read": {"files", "sessions", "replies"},

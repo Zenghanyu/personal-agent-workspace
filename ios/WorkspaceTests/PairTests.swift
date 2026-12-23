@@ -154,6 +154,18 @@ final class PairTests: XCTestCase {
         let replies = try await node.recentReplies(for: read.session)
         XCTAssertEqual(replies.messages, ["Fixture ready"])
 
+        try await step("preview")
+        await fleet.refresh()
+        XCTAssertEqual(fleet.online[first.id]?.projects, ["Example"])
+        XCTAssertEqual(fleet.sessions.map(\.session.ref), [read.session.ref])
+        try await step("add")
+        await fleet.refresh()
+        XCTAssertEqual(fleet.online[first.id]?.projects, ["Example", "移动端"])
+        XCTAssertEqual(fleet.sessions.count, 2)
+        XCTAssertTrue(fleet.sessions.allSatisfy { !$0.session.resumable && $0.device.client == first.client })
+        let second = try XCTUnwrap(fleet.sessions.first { $0.session.project == "移动端" })
+        XCTAssertNotEqual(second.session.ref, read.session.ref)
+
         try await step("resume")
         await fleet.refresh()
         let restored = Fleet(defaults: defaults)
@@ -161,16 +173,16 @@ final class PairTests: XCTestCase {
         XCTAssertEqual(restored.devices.first?.address, first.address)
         XCTAssertEqual(restored.devices.first?.grants, ["files", "resume", "sessions"])
         await restored.refresh()
-        let current = try XCTUnwrap(restored.sessions.first)
+        let current = try XCTUnwrap(restored.sessions.first { $0.session.project == "移动端" })
         XCTAssertTrue(current.session.resumable)
         XCTAssertFalse(SessionReplies.allowed(on: current.device))
-        XCTAssertEqual(current.session.ref, read.session.ref)
+        XCTAssertEqual(current.session.ref, second.session.ref)
         do {
             _ = try await node.recentReplies(for: read.session)
             XCTFail("Stale session was allowed to read replies")
         } catch NodeError.forbidden {}
         let request = Submission(thread: UUID().uuidString.lowercased(), prompt: "继续 OMP",
-                                 ref: current.session.ref, mode: .assisted, automatic: [], project: "Example")
+                                 ref: current.session.ref, mode: .assisted, automatic: [], project: "移动端")
         let waiting = try await node.submit(request)
         XCTAssertEqual(waiting.state, "waiting")
         var result = try await node.control(.approve, for: waiting)
