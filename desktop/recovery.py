@@ -6,7 +6,7 @@ import sqlite3
 import ssl
 import stat
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,6 +52,81 @@ def _permissions(raw):
         raise ValueError("Invalid permissions")
     Store.validate_grants(set(grants))
     return tuple(sorted(grants))
+
+
+def locate_node(folder: Path) -> OriginalNode:
+    """On macOS the picker can grant a project folder containing a hidden node."""
+    if os.name != "posix":
+        return preview_node(folder)
+    if (
+        not folder.is_absolute() or not folder.name or ".." in folder.parts
+        or folder == Path.home() or not str(folder).isprintable()
+    ):
+        raise SetupError("请选择具体的项目目录或原节点目录。")
+    markers = {"workspace.sqlite", "identity.pem", "identity.key"}
+    excluded = {".git", ".build", "node_modules", "__pycache__", ".venv", ".workspace-venv"}
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    found = []
+    folders, entries = 512, 12000
+
+    def visit(fd, path, depth):
+        nonlocal folders, entries
+        folders -= 1
+        if folders < 0:
+            raise SetupError("目录过大。请选更接近原节点的文件夹。")
+        info = os.fstat(fd)
+        if info.st_dev != volume or info.st_uid != os.geteuid():
+            return
+        names = set()
+        for marker in markers:
+            try:
+                os.stat(marker, dir_fd=fd, follow_symlinks=False)
+                names.add(marker)
+            except FileNotFoundError:
+                pass
+        if names:
+            # Never descend into a damaged node looking for a backup to substitute.
+            if names == markers or depth == 3:
+                found.append((path, (info.st_dev, info.st_ino)))
+                if len(found) > 1:
+                    raise SetupError("找到多个节点。请直接选择原节点目录，避免误用备份。")
+            return
+        if not depth:
+            return
+        children = []
+        with os.scandir(fd) as listing:
+            for item in listing:
+                entries -= 1
+                if entries < 0:
+                    raise SetupError("目录过大。请选更接近原节点的文件夹。")
+                if item.name not in excluded and item.is_dir(follow_symlinks=False):
+                    children.append(item.name)
+        for name in children:
+            child = os.open(name, flags, dir_fd=fd)
+            try:
+                visit(child, path / name, depth - 1)
+            finally:
+                os.close(child)
+
+    try:
+        with ExitStack() as stack:
+            fd = None
+            for part in folder.parts:
+                fd = os.open(part, flags, dir_fd=fd)
+                stack.callback(os.close, fd)
+            volume = os.fstat(fd).st_dev
+            visit(fd, folder, 3)
+    except OSError as exc:
+        raise SetupError("未能安全检查所选目录。请直接选择原节点目录，避开链接。") from exc
+    if not found:
+        raise SetupError("所选目录及下三层中未找到原配置和配对库。请选更接近原节点的文件夹。")
+    path, identity = found[0]
+    if not str(path).isprintable():
+        raise SetupError("原目录名称无法安全显示。")
+    original = preview_node(path)
+    if original.folder_id != identity:
+        raise SetupError("查找时目录发生变化。请重新选择原节点。")
+    return original
 
 
 def preview_node(home: Path) -> OriginalNode:

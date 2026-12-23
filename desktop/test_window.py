@@ -237,6 +237,16 @@ class WindowTests(unittest.TestCase):
             dialog.close()
             self.assertEqual(client.get("/api/peer-setup").status_code, 404)
 
+    def test_picker_hint_always_waits_for_selection(self):
+        with patch("desktop.__main__.QFileDialog.getExistingDirectory", return_value="") as choose, patch(
+            "desktop.__main__.locate_node", side_effect=AssertionError
+        ) as read:
+            self.win.pick_original(initial=str(self.node.home))
+            self.assertEqual(choose.call_args.args[2], str(self.node.home))
+            read.assert_not_called()
+            self.assertFalse(self.node.home.exists())
+            self.assertIsNone(self.win.job)
+
     def test_open_original_node_cancel_check_permissions_and_reconnect(self):
         original = DesktopNode(self.node.home.parent / "原数据目录")
         self.addCleanup(original.close)
@@ -245,7 +255,8 @@ class WindowTests(unittest.TestCase):
         phone = original.store.enroll(invite["code"], "Existing iPhone")
         original.close()
         choose = "desktop.__main__.QFileDialog.getExistingDirectory"
-        with patch(choose, return_value=str(original.home)), patch.object(
+        selected = original.home.parent if os.name == "posix" else original.home
+        with patch(choose, return_value=str(selected)), patch.object(
             self.win, "confirm", return_value=False
         ) as confirm:
             self.win.restore_button.click()

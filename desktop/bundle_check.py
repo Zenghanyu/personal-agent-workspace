@@ -250,7 +250,7 @@ def verify(terminal=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from desktop.__main__ import DesktopNode, QApplication, Window
     from desktop.node import SetupError, capture_helper, new_settings
-    from desktop.recovery import preview_node
+    from desktop.recovery import locate_node
     from desktop.view import ROOT, invitation_image
 
     app = QApplication(["Workspace"])
@@ -321,7 +321,7 @@ def verify(terminal=False):
                     client.headers["Authorization"] = "Bearer " + phone["token"]
                     transfer = begin_transfer(client)
                 node.close()
-                profile = preview_node(home)
+                profile = locate_node(home)
                 require(profile.pin == invite["pin"] and len(profile.phones) == 1, "original pairing preview")
                 restarted = reconnect_window(app, root, profile)
                 recent, saved = restarted.recent, restarted.saved

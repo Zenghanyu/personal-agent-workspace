@@ -34,7 +34,7 @@ from desktop.node import (
 )
 from desktop.peer_dialog import PeerDialog
 from desktop.recent import RecentNode
-from desktop.recovery import preview_node
+from desktop.recovery import locate_node
 from desktop.view import STYLE, brand, button, card, invitation_image, stack, text
 from device.access import capabilities
 from device.config import Settings
@@ -225,13 +225,14 @@ class Window(QWidget):
         self.pages.removeWidget(self.shortcut_page)
         self.shortcut_page.deleteLater()
 
-    def pick_original(self):
+    def pick_original(self, *, initial=""):
+        title = "选择原节点目录或其上层项目目录（最多查找下三层）" if os.name == "posix" else "选择原节点目录"
         selected = QFileDialog.getExistingDirectory(
-            self, "选择本机原有的 Workspace 节点数据目录", "",
+            self, title, initial,
             QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks,
         )
         if selected:
-            self.run(lambda: preview_node(Path(selected)), self.confirm_original)
+            self.run(lambda: locate_node(Path(selected)), self.confirm_original)
 
     def confirm_original(self, original, *, saved=False):
         settings = original.settings
@@ -246,6 +247,8 @@ class Window(QWidget):
             details.append("已授权范围包括" + rights(original.grants) + "。")
             if len(original.phones) == 1:
                 details.append("手机标识末六位  " + original.phones[0][0][-6:])
+        if settings.projects:
+            details.append("已授权项目  " + "、".join(settings.projects))
         if original.invites:
             pending = {g for _, grants in original.invites for g in grants}
             details.append(f"还有 {len(original.invites)} 个有效配对码，可授权" + rights(pending) + "。")
@@ -781,13 +784,15 @@ class Window(QWidget):
         event.accept()
 
 
-def main():
+def main(*, locate=""):
     os.umask(0o077)
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Workspace")
     window = Window(DesktopNode(Path.home() / ".paw"))
     app.aboutToQuit.connect(window.shutdown)
     window.show()
+    if locate:
+        QTimer.singleShot(0, lambda: window.pick_original(initial=locate))
     return app.exec()
 
 

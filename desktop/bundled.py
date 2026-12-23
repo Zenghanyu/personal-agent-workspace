@@ -45,11 +45,19 @@ def main():
 
         verify(terminal=args == ["--check-terminal"])
         return 0
-    if args:
+    locate = ""
+    if (
+        sys.platform == "darwin" and len(args) == 2 and args[0] == "--locate"
+        and args[1].startswith("/") and not args[1].startswith("//")
+        and ".." not in Path(args[1]).parts and args[1].isprintable()
+    ):
+        # A location hint for the system picker, never permission to connect.
+        locate = args[1]
+    elif args:
         return 2
     from desktop.__main__ import main as desktop_main
 
-    return desktop_main()
+    return desktop_main(locate=locate)
 
 
 if __name__ == "__main__":

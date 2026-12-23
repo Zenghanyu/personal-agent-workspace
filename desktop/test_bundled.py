@@ -56,6 +56,19 @@ class EntryTests(unittest.TestCase):
             for system in ("win32", "darwin"):
                 self.assertIsNone(worker(wrong, root, system))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS location hint")
+    def test_locator_is_only_a_picker_hint(self):
+        with patch("os.umask"), patch.dict("os.environ"), patch(
+            "desktop.__main__.main", return_value=0
+        ) as launch:
+            for tail in [["relative"], ["//network"], ["/a/../b"], ["/a", "--check"]]:
+                with patch.object(sys, "argv", ["workspace", "--locate", *tail]):
+                    self.assertEqual(main(), 2)
+            launch.assert_not_called()
+            with patch.object(sys, "argv", ["workspace", "--locate", "/example folder"]):
+                self.assertEqual(main(), 0)
+            launch.assert_called_once_with(locate="/example folder")
+
     def test_unknown_arguments_never_launch_desktop(self):
         with (
             patch.object(sys, "argv", ["workspace", "--config", "example"]),

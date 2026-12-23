@@ -14,7 +14,7 @@ import httpx
 
 from desktop.node import DesktopNode, SetupError, verify_service
 from desktop.recent import RecentNode
-from desktop.recovery import preview_node
+from desktop.recovery import locate_node, preview_node
 from desktop.test_node import ephemeral_settings
 from device.config import Settings
 from device.identity import Store, certificate
@@ -35,6 +35,52 @@ class OriginalNodeTests(unittest.TestCase):
 
     def contents(self):
         return {f.name: f.read_bytes() for f in self.home.iterdir() if f.is_file()}
+
+    @unittest.skipUnless(os.name == "posix", "macOS parent directory picker")
+    def test_hidden_node_depth_limit_and_multiple_backups(self):
+        before = self.contents()
+        selected = self.root / "项目"
+        nested = selected / "repo" / ".private" / "node"
+        nested.parent.mkdir(parents=True)
+        self.home.rename(nested)
+        with self.assertRaisesRegex(SetupError, "未找到"):
+            locate_node(self.root)
+        self.assertEqual(locate_node(selected).pin, self.invite["pin"])
+        self.assertEqual(locate_node(nested).home, nested)
+        self.assertEqual({p.name: p.read_bytes() for p in nested.iterdir() if p.is_file()}, before)
+        shutil.copytree(nested, selected / ".backup")
+        with patch("desktop.recovery.preview_node", side_effect=AssertionError):
+            with self.assertRaisesRegex(SetupError, "多个"):
+                locate_node(selected)
+        self.local.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "macOS parent directory picker")
+    def test_picker_never_uses_link_or_backup_of_damaged_node(self):
+        selected = self.root / "项目"
+        selected.mkdir()
+        link = selected / ".node"
+        link.symlink_to(self.home, target_is_directory=True)
+        with self.assertRaises(SetupError):
+            locate_node(link)
+        with self.assertRaisesRegex(SetupError, "未找到"):
+            locate_node(selected)
+        shutil.copytree(self.home, selected / "backup")
+        (selected / "workspace.sqlite").touch()
+        with self.assertRaisesRegex(SetupError, "缺少"):
+            locate_node(selected)
+        self.local.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "macOS parent directory picker")
+    def test_picker_checks_identity_again_after_scan(self):
+        def replace(path):
+            path.rename(self.root / "old")
+            shutil.copytree(self.root / "old", path)
+            return preview_node(path)
+
+        with patch("desktop.recovery.preview_node", side_effect=replace):
+            with self.assertRaisesRegex(SetupError, "变化"):
+                locate_node(self.root)
+        self.local.assert_not_called()
 
     def test_shortcut_has_no_credentials_and_refreshes_current_permissions(self):
         folder = self.root / "local"
