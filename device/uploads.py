@@ -21,6 +21,7 @@ MAX_PART = 256 * 1024
 MAX_PENDING = 2 * MAX_FILE
 RESERVE = 128 * 1024**2
 TTL = 24 * 3600
+LIMIT = 8
 
 
 class Offer(BaseModel):
@@ -75,11 +76,33 @@ class Uploads:
         self.db = store.db
         self.files = files
         with self.db() as db:
-            db.execute("""
+            # Keep the original six-column table writable by older nodes on rollback.
+            # The deterministic id is shared by every retry, even after a deletion.
+            db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS uploads (
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, touched REAL NOT NULL,
                     name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL
-                )
+                );
+                CREATE TABLE IF NOT EXISTS upload_revisions (
+                    id TEXT PRIMARY KEY, revision TEXT NOT NULL
+                );
+                INSERT OR IGNORE INTO upload_revisions SELECT id, lower(hex(randomblob(16))) FROM uploads;
+                CREATE TRIGGER IF NOT EXISTS upload_created AFTER INSERT ON uploads BEGIN
+                    INSERT INTO upload_revisions VALUES (NEW.id, lower(hex(randomblob(16))));
+                END;
+                CREATE TRIGGER IF NOT EXISTS upload_progress AFTER UPDATE OF touched ON uploads BEGIN
+                    UPDATE upload_revisions SET revision=lower(hex(randomblob(16))) WHERE id=NEW.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS upload_removed AFTER DELETE ON uploads BEGIN
+                    DELETE FROM upload_revisions WHERE id=OLD.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS upload_invalidated AFTER UPDATE OF grants, revoked ON clients
+                WHEN NEW.revoked IS NOT NULL OR instr(NEW.grants, '"files"')=0 OR instr(NEW.grants, '"upload"')=0
+                BEGIN
+                    UPDATE uploads SET touched=0 WHERE owner=NEW.id;
+                END;
+                COMMIT;
             """)
 
     @contextmanager
@@ -120,15 +143,47 @@ class Uploads:
         with self.access() as directory:
             self.prune(directory)
 
-    def find(self, owner, identifier):
-        with self.db() as db:
-            row = db.execute(
-                "SELECT * FROM uploads WHERE id=? AND owner=? AND touched>=?",
-                (identifier, owner, time.time() - TTL),
-            ).fetchone()
+    @staticmethod
+    def find(db, owner, identifier, revision=None):
+        row = db.execute(
+            """SELECT u.*, r.revision FROM uploads u JOIN upload_revisions r USING(id)
+            WHERE id=? AND owner=? AND touched>=?""",
+            (identifier, owner, time.time() - TTL),
+        ).fetchone()
         if not row:
             raise HTTPException(404, "upload_missing")
+        if revision is not None and revision != row["revision"]:
+            raise HTTPException(409, "upload_changed")
         return row
+
+    @staticmethod
+    def require_access(db, owner):
+        if not db.execute(
+            """SELECT 1 FROM clients WHERE id=? AND revoked IS NULL
+            AND instr(grants, '"upload"')>0 AND instr(grants, '"files"')>0""",
+            (owner,),
+        ).fetchone():
+            raise HTTPException(401, "pairing_required")
+
+    def pending(self, owner):
+        with self.access() as directory, self.db() as db:
+            rows = db.execute(
+                """SELECT u.id, r.revision, name, size, sha256, touched + ? AS expires
+                FROM uploads u JOIN upload_revisions r USING(id)
+                WHERE owner=? AND touched>=? ORDER BY touched DESC, u.id LIMIT ?""",
+                (TTL, owner, time.time() - TTL, LIMIT),
+            ).fetchall()
+            items = []
+            for row in rows:
+                offset = None
+                # One missing or unsafe fragment must not hide the rest of the queue.
+                with contextlib.suppress(OSError, ValueError, HTTPException):
+                    with part(directory, row["id"]) as (_, info):
+                        if info.st_size <= row["size"]:
+                            offset = info.st_size
+                items.append(dict(row, offset=offset))
+            self.require_access(db, owner)
+            return items
 
     def recover_link(self, directory, identifier, offer):
         # POSIX publication can leave both names if interrupted after link().
@@ -162,28 +217,45 @@ class Uploads:
                     return dict(id=identifier, offset=offer.size, complete=True)
                 raise HTTPException(409, "name_taken")
             with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.require_access(db, owner)
                 count, total = db.execute(
-                    "SELECT count(*),coalesce(sum(size),0) FROM uploads WHERE id<>?", (identifier,)
+                    "SELECT count(*),coalesce(sum(size),0) FROM uploads WHERE id<>?",
+                    (identifier,),
                 ).fetchone()
-                if count >= 8 or total + offer.size > MAX_PENDING:
+                if count >= LIMIT or total + offer.size > MAX_PENDING:
                     raise HTTPException(429, "pending_limit")
+                # A grant may have been withdrawn and restored since prune().
+                if db.execute(
+                    "SELECT 1 FROM uploads WHERE id=? AND touched=0", (identifier,)
+                ).fetchone():
+                    raise HTTPException(404, "upload_missing")
                 db.execute(
                     """
                     INSERT INTO uploads VALUES (?,?,?,?,?,?)
                     ON CONFLICT(id) DO UPDATE SET touched=excluded.touched
                 """,
-                    (identifier, owner, time.time(), offer.name, offer.size, offer.sha256),
+                    (
+                        identifier,
+                        owner,
+                        time.time(),
+                        offer.name,
+                        offer.size,
+                        offer.sha256,
+                    ),
                 )
+                revision = self.find(db, owner, identifier)["revision"]
             with part(directory, identifier, create=True) as (_, info):
                 offset = info.st_size
             if offset > offer.size:
                 self.remove(directory, identifier)
                 raise HTTPException(409, "upload_corrupt")
-            return dict(id=identifier, offset=offset, complete=False)
+            return dict(id=identifier, revision=revision, offset=offset, complete=False)
 
-    def append(self, owner, identifier, offset, data):
+    def append(self, owner, identifier, offset, data, revision=None):
         with self.access() as directory:
-            row = self.find(owner, identifier)
+            with self.db() as db:
+                row = self.find(db, owner, identifier, revision)
             if not data or len(data) > MAX_PART or offset + len(data) > row["size"]:
                 raise HTTPException(413, "invalid_chunk")
             if os.name == "nt":
@@ -201,19 +273,28 @@ class Uploads:
                 stream.flush()
                 os.fsync(stream.fileno())
             with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.find(db, owner, identifier, row["revision"])
                 db.execute("UPDATE uploads SET touched=? WHERE id=?", (time.time(), identifier))
-            return dict(id=identifier, offset=offset + len(data), complete=False)
+                revision = self.find(db, owner, identifier)["revision"]
+            return dict(
+                id=identifier,
+                revision=revision,
+                offset=offset + len(data),
+                complete=False,
+            )
 
-    def finish(self, owner, identifier):
+    def finish(self, owner, identifier, revision=None):
         with self.access() as directory:
-            row = self.find(owner, identifier)
+            with self.db() as db:
+                row = self.find(db, owner, identifier, revision)
             with part(directory, identifier) as (stream, info):
                 if info.st_size != row["size"]:
                     raise HTTPException(409, "upload_incomplete")
                 checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-                if checksum != row["sha256"] or fingerprint(os.fstat(stream.fileno())) != fingerprint(
-                    info
-                ):
+                if checksum != row["sha256"] or fingerprint(
+                    os.fstat(stream.fileno())
+                ) != fingerprint(info):
                     if os.name == "nt":
                         windows_files.discard(stream)
                         self.forget(identifier)
@@ -224,12 +305,8 @@ class Uploads:
                 # potentially long checksum above must never block revocation.
                 with self.db() as db:
                     db.execute("BEGIN IMMEDIATE")
-                    if not db.execute(
-                        """SELECT 1 FROM clients WHERE id=? AND revoked IS NULL
-                        AND instr(grants, '"upload"')>0 AND instr(grants, '"files"')>0""",
-                        (owner,),
-                    ).fetchone():
-                        raise HTTPException(401, "pairing_required")
+                    self.require_access(db, owner)
+                    self.find(db, owner, identifier, row["revision"])
                     try:
                         if os.name == "nt":
                             windows_files.publish(stream, directory, row["name"])
@@ -248,13 +325,22 @@ class Uploads:
                             os.unlink(part_name, dir_fd=directory)
                     except FileExistsError as exc:
                         raise HTTPException(409, "name_taken") from exc
-                    db.execute("DELETE FROM uploads WHERE id=? AND owner=?", (identifier, owner))
+                    db.execute(
+                        "DELETE FROM uploads WHERE id=? AND owner=?",
+                        (identifier, owner),
+                    )
             return dict(id=identifier, offset=row["size"], complete=True)
 
-    def cancel(self, owner, identifier):
+    def cancel(self, owner, identifier, revision=None):
         with self.access() as directory:
-            self.find(owner, identifier)
+            with self.db() as db:
+                self.find(db, owner, identifier, revision)
             self.remove(directory, identifier)
+
+
+@router.get("/api/uploads")
+def pending(request: Request, owner=Depends(writer)):
+    return request.app.state.uploads.pending(owner)
 
 
 @router.post("/api/uploads")
@@ -263,21 +349,35 @@ def begin(request: Request, offer: Offer, owner=Depends(writer)):
 
 
 @router.post("/api/uploads/{identifier}/parts")
+@router.post("/api/uploads/{identifier}/{revision}/parts")
 def append(
     request: Request,
     identifier: str,
     offset: int = Query(ge=0, le=MAX_FILE),
     data: bytes = Body(media_type="application/octet-stream", min_length=1, max_length=MAX_PART),
     owner=Depends(writer),
+    revision: str | None = None,
 ):
-    return request.app.state.uploads.append(owner, identifier, offset, data)
+    return request.app.state.uploads.append(owner, identifier, offset, data, revision)
 
 
 @router.post("/api/uploads/{identifier}/finish")
-def finish(request: Request, identifier: str, owner=Depends(writer)):
-    return request.app.state.uploads.finish(owner, identifier)
+@router.post("/api/uploads/{identifier}/{revision}/finish")
+def finish(
+    request: Request,
+    identifier: str,
+    owner=Depends(writer),
+    revision: str | None = None,
+):
+    return request.app.state.uploads.finish(owner, identifier, revision)
 
 
 @router.delete("/api/uploads/{identifier}", status_code=204)
-def cancel(request: Request, identifier: str, owner=Depends(writer)):
-    request.app.state.uploads.cancel(owner, identifier)
+@router.delete("/api/uploads/{identifier}/{revision}", status_code=204)
+def cancel(
+    request: Request,
+    identifier: str,
+    owner=Depends(writer),
+    revision: str | None = None,
+):
+    request.app.state.uploads.cancel(owner, identifier, revision)

@@ -40,6 +40,140 @@ class UploadTests(unittest.TestCase):
             headers={**(headers or self.owner), "Content-Type": "application/octet-stream"},
         )
 
+    def pending(self, headers=None):
+        reply = self.api.get("/api/uploads", headers=headers or self.owner)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()
+
+    def test_pending_is_private_and_resumes_only_the_selected_version(self):
+        for grants in (["files"], ["upload"], []):
+            auth = self.auth(grants)
+            self.assertFalse(self.api.get("/api/status", headers=auth).json()["pendingUploads"])
+            self.assertEqual(self.api.get("/api/uploads", headers=auth).status_code, 403)
+        self.assertTrue(self.api.get("/api/status", headers=self.owner).json()["pendingUploads"])
+        data = offer(b"abcdef")
+        result = self.api.post("/api/uploads", json=data, headers=self.owner).json()
+        self.assertEqual(self.pending(self.other), [])
+        self.assertEqual(self.api.get("/api/files", headers=self.other).json(), [])
+        (first,) = self.pending()
+        self.assertEqual(
+            set(first),
+            {"id", "revision", "offset", "expires", "name", "sha256", "size"},
+        )
+        self.assertEqual(
+            first,
+            {
+                **data,
+                "id": result["id"],
+                "offset": 0,
+                "revision": result["revision"],
+                "expires": first["expires"],
+            },
+        )
+        self.assertEqual(self.pending(), [first])
+        handle = result["id"] + "/" + result["revision"]
+        self.assertEqual(self.send(handle, b"abc", headers=self.other).status_code, 404)
+        cursor = self.send(handle, b"abc").json()
+        self.assertEqual(cursor["offset"], 3)
+        self.assertNotEqual(first["revision"], cursor["revision"])
+        self.assertEqual(
+            self.api.delete("/api/uploads/" + handle, headers=self.owner).status_code,
+            409,
+        )
+        self.assertEqual(self.send(handle, b"def", offset=3).status_code, 409)
+        self.api = self.enterContext(TestClient(create_app(self.home, self.settings)))
+        (row,) = self.pending()
+        self.assertEqual(row["offset"], 3)
+        self.assertEqual(row["revision"], cursor["revision"])
+        current = row["id"] + "/" + row["revision"]
+        self.assertEqual(self.send(current, b"def", offset=3).status_code, 200)
+        stale = "/api/uploads/" + current + "/finish"
+        self.assertEqual(self.api.post(stale, headers=self.owner).status_code, 409)
+        (ready,) = self.pending()
+        self.assertEqual(ready["offset"], 6)
+        url = "/api/uploads/" + ready["id"] + "/" + ready["revision"] + "/finish"
+        self.assertEqual(self.api.post(url, headers=self.other).status_code, 404)
+        self.assertTrue(self.api.post(url, headers=self.owner).json()["complete"])
+        self.assertEqual(self.pending(), [])
+        self.assertEqual((self.directory / data["name"]).read_bytes(), b"abcdef")
+
+    def test_replacing_expiring_or_revoking_a_partial_never_revives_it(self):
+        store = self.app.state.store
+        owner = store.authenticate(self.owner["authorization"])["id"]
+        data = offer(b"same")
+        job = self.api.post("/api/uploads", json=data, headers=self.owner).json()["id"]
+        self.assertEqual(self.send(job, b"sa").status_code, 200)
+        (old,) = self.pending()
+        url = "/api/uploads/" + job + "/" + old["revision"]
+        self.assertEqual(self.api.delete(url, headers=self.owner).status_code, 204)
+        new = self.api.post("/api/uploads", json=data, headers=self.owner).json()
+        self.assertNotEqual(new["revision"], old["revision"])
+        self.assertEqual(self.api.delete(url, headers=self.owner).status_code, 409)
+        self.assertEqual(self.send(job, b"sam").status_code, 200)
+        self.assertTrue(store.set_grants(owner, ["files"]))
+        self.assertTrue(store.set_grants(owner, ["files", "upload"]))
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.send(job, b"e", offset=3).status_code, 404)
+        fresh = self.api.post("/api/uploads", json=data, headers=self.owner).json()
+        self.assertEqual(fresh["offset"], 0)
+        self.assertEqual(self.send(job, b"s").status_code, 200)
+        (row,) = self.pending()
+        with patch("device.uploads.time.time", return_value=row["expires"] + 1):
+            self.assertEqual(self.pending(), [])
+            self.assertEqual(self.send(job, b"a", offset=1).status_code, 404)
+
+    def test_missing_part_does_not_break_the_other_uploads(self):
+        first, second = offer(b"broken"), offer(b"", "empty.txt")
+        job = self.api.post("/api/uploads", json=first, headers=self.owner).json()["id"]
+        self.api.post("/api/uploads", json=second, headers=self.owner)
+        (self.directory / ("." + job + ".part")).unlink()
+        rows = {row["name"]: row for row in self.pending()}
+        self.assertEqual(rows["empty.txt"]["offset"], 0)
+        broken = rows[first["name"]]
+        self.assertIsNone(broken["offset"])
+        url = "/api/uploads/" + job + "/" + broken["revision"]
+        self.assertEqual(self.api.delete(url, headers=self.owner).status_code, 204)
+        self.assertEqual(len(self.pending()), 1)
+
+    def test_regrant_during_checksum_cannot_publish_a_revoked_upload(self):
+        store = self.app.state.store
+        owner = store.authenticate(self.owner["authorization"])["id"]
+        data = offer(b"old")
+        job = self.api.post("/api/uploads", json=data, headers=self.owner).json()["id"]
+        self.assertEqual(self.send(job, b"old").status_code, 200)
+        digest = hashlib.file_digest
+
+        def regrant(stream, algorithm):
+            self.assertTrue(store.set_grants(owner, ["files"]))
+            self.assertTrue(store.set_grants(owner, ["files", "upload"]))
+            return digest(stream, algorithm)
+
+        with patch("device.uploads.hashlib.file_digest", regrant):
+            reply = self.api.post(f"/api/uploads/{job}/finish", headers=self.owner)
+        self.assertEqual(reply.status_code, 404)
+        self.assertFalse((self.directory / data["name"]).exists())
+        self.assertEqual(self.pending(), [])
+
+    def test_legacy_partial_gets_one_stable_version_on_upgrade(self):
+        data = offer(b"old")
+        job = self.api.post("/api/uploads", json=data, headers=self.owner).json()["id"]
+        self.assertEqual(self.send(job, b"ol").status_code, 200)
+        with self.app.state.store.db() as db:
+            db.executescript("""
+                DROP TRIGGER upload_created;
+                DROP TRIGGER upload_progress;
+                DROP TRIGGER upload_removed;
+                DROP TRIGGER upload_invalidated;
+                DROP TABLE upload_revisions;
+            """)
+        self.api = self.enterContext(TestClient(create_app(self.home, self.settings)))
+        (row,) = self.pending()
+        self.assertEqual(row["offset"], 2)
+        self.assertRegex(row["revision"], "^[a-f0-9]{32}$")
+        self.api = self.enterContext(TestClient(create_app(self.home, self.settings)))
+        self.assertEqual(self.pending(), [row])
+        self.assertEqual(self.send(job, b"d", 2).status_code, 200)
+
     def test_resume_after_restart_and_no_duplicate(self):
         data = os.urandom(MAX_PART + 58)
         request = offer(data)

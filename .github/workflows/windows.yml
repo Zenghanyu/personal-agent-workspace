@@ -89,6 +89,11 @@ jobs:
           device.test_windows_screen device.test_windows_terminal device.test_windows_names
           device.test_windows_files device.test_uploads.UploadTests.test_resume_after_restart_and_no_duplicate
           device.test_uploads.UploadTests.test_grants_ownership_and_cancellation
+          device.test_uploads.UploadTests.test_pending_is_private_and_resumes_only_the_selected_version
+          device.test_uploads.UploadTests.test_replacing_expiring_or_revoking_a_partial_never_revives_it
+          device.test_uploads.UploadTests.test_missing_part_does_not_break_the_other_uploads
+          device.test_uploads.UploadTests.test_regrant_during_checksum_cannot_publish_a_revoked_upload
+          device.test_uploads.UploadTests.test_legacy_partial_gets_one_stable_version_on_upgrade
           device.test_uploads.UploadTests.test_grant_removed_while_verifying_before_publication
           device.test_uploads.UploadTests.test_content_integrity_size_and_racing_filename
           device.test_deliveries.DeliveryTests.test_private_resumable_download

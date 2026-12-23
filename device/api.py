@@ -189,6 +189,7 @@ def create_app(home: Path, settings: Settings):
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
             transferRecovery="files" in client["grants"],
+            pendingUploads={"upload", "files"}.issubset(grants),
             peerSetup=getattr(app.state, "peer_setup", None) is not None and (
                 "files" in grants or {"sessions", "resume"}.issubset(grants)
             ),
