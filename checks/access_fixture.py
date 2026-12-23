@@ -1,24 +1,65 @@
 """Pair a dedicated simulator to a disposable desktop, never a live node."""
 
 import argparse
+import asyncio
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import UUID
 
+from fastapi.responses import Response
+
 from desktop.bundle_check import sample_session
 from desktop.node import DesktopNode
 from desktop.test_node import ephemeral_settings
 from device import interactive
+from device.api import create_app
 from device.test_task_files import SCRIPT
 
 NAME = "Workspace Access QA"
-STEPS = ("project", "read", "preview", "add", "resume", "withdraw", "done")
+STEPS = (
+    "project", "read", "preview", "add", "resume",
+    "hold", "readonly", "release", "holdError", "withdraw", "releaseError", "done",
+)
+
+
+class DelayedPoll:
+    """Keep a real pre-withdrawal status response in flight during a second check."""
+
+    def __init__(self):
+        self.arm = threading.Event()
+        self.waiting = threading.Event()
+        self.release = threading.Event()
+        self.fail = False
+
+    def hold(self, *, fail):
+        self.waiting.clear()
+        self.release.clear()
+        self.fail = fail
+        self.arm.set()
+
+    def app(self, *args):
+        application = create_app(*args)
+
+        @application.middleware("http")
+        async def pause(request, call_next):
+            response = await call_next(request)
+            if request.url.path == "/api/status" and self.arm.is_set() and response.status_code == 200:
+                self.arm.clear()
+                self.waiting.set()
+                if not await asyncio.to_thread(self.release.wait, 20):
+                    raise TimeoutError("Old poll was never released")
+                if self.fail:
+                    return Response(status_code=503)
+            return response
+
+        return application
 
 
 def caches(simulator):
@@ -36,7 +77,7 @@ def caches(simulator):
     return Path(path) / "Library/Caches"
 
 
-def exercise(node, project, simulator, adapter):
+def exercise(node, project, simulator, adapter, poll):
     # Signal files exist only inside this simulator's container. No admin HTTP API.
     cache = caches(simulator)
     signals = ["WorkspaceAccessQA-" + step for step in STEPS]
@@ -87,11 +128,22 @@ def exercise(node, project, simulator, adapter):
                         raise RuntimeError("Incorrect phone or scope")
                 elif step == "add":
                     node.add_reviewed_project(review)
+                elif step in ("hold", "holdError"):
+                    poll.hold(fail=step == "holdError")
+                elif step in ("readonly", "withdraw"):
+                    if not poll.waiting.wait(10):
+                        raise TimeoutError("The first status check was not captured")
+                    remaining = {"files"}
+                    if step == "readonly":
+                        (project.parent / "Mobile").rename(project.parent / "Moved")
+                        remaining.add("sessions")
+                    node.change_permissions(record, node.available(record), remaining)
+                elif step in ("release", "releaseError"):
+                    poll.release.set()
                 else:
                     grants = {
                         "read": {"files", "sessions", "replies"},
                         "resume": {"files", "sessions", "resume"},
-                        "withdraw": {"files"},
                     }
                     node.change_permissions(record, node.available(), grants[step])
             print("Completed", step, flush=True)
@@ -117,7 +169,9 @@ def main():
             stream.write(json.dumps(dict(type="message", message=message)) + "\n")
         os.utime(transcript, (time.time() - 30,) * 2)
         node = DesktopNode(root / "node")
+        poll = DelayedPoll()
         with (
+            patch("desktop.node.create_app", poll.app),
             patch("desktop.node.local_address", return_value="127.0.0.1"),
             patch("desktop.node.new_settings", ephemeral_settings),
             patch("device.catalog.roots", return_value=roots),
@@ -127,8 +181,9 @@ def main():
             ) as adapter,
         ):
             try:
-                exercise(node, project, simulator, adapter)
+                exercise(node, project, simulator, adapter, poll)
             finally:
+                poll.release.set()
                 node.close()
 
 

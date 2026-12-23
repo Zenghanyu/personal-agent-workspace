@@ -53,6 +53,8 @@ final class Fleet: ObservableObject {
 
     private let defaults: UserDefaults
     private var refreshing = Set<String>()
+    private var statusSequence: UInt64 = 0
+    private var appliedStatus: [String: UInt64] = [:]
     private var polls: [String: PollWake] = [:]
     private static let key = "workspace.pairedDevices.v1"
     private static let hostKey = "workspace.assistantHost.v1"
@@ -191,6 +193,7 @@ final class Fleet: ObservableObject {
         jobUpdates = jobUpdates.filter { $0.key.client != device.client }
         reviewItems.removeValue(forKey: device.id)
         reviewGeneration.removeValue(forKey: device.client)
+        appliedStatus.removeValue(forKey: device.client)
         if request?.client == device.client { request = nil }
         if planReceipt?.client == device.client { planReceipt = nil }
         if planBrowserClient == device.client { planBrowserClient = nil }
@@ -209,13 +212,23 @@ final class Fleet: ObservableObject {
         }
     }
 
-    // Opening a notice can verify the device before the next scheduled refresh.
-    // Respect any revoked grants immediately, including in persisted pairing metadata.
-    private func accept(_ status: DeviceStatus, for device: Device) async throws {
+    // A notification can verify a pairing while its periodic status request
+    // is in flight. Only a newer result for that same pairing supersedes it.
+    private func nextStatusRead() -> UInt64 {
+        statusSequence += 1
+        return statusSequence
+    }
+
+    private func accept(_ status: DeviceStatus, for device: Device, order: UInt64) async throws {
         try Task.checkCancellation()
         guard status.id == device.id, status.version == 1,
               let index = devices.firstIndex(where: { $0.client == device.client && $0.id == device.id })
         else { throw NodeError.identity }
+        guard order > appliedStatus[device.client, default: 0] else {
+            guard online[device.id] != nil else { throw NodeError.offline }
+            return
+        }
+        appliedStatus[device.client] = order
         let previous = devices[index]
         online[device.id] = status
         closeInaccessibleConversation(on: device, grants: status.grants)
@@ -264,14 +277,17 @@ final class Fleet: ObservableObject {
                 poll.request()
             }
         }
+        let order = nextStatusRead()
         do {
             let node = try Node(device)
             let status = try await node.status()
-            try await accept(status, for: device)
+            try await accept(status, for: device, order: order)
+            guard appliedStatus[device.client] == order else { return }
             if status.grants.contains("sessions") {
                 let list: SessionCatalog? = try? await node.get("sessions")
                 guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }),
-                      online[device.id]?.grants.contains("sessions") == true else { return }
+                      online[device.id]?.grants == status.grants,
+                      online[device.id]?.projects == status.projects else { return }
                 catalogs[device.id] = list
             } else {
                 catalogs.removeValue(forKey: device.id)
@@ -293,22 +309,28 @@ final class Fleet: ObservableObject {
                 else { Task { await synchronizeFiles(live) } }
             }
         } catch {
-            guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }) else { return }
-            online.removeValue(forKey: device.id)
-            reviewGeneration[device.client, default: 0] += 1
-            reviewItems.removeValue(forKey: device.id)
-            if let failures = consecutiveErrors[device.client] {
-                consecutiveErrors[device.client] = failures + 1
-                if failures == 1 { unavailable.insert(device.client) }
-            }
-            errors[device.id] = error.localizedDescription
-            nextFileCheck[device.client] = nil
-            if case NodeError.unauthorized = error {
-                closeInaccessibleConversation(on: device, grants: [])
-                catalogs.removeValue(forKey: device.id)
-                history.removeValue(forKey: device.id)
-                await invalidateFiles(device)
-            }
+            await failedStatus(error, for: device, order: order)
+        }
+    }
+
+    private func failedStatus(_ error: Error, for device: Device, order: UInt64) async {
+        guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }),
+              order >= appliedStatus[device.client, default: 0] else { return }
+        appliedStatus[device.client] = order
+        online.removeValue(forKey: device.id)
+        reviewGeneration[device.client, default: 0] += 1
+        reviewItems.removeValue(forKey: device.id)
+        if let failures = consecutiveErrors[device.client] {
+            consecutiveErrors[device.client] = failures + 1
+            if failures == 1 { unavailable.insert(device.client) }
+        }
+        errors[device.id] = error.localizedDescription
+        nextFileCheck[device.client] = nil
+        if case NodeError.unauthorized = error {
+            closeInaccessibleConversation(on: device, grants: [])
+            catalogs.removeValue(forKey: device.id)
+            history.removeValue(forKey: device.id)
+            await invalidateFiles(device)
         }
     }
 
@@ -336,8 +358,14 @@ final class Fleet: ObservableObject {
     }
 
     func verifyConnection(to device: Device) async throws {
-        let status = try await Node(device).status()
-        try await accept(status, for: device)
+        let order = nextStatusRead()
+        do {
+            let status = try await Node(device).status()
+            try await accept(status, for: device, order: order)
+        } catch NodeError.unauthorized {
+            await failedStatus(NodeError.unauthorized, for: device, order: order)
+            throw NodeError.unauthorized
+        }
     }
 
     /// Refresh only the session lists a handoff needs. A failed read must not

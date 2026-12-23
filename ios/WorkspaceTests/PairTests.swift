@@ -197,9 +197,32 @@ final class PairTests: XCTestCase {
         XCTAssertEqual(restored.history[first.id]?.first?.id, waiting.id)
         restored.open(try XCTUnwrap(restored.jobs.first))
         XCTAssertEqual(restored.conversation.thread, waiting.thread)
+        try await step("hold")
+        let oldRead = Task { await restored.refresh(current.device) }
+        try await step("readonly")
+        try await restored.verifyConnection(to: current.device)
+        XCTAssertEqual(restored.online[first.id]?.grants, ["files", "sessions"])
+        XCTAssertNil(restored.conversation.deviceID)
+        try await step("release")
+        await oldRead.value
+        XCTAssertEqual(restored.online[first.id]?.grants, ["files", "sessions"])
+        XCTAssertEqual(Fleet(defaults: defaults).devices.first?.grants, ["files", "sessions"])
+        XCTAssertTrue(restored.jobs.isEmpty)
+        await restored.refresh()
+        XCTAssertTrue(restored.sessions.allSatisfy { !$0.canResume })
+        // Normal discovery has a four-second cache. A targeted handoff always rescans the roots.
+        try await restored.refreshForHandoff([XCTUnwrap(restored.devices.first)])
+        XCTAssertEqual(restored.sessions.map(\.session.ref), [read.session.ref])
+        XCTAssertFalse(try XCTUnwrap(restored.sessions.first).canResume)
+        try await step("holdError")
+        let lateFailure = Task { await restored.refresh(current.device) }
         try await step("withdraw")
         // A notification can verify status before the next regular poll.
         try await restored.verifyConnection(to: current.device)
+        try await step("releaseError")
+        await lateFailure.value
+        XCTAssertNil(restored.errors[first.id])
+        XCTAssertEqual(restored.online[first.id]?.grants, ["files"])
         XCTAssertFalse(restored.canPollReviews(current.device))
         XCTAssertEqual(Fleet(defaults: defaults).devices.first?.grants, ["files"])
         XCTAssertEqual(restored.online[first.id]?.projects, [])
