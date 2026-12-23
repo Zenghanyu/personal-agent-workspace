@@ -95,6 +95,36 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "excluded")).firstMatch.exists)
     }
 
+    func testSessionActivity() throws {
+        try open(simulator: "Workspace Activity QA")
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        tap("会话")
+        wait("recentSessionStep", "发起工具调用", timeout: 12)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "openSession-")).firstMatch.exists)
+        tap("recentSessionStep")
+        wait("sessionStep0", "收到新消息", timeout: 6)
+        wait("sessionStep1", "发起工具调用", timeout: 6)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "excluded")).firstMatch.exists)
+        let read = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "recentReplies-")).firstMatch
+        XCTAssertTrue(read.waitForExistence(timeout: 5))
+        read.tap()
+        wait("sessionReply0", "Earlier answer", timeout: 8)
+        wait("recentSessionStep", "收到工具返回", timeout: 20)
+        XCTAssertTrue(item("earlierSessionReplies").waitForExistence(timeout: 5))
+        XCTAssertFalse(item("continueOriginalSession").exists)
+        wait("recentSessionStep", "本轮结束", timeout: 26)
+        wait("sessionReply0", "Current answer", timeout: 8)
+        XCTAssertFalse(item("earlierSessionReplies").exists)
+        XCTAssertFalse(item("continueOriginalSession").exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "excluded")).firstMatch.exists)
+        XCTAssertTrue(item("sessionReplyUnavailable").waitForExistence(timeout: 36))
+        XCTAssertFalse(item("recentSessionStep").exists)
+        XCTAssertFalse(item("sessionReply0").exists)
+        XCTAssertFalse(app.staticTexts["Demo"].exists)
+        tap("关闭")
+        XCTAssertFalse(item("recentSessionStep").exists)
+    }
+
     func testReadOnlyReplyHasNoHandoff() throws {
         try open(simulator: "Workspace Handoff QA")
         app.tabBars.firstMatch.buttons["动态"].tap()

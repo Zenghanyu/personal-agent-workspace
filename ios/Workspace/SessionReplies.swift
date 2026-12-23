@@ -75,15 +75,20 @@ struct SessionRepliesPage: View {
             List {
                 Section {
                     LabeledContent("电脑", value: source.device.name)
-                    LabeledContent("项目", value: source.session.project)
-                    LabeledContent("工具", value: source.session.tool)
-                    LabeledContent("会话", value: String(source.id.prefix(6)))
-                    if let session = current?.session {
-                        LabeledContent("状态", value: session.label)
+                    if active, let current {
+                        LabeledContent("项目", value: current.session.project)
+                        LabeledContent("工具", value: current.session.tool)
+                        LabeledContent("会话", value: String(current.id.prefix(6)))
+                        LabeledContent("状态", value: current.session.label)
+                        let steps = fleet.recentSteps(for: current)
+                        if !steps.isEmpty {
+                            SessionProgress(steps: steps)
+                        }
                     }
                 }
                 if !active {
                     Label("请确认设备在线且仍允许查看回复。", systemImage: "lock")
+                        .accessibilityIdentifier("sessionReplyUnavailable")
                 } else if reconnecting {
                     ProgressView("正在重新读取原会话…")
                         .accessibilityIdentifier("reconnectingReplies")
@@ -104,6 +109,10 @@ struct SessionRepliesPage: View {
                     Section {
                         if snapshot.messages.isEmpty {
                             Text("暂时没有可显示的完整答复。").foregroundStyle(.secondary)
+                        } else if current?.session.state == "busy" {
+                            Text("会话仍在工作，下面显示的是此前已完成的答复。")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("earlierSessionReplies")
                         }
                         ForEach(snapshot.messages.indices, id: \.self) { index in
                             Text(verbatim: snapshot.messages[index])

@@ -3,6 +3,25 @@ import XCTest
 
 final class SessionSelectionTests: XCTestCase {
     #if targetEnvironment(simulator)
+    @MainActor func testPrepareSessionActivity() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Activity QA"
+        else { throw XCTSkip("Use the dedicated activity simulator") }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        let invite = try disposableInvite("WorkspaceActivity.json")
+        guard invite.name == "Studio Activity", Set(invite.grants ?? []) == ["sessions", "replies"]
+        else { throw NodeError.invite }
+        try await fleet.pair(invite)
+        let current = try XCTUnwrap(fleet.sessions.first)
+        XCTAssertEqual(fleet.recentSteps(for: current), [.request, .tool])
+        XCTAssertFalse(current.canResume)
+        let device = current.device
+        let replaced = Device(id: device.id, name: device.name, role: device.role, platform: device.platform,
+                              client: "other", address: device.address, grants: device.grants)
+        XCTAssertTrue(fleet.recentSteps(for: LocatedSession(device: replaced, session: current.session)).isEmpty)
+        try await waitForSimulatorPairings(fleet)
+    }
+
     @MainActor func testPrepareReplyHandoff() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Handoff QA" else {
             throw XCTSkip("Only prepare a dedicated simulator")
@@ -139,6 +158,31 @@ final class SessionSelectionTests: XCTestCase {
             XCTAssertEqual(unclear.issue, "ambiguous_device")
             XCTAssertTrue(unclear.choices.isEmpty)
         }
+    }
+
+    func testRecentStepsCannotChangeRoutingOrReplaceAStaleSession() throws {
+        let busy = item(mac, "qa", "a", state: "busy", updated: 1000).session
+        let idle = item(mac, "qa", "a", updated: 2000).session
+        var catalog = SessionCatalog(sessions: [busy], tools: [])
+        XCTAssertTrue(catalog.steps(for: busy).isEmpty)
+        catalog.activity = [busy.ref: ["request", "tool", "result"]]
+        XCTAssertEqual(catalog.steps(for: busy), [.request, .tool, .result])
+        XCTAssertTrue(catalog.steps(for: idle).isEmpty)
+        XCTAssertTrue(catalog.hasRecentWork(at: 1001))
+        XCTAssertFalse(catalog.hasRecentWork(at: 2000))
+        XCTAssertFalse(catalog.hasRecentWork(at: 100))
+        let routing = try JSONEncoder().encode(Routing(prompt: "qa", sessions: catalog.sessions))
+        XCTAssertFalse(String(decoding: routing, as: UTF8.self).contains("result"))
+        for hints in [["tool", "end"], ["end", "result"], ["tool", "request"], ["tool", "arbitrary-name"],
+                      ["tool", "result", "tool", "result", "tool", "result"]] {
+            catalog.activity = [busy.ref: hints]
+            XCTAssertTrue(catalog.steps(for: busy).isEmpty)
+        }
+        let ended = SessionCatalog(sessions: [idle], tools: [], activity: [idle.ref: ["tool", "failed"]])
+        XCTAssertEqual(ended.steps(for: idle), [.tool, .failed])
+        XCTAssertFalse(ended.hasRecentWork(at: 2001))
+        let legacy = try JSONDecoder().decode(SessionCatalog.self, from: Data(#"{"sessions":[],"tools":[]}"#.utf8))
+        XCTAssertNil(legacy.activity)
     }
 
     func testProjectSummaryPrioritizesBusyThenRecentAndOmitsOtherProjects() {

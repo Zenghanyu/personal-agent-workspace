@@ -468,7 +468,9 @@ final class Fleet: ObservableObject {
                 await refresh(device, waitForFiles: false)
             }
             guard polls[client] === poll else { return }
-            let delay = online[device.id] != nil && history[device.id]?.contains(where: \.active) == true ? 4 : 15
+            let working = history[device.id]?.contains(where: \.active) == true ||
+                catalogs[device.id]?.hasRecentWork(at: Date().timeIntervalSince1970) == true
+            let delay = online[device.id] != nil && working ? 4 : 15
             await poll.wait(.seconds(delay))
         }
     }

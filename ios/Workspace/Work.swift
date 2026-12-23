@@ -13,6 +13,39 @@ struct AgentSession: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+enum SessionStep: String, Sendable {
+    case request, start, step, tool, result, reply, end, stopped, failed
+
+    var label: String {
+        switch self {
+        case .request: "收到新消息"
+        case .start: "开始新一轮"
+        case .step: "开始下一步"
+        case .tool: "发起工具调用"
+        case .result: "收到工具返回"
+        case .reply: "生成一条回复"
+        case .end: "本轮结束"
+        case .stopped: "本轮已停止"
+        case .failed: "本轮出错"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .request: "text.bubble"
+        case .start, .step: "arrow.right.circle"
+        case .tool: "wrench.and.screwdriver"
+        case .result: "arrow.turn.down.left"
+        case .reply: "bubble.left"
+        case .end: "flag"
+        case .stopped: "stop.circle"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+
+    var terminal: Bool { self == .end || self == .stopped || self == .failed }
+}
+
 struct SessionCatalog: Decodable, Sendable {
     struct AgentTool: Decodable, Identifiable {
         let name: String
@@ -22,6 +55,25 @@ struct SessionCatalog: Decodable, Sendable {
     }
     let sessions: [AgentSession]
     let tools: [AgentTool]
+    // Display metadata stays local to this catalog and never travels in Routing.
+    var activity: [String: [String]]? = nil
+
+    func steps(for session: AgentSession) -> [SessionStep] {
+        guard let codes = activity?[session.ref], (1...5).contains(codes.count),
+              sessions.contains(session), ["idle", "busy"].contains(session.state)
+        else { return [] }
+        let steps = codes.compactMap(SessionStep.init(rawValue:))
+        guard steps.count == codes.count, let last = steps.last,
+              last.terminal == (session.state == "idle"),
+              !steps.dropLast().contains(where: \.terminal),
+              !steps.dropFirst().contains(where: { $0 == .request || $0 == .start })
+        else { return [] }
+        return steps
+    }
+
+    func hasRecentWork(at now: TimeInterval) -> Bool {
+        sessions.contains { $0.state == "busy" && (-30...900).contains(now - $0.updated) }
+    }
 }
 
 struct WorkItem: Decodable, Identifiable, Equatable, Sendable {
@@ -377,6 +429,15 @@ extension Node {
 }
 
 extension Fleet {
+    func recentSteps(for work: LocatedSession) -> [SessionStep] {
+        let device = work.device
+        guard let status = online[device.id], status.grants.contains("sessions"),
+              status.projects.contains(work.session.project),
+              devices.contains(where: { $0.samePairing(as: device) && $0.grants.contains("sessions") })
+        else { return [] }
+        return catalogs[device.id]?.steps(for: work.session) ?? []
+    }
+
     var sessions: [LocatedSession] {
         devices.flatMap { device in
             (catalogs[device.id]?.sessions ?? []).map { LocatedSession(device: device, session: $0) }

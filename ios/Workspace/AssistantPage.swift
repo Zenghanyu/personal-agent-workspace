@@ -358,6 +358,12 @@ struct AssistantPage: View {
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("conversationReconnecting")
             }
+            if !running, !reconnecting, let session, session.session.state == "busy",
+               let step = fleet.recentSteps(for: session).last {
+                Label("电脑会话最近一步 · " + step.label, systemImage: step.symbol)
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("selectedSessionStep")
+            }
             HStack {
                 Button { choosing = true } label: {
                     Label(session.map { "\($0.device.name) · \($0.session.project) · \($0.session.tool)" }

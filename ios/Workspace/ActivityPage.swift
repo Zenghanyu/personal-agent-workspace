@@ -62,6 +62,50 @@ private extension LocatedSession {
     }
 }
 
+struct SessionProgress: View {
+    let steps: [SessionStep]
+    @State private var expanded = false
+
+    var body: some View {
+        if let latest = steps.last {
+            VStack(alignment: .leading, spacing: 9) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Label("最近 · " + latest.label, systemImage: latest.symbol)
+                        Spacer()
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2.bold())
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(latest == .failed ? Color.orange : .indigo)
+                    .padding(.horizontal, 11).frame(minHeight: 40)
+                    .background(Color.indigo.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .accessibilityIdentifier("recentSessionStep")
+                if expanded {
+                    ForEach(steps.indices, id: \.self) { index in
+                        HStack(spacing: 12) {
+                            Image(systemName: steps[index].symbol)
+                                .foregroundStyle(.indigo).frame(width: 18)
+                            Text(steps[index].label)
+                        }
+                        .font(.subheadline)
+                        .padding(.leading, 11)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("sessionStep\(index)")
+                    }
+                    Text("按记录顺序显示，最多 5 步。任务是否成功，请核对最终答复和成品。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.bottom, 4)
+        }
+    }
+}
+
 struct SessionList: View {
     @EnvironmentObject private var fleet: Fleet
     var scope: ProjectSessions? = nil
@@ -122,33 +166,14 @@ struct SessionList: View {
             if !visible.isEmpty {
                 Section {
                     ForEach(visible, id: \.rowKey) { work in
-                        let item = work.session
                         let connected = fleet.online[work.device.id] != nil
-                        HStack(spacing: 12) {
-                            Button { choose(work) } label: {
-                                VStack(alignment: .leading, spacing: 7) {
-                                    HStack {
-                                        Text(item.project).font(.headline).foregroundStyle(.primary)
-                                        Spacer()
-                                        Text(connected ? work.statusLabel : "设备离线")
-                                            .font(.caption.weight(.medium))
-                                            .foregroundStyle(work.canResume && connected ? Color.indigo : .secondary)
-                                    }
-                                    Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
-                                    HStack {
-                                        Text(Date(timeIntervalSince1970: item.updated), style: .relative)
-                                        Text("· \(item.ref.prefix(6))").monospaced()
-                                    }.font(.caption).foregroundStyle(.secondary)
-                                }.padding(.vertical, 4).contentShape(Rectangle())
-                            }.buttonStyle(.plain).disabled(!work.canResume || !connected)
-                                .accessibilityIdentifier("openSession-" + work.rowKey)
-                            if SessionReplies.allowed(on: work.device) {
-                                Button { reading = work } label: {
-                                    Image(systemName: "text.bubble").frame(width: 42, height: 44)
+                        VStack(alignment: .leading, spacing: 6) {
+                            sessionRow(work, connected: connected)
+                            if connected {
+                                let steps = fleet.recentSteps(for: work)
+                                if !steps.isEmpty && (steps.count > 1 || steps.last != .end) {
+                                    SessionProgress(steps: steps)
                                 }
-                                .buttonStyle(.borderless).disabled(!connected)
-                                .accessibilityLabel("查看 \(item.project) 的 \(item.tool) 最近回复")
-                                .accessibilityIdentifier("recentReplies-" + work.id)
                             }
                         }
                     }
@@ -186,6 +211,43 @@ struct SessionList: View {
         .refreshable {
             if scope == nil { await fleet.refresh() }
             else if let current = scopedDevice { await fleet.refresh(current, waitForFiles: false) }
+        }
+    }
+
+    private func sessionRow(_ work: LocatedSession, connected: Bool) -> some View {
+        let item = work.session
+        let canOpen = work.canResume && connected
+        let summary = VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(item.project).font(.headline).foregroundStyle(.primary)
+                Spacer()
+                Text(connected ? work.statusLabel : "设备离线")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(canOpen ? Color.indigo : .secondary)
+            }
+            Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
+            HStack {
+                Text(Date(timeIntervalSince1970: item.updated), style: .relative)
+                Text("· \(item.ref.prefix(6))").monospaced()
+            }.font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 4).contentShape(Rectangle())
+        return HStack(spacing: 12) {
+            if canOpen {
+                Button { choose(work) } label: { summary }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("openSession-" + work.rowKey)
+            } else {
+                summary.accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("sessionInfo-" + work.rowKey)
+            }
+            if SessionReplies.allowed(on: work.device) {
+                Button { reading = work } label: {
+                    Image(systemName: "text.bubble").frame(width: 42, height: 44)
+                }
+                .buttonStyle(.borderless).disabled(!connected)
+                .accessibilityLabel("查看 \(item.project) 的 \(item.tool) 最近回复")
+                .accessibilityIdentifier("recentReplies-" + work.id)
+            }
         }
     }
 }
