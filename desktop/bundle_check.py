@@ -30,6 +30,9 @@ def sample_session(root, name="Example", identifier="qa-omp"):
     source = transcripts / ("sample.jsonl" if identifier == "qa-omp" else f"{identifier}.jsonl")
     rows = [
         dict(type="session", id=identifier, cwd=str(project)),
+        dict(type="message", message=dict(role="user", content="excluded-request")),
+        dict(type="message", message=dict(role="assistant", stopReason="toolUse")),
+        dict(type="message", message=dict(role="toolResult", content="excluded-result")),
         dict(type="message", message=dict(role="assistant", stopReason="stop")),
     ]
     source.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -38,7 +41,13 @@ def sample_session(root, name="Example", identifier="qa-omp"):
 
 
 def check_resume(client, node, enabled):
-    (session,) = client.get("/api/sessions").raise_for_status().json()["sessions"]
+    listing = client.get("/api/sessions").raise_for_status().json()
+    (session,) = listing["sessions"]
+    require(
+        listing["activity"] == {session["ref"]: ["request", "tool", "result", "end"]}
+        and "excluded-" not in json.dumps(listing),
+        "session activity without content",
+    )
     require(session["project"] == "Example" and session["resumable"] is enabled, "project discovery")
     if not enabled:
         return
@@ -78,6 +87,7 @@ def upload_part(client, path, offset, data):
         headers={"Content-Type": "application/octet-stream"},
     ).raise_for_status()
     require(response.json()["offset"] == offset + len(data), "upload offset")
+    return response.json()
 
 
 def begin_transfer(client):
@@ -85,16 +95,26 @@ def begin_transfer(client):
     offer = dict(name="测试 1.bin", size=len(data), sha256=hashlib.sha256(data).hexdigest())
     job = client.post("/api/uploads", json=offer).raise_for_status().json()
     path = "/api/uploads/" + job["id"]
-    upload_part(client, path, 0, data[:512])
+    partial = upload_part(client, path + "/" + job["revision"], 0, data[:512])
+    require(partial["revision"] != job["revision"], "upload progress revision")
     require(client.get("/api/files").raise_for_status().json() == [], "partial file hidden")
-    return path, offer, data
+    return path, offer, data, partial["revision"]
 
 
-def finish_transfer(client, path, offer, data):
-    job = client.post("/api/uploads", json=offer).raise_for_status().json()
-    require("/api/uploads/" + job["id"] == path and job["offset"] == 512, "upload resume")
-    upload_part(client, path, 512, data[512:])
-    require(client.post(path + "/finish").raise_for_status().json()["complete"], "upload finish")
+def finish_transfer(client, path, offer, data, revision):
+    (pending,) = client.get("/api/uploads").raise_for_status().json()
+    require(
+        "/api/uploads/" + pending["id"] == path and pending["offset"] == 512
+        and pending["revision"] == revision and all(pending[key] == val for key, val in offer.items()),
+        "restore pending upload after restart",
+    )
+    previous = path + "/" + revision
+    final = upload_part(client, previous, 512, data[512:])
+    require(client.delete(previous).status_code == 409, "stale cancellation")
+    publish = path + "/" + final["revision"] + "/finish"
+    require(client.post(publish).raise_for_status().json()["complete"], "upload finish")
+    require(client.get("/api/uploads").raise_for_status().json() == [], "no leftover uploads")
+    require(client.post("/api/uploads", json=offer).raise_for_status().json()["complete"], "lost receipt")
     (item,) = client.get("/api/files").raise_for_status().json()
     require(item["name"] == offer["name"] and item["sha256"] == offer["sha256"], "delivery metadata")
     url = "/api/files/" + item["id"]
@@ -319,7 +339,8 @@ def verify(terminal=False):
                         status["id"] == node.settings.id and set(status["grants"]) == grants, "identity"
                     )
                     require(
-                        status.get("peerSetup") is True and status.get("transferRecovery") is True,
+                        status.get("peerSetup") is True and status.get("transferRecovery") is True
+                        and status.get("pendingUploads") is True,
                         "desktop setup capabilities",
                     )
                     require(client.get("/api/peer-setup").status_code == 404, "setup closed by default")
@@ -355,6 +376,7 @@ def verify(terminal=False):
                 node.close()
     print(
         "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder, shortcut dialog, multiple projects"
+        + ", session activity, pending upload recovery, stale cancellation"
         + (", assisted session, missing project withdrawal" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

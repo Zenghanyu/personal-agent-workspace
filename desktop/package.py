@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ICON = Path("ios/Workspace/Assets.xcassets/AppIcon.appiconset/AppIcon-Dark-1024.png")
 MAC = sys.platform == "darwin"
 DESKTOP_VERSION = "0.1.0"
-DESKTOP_BUILD = "14"
+DESKTOP_BUILD = "15"
 
 
 def minimum_version(commands):
