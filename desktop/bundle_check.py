@@ -334,6 +334,17 @@ def verify(terminal=False):
                     sessions = client.get("/api/sessions").raise_for_status().json()["sessions"]
                     require({s["project"] for s in sessions} == {"Example", "Other"}, "live project list")
                     require(not any(s["resumable"] for s in sessions), "still read-only")
+                    if "resume" in grants:
+                        (record,) = node.store.clients()
+                        node.change_permissions(record, node.available(record), grants)
+                        (record,) = node.store.clients()
+                        require("resume" in record["grants"], "multiple project consent")
+                        moved = second.rename(root / "Moved")
+                        require("resume" not in node.available(), "missing project stops new grants")
+                        node.change_permissions(record, node.available(record), grants - {"resume"})
+                        status = client.get("/api/status").raise_for_status().json()
+                        require(set(status["grants"]) == grants - {"resume"}, "missing project withdrawal")
+                        moved.rename(second)
                     if terminal:
                         terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
                     file_url = finish_transfer(client, *transfer)
@@ -344,6 +355,6 @@ def verify(terminal=False):
                 node.close()
     print(
         "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder, shortcut dialog, multiple projects"
-        + (", assisted session" if "resume" in grants else ", read-only without Ruby")
+        + (", assisted session, missing project withdrawal" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

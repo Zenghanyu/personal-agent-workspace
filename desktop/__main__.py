@@ -462,7 +462,7 @@ class Window(QWidget):
         self.explanation.setText(
             f"正在调整尾号 {record['id'][-6:]} 的手机。未列出的权限保持不变，无需重新扫码。"
             if record
-            else "仅对新配对生效。不勾选时，手机只能查看设备状态。"
+            else "下方勾选项决定新手机的权限。不勾选时，手机只能查看设备状态。"
         )
         node = self.node
         role = {"primary": "主设备", "secondary": "副设备", "host": "智能体主机"}[node.settings.role]
@@ -471,7 +471,7 @@ class Window(QWidget):
                 f"02   /   {role}   ·   {node.settings.name}", Qt.TextElideMode.ElideRight, 550
             )
         )
-        allowed = node.available()
+        allowed = node.available(record)
         self.fields = allowed
         self.add_folder.setVisible(node.can_add_project())
         self.folder_hint.setVisible(node.can_add_project())

@@ -318,7 +318,7 @@ class DesktopNode:
             return getattr(self.server.config.app.state, "peer_setup", None)
         return None
 
-    def available(self):
+    def available(self, record=None):
         allowed = capabilities(self.settings) & GRANTS
         if not self.settings.projects:
             allowed.discard("sessions")
@@ -327,7 +327,10 @@ class DesktopNode:
             try:
                 project_roots(self.home, self.settings)
             except SetupError:
-                pass
+                # A missing root rules out a new grant. An existing phone can
+                # still access other roots, so keep its withdrawal available.
+                if record and "resume" in record["grants"]:
+                    allowed.add("resume")
             else:
                 allowed.add("resume")
         try:
@@ -339,6 +342,8 @@ class DesktopNode:
 
     def resume_status(self):
         if "resume" not in self.available():
+            if self.serving and self.settings.projects and self.settings.role != "host":
+                return False, "无法核对全部项目目录。可以取消勾选，收回这台手机的接续权限。"
             return False, "请通过原服务管理方式配置接续。"
         if not shutil.which("ruby"):
             return False, "未找到 Ruby。安装后重新打开电脑端，仍可只读查看。"
@@ -483,7 +488,7 @@ class DesktopNode:
         # Only the checkboxes visible when this editor opened may change. Never
         # silently drop CLI-only grants or overwrite a concurrent local edit.
         previous = set(record["grants"])
-        if not selected <= fields <= self.available():
+        if not selected <= fields <= self.available(record):
             raise SetupError("本机可用权限已变化，请返回手机列表重新选择。")
         updated = (previous - fields) | selected
         try:

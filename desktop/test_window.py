@@ -581,6 +581,52 @@ class WindowTests(unittest.TestCase):
                     self.assertIn(text, dialog.call_args.args[1])
             self.assertFalse(self.node.settings.resume)
 
+    def test_missing_second_project_does_not_trap_a_phone_with_resume_access(self):
+        root = self.node.home.parent
+        self.win.project, roots = sample_session(root)
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
+        self.enterContext(patch("desktop.node.shutil.which", return_value="ruby"))
+        self.enterContext(patch("desktop.node.agent_command", return_value="fixture"))
+        self.enterContext(patch("desktop.node.check_planner"))
+        self.win.connect_button.click()
+        self.settle(1)
+        second = root / "Other"
+        second.mkdir()
+        self.node.add_reviewed_project(self.node.preview_project(second, "Other"))
+        invite = self.node.invite({"sessions", "resume", "files"})
+        phone = self.node.store.enroll(invite["code"], "existing")
+        self.node.remaining()
+        second.rename(root / "Moved")
+        self.assertNotIn("resume", self.node.available())
+        with self.assertRaises(SetupError):
+            self.node.invite({"sessions", "resume"})
+        self.win.show_clients()
+        self.settle(3)
+        self.win.edit.click()
+        self.settle(1)
+        option = self.win.options["resume"]
+        self.assertTrue(option.isVisible() and option.isChecked() and option.isEnabled())
+        self.assertIn("收回", self.win.notes["resume"].text())
+        option.click()
+        with patch.object(self.win, "confirm", return_value=True):
+            self.win.make.click()
+            self.settle(3)
+        current = self.node.store.authenticate("Bearer " + phone["token"])
+        self.assertEqual(current["grants"], ["files", "sessions"])
+        self.win.edit.click()
+        self.settle(1)
+        self.assertFalse(option.isVisible())
+        record = self.win.editing
+        with self.assertRaises(SetupError):
+            self.node.change_permissions(record, self.win.fields | {"resume"}, {"sessions", "resume"})
+        self.win.options["sessions"].click()
+        with patch.object(self.win, "confirm", return_value=True):
+            self.win.make.click()
+            self.settle(3)
+        (saved,) = self.node.store.clients()
+        self.assertEqual(saved["id"], phone["id"])
+        self.assertEqual(saved["grants"], ["files"])
+
     def test_resume_needs_discovery_and_clear_project_confirmation(self):
         self.win.project, roots = sample_session(self.node.home.parent)
         self.enterContext(patch("device.catalog.roots", return_value=roots))
