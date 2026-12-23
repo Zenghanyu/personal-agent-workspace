@@ -2,9 +2,17 @@
 
 ## 当前进度
 
+### 第 32 版 · 从指定电脑进入项目会话
+
+iPhone 15 从第 30 版合批升级，含第 31 版网络恢复。沿用原个人签名。63 项真机检查通过。安装不含测试插件的版本后启动成功，原两台设备的标识、地址、证书、权限及默认主机均与升级前一致。日常 Mac 节点仍未监听，本次三端测试使用独立临时节点。
+
+- [设备详情中的项目](session-replies.md#从指定电脑进入项目)只展示原配对及所选项目的会话。独立模拟器用两台有同名项目的电脑验证。用户选择的电脑在第一次提交时更新了会话，返回 409，助手保留草稿。再次发送后，只有该电脑创建了一条待确认任务，取消后两端的实际执行次数都为零。移动项目区到资源面板上方后再次通过。
+- 使用真实 iPhone、Mac 与 Linux VPS，经现有 Tailscale 连接两个临时 HTTPS 服务。两端返回同名项目、相同编号的合成 OMP 会话。Mac 故意延迟 5 秒，VPS 返回一次 503。模拟网络恢复事件后约 1.06 秒，手机重新验证 VPS，VPS 在失败后约 1.20 秒收到会话列表请求。按 Mac 的原配对筛选仅得到它的只读会话。两端均无任务、计划、额外写操作或模型调用。临时凭据和服务已清理。没有主动切换真实 VPN 或网络。
+- 常规模拟器测试通过 111 项，27 项需要专项环境。无签名 Release 构建通过。此轮没有使用真人操作的 Windows 11 桌面、蜂窝网络或日常 Mac 项目。
+
 ### 第 31 版 · 网络恢复后提前检查各台设备
 
-[网络恢复](networking.md#已配对的电脑离线)版本已通过无签名 Release 构建。常规模拟器 109 项通过，27 项需要专项环境。真机仍为第 30 版，等待合批更新。
+[网络恢复](networking.md#已配对的电脑离线)版本已通过无签名 Release 构建。常规模拟器 109 项通过，27 项需要专项环境。随第 32 版装机。
 
 - 在独立模拟器上运行 `WorkspaceTests/NetworkRefreshTests`。验证取消实际系统监听、合并重复变化、抑制短暂恢复后立即断开的刷新，以及等待读取结束再刷新。
 - 双节点专项测试中，用合成的系统路径事件、两台独立的回环 HTTPS 设备和一次 503 响应模拟断线。一台延迟响应，另一台在 0.79 秒内恢复读取会话目录。每台只额外刷新一次，未提交任务或审批，结束后撤销临时配对。本次没有实际切换 iPhone 的蜂窝网络、Wi-Fi 或 Tailscale。
@@ -138,6 +146,8 @@ iPhone 15 通过 Tailscale 连接 Mac 和 VPS 的两个临时节点。手机为�
 在专用的空白 iOS 模拟器上运行，名称为 `Workspace Routing QA`。先安装测试版 Workspace。在仓库根目录使用已安装设备端依赖的环境运行 `python -m checks.route_fixture --invites <新的临时目录>`，等到输出 `Loopback pairings ready`。两个测试服务仅绑定本机 17481 和 17482 端口。
 
 将生成的两份临时邀请放进该模拟器上 Workspace 数据容器的 `Library/Caches`。依次在同一模拟器运行 `WorkspaceTests/SessionSelectionTests/testPrepareTwoNodeHandoff` 和 `WorkspaceUITests/TaskDeliveryUITests/testHandoffKeepsDraftWhenSessionChanges`，分别使用 Workspace 和 WorkspaceUI 方案。确认两个测试均实际执行，服务报告 409、200、一次拒绝及零执行。结束后丢弃该测试模拟器和临时目录。
+
+测试第 32 版设备详情入口时，用新的空白模拟器和临时服务重复上述步骤，将界面用例换成 `WorkspaceUITests/TaskDeliveryUITests/testOpenProjectOnlyOnSelectedComputer`。两个界面用例各自需要一次独立的初始会话版本。
 
 ### 第 22 版
 
@@ -382,6 +392,7 @@ Xcode 工程已提交，改动工程定义后可用 `xcodegen generate --spec io
 - `WorkspaceFieldKeys.json` 适用于一台主设备和一台智能体主机，检查两份钥匙串凭据是否可读，不打印凭据。
 - `WorkspaceFieldHostStatus.json` 单独验证智能体主机、助手偏好、用量和 Bark 状态，无需主设备在线。仅查询，不派发任务或推送。
 - `WorkspaceFieldLinkIdentity.json` 只读取同时允许对话和文件收发的主机的公开身份，核对两种用途，不向电脑提交或批准关联。
+- `WorkspaceFieldReconnectExercise.json` 仅用于两个以 `check=reconnect` 启动的 `checks/phone_relay.py` 临时服务。使用同一个测试编号和私有管道交付两份仅限 `sessions` 的测试邀请。核对两端均有四次状态请求、一次配对和一次撤销，且只读检查未调用模型。
 - `WorkspaceFieldPlan.json` 要求两台设备在线，使用合成目标预览计划，不启动任务。
 - [三端真机接力](coordination.md#三端真机接力复测)使用 `WorkspaceFieldStartExercise.json` 和 `WorkspaceFieldFinishExercise.json`。仅用于两个临时节点，会实际调用模型。
 - 屏幕、文件和项目回调分别使用 `WorkspaceFieldScreen.json`、`WorkspaceFieldFiles.json`、`WorkspaceFieldReview.json`。
