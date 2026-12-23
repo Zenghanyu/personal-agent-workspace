@@ -177,3 +177,74 @@ final class NoticeTests: XCTestCase {
     }
     #endif
 }
+
+#if targetEnvironment(simulator)
+extension NoticeTests {
+    /// Replay only redacted result transitions. No notification is scheduled.
+    func testWorkspaceShadowReplay() throws {
+        let file = URL.cachesDirectory.appending(path: "WorkspaceShadowReplay.json")
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw XCTSkip("Run experiments/workspace_shadow/replay_ios.sh on a disposable simulator")
+        }
+        struct Replay: Decodable {
+            struct Trace: Decodable {
+                let trace: [String]
+                let lifecycles: [[String]]
+            }
+            struct Row: Decodable {
+                let kind: String
+                let consulted: Bool
+            }
+            let control: Trace
+            let shadow: Trace
+            let rows: [Row]
+        }
+        let data = try JSONDecoder().decode(Replay.self, from: Data(contentsOf: file))
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(data.shadow.trace, data.rows.map(\.kind))
+        XCTAssertEqual(data.rows.filter(\.consulted).count, 16)
+        XCTAssertTrue(data.rows.allSatisfy { $0.consulted == ($0.kind == "completed") })
+
+        func replay(_ run: Replay.Trace, results: Bool) -> [String] {
+            var ledger = NoticeLedger()
+            var emitted: [String] = []
+            var lifecycles = run.lifecycles.makeIterator()
+            func consume(_ frame: NoticeSnapshot, expected: WorkspaceNotice?, kind: String) {
+                let batch = ledger.reconcile(frame, includeResults: results, includeOffline: false)
+                XCTAssertEqual(batch, expected.map { [$0] } ?? [])
+                emitted += batch.map { _ in kind }
+                batch.forEach { ledger.mark($0.route) }
+                XCTAssertTrue(ledger.reconcile(frame, includeResults: results, includeOffline: false).isEmpty)
+            }
+            for kind in run.trace {
+                switch kind {
+                case "question", "permission":
+                    let notice = WorkspaceNotice(RequestSummary(id: sample(), device: "Lab", project: "Docs",
+                        agent: "Agent", caption: "", question: kind == "question", expires: nil))
+                    consume(snapshot([notice]), expected: notice, kind: kind)
+                case "completed":
+                    guard let states = lifecycles.next() else { XCTFail("Missing lifecycle"); return [] }
+                    XCTAssertEqual(states, ["queued", "running", "completed"])
+                    let notice = WorkspaceNotice(route: sample(.result), title: "Result", source: "Lab")
+                    for state in states {
+                        let done = state == "completed"
+                        let frame = snapshot([], [.init(active: !done, notify: done, notice: notice)])
+                        consume(frame, expected: done && results ? notice : nil, kind: kind)
+                    }
+                case "not_granted":
+                    consume(snapshot(), expected: nil, kind: kind)
+                default: XCTFail("Unknown observation")
+                }
+            }
+            XCTAssertNil(lifecycles.next())
+            return emitted
+        }
+        for enabled in [true, false] {
+            let baseline = replay(data.control, results: enabled)
+            XCTAssertEqual(baseline, replay(data.shadow, results: enabled))
+            XCTAssertEqual(baseline.filter { $0 == "completed" }.count, enabled ? 16 : 0)
+            XCTAssertEqual(baseline.filter { $0 != "completed" }, ["question", "permission", "permission"])
+        }
+    }
+}
+#endif

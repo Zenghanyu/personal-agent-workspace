@@ -2,6 +2,10 @@
 
 面向个人电脑与多台 VPS 的移动工作空间。用户从 iPhone 向长期在线的 Personal Agent 表达意图，由它发现设备与工作会话、协作执行任务，并交付结果。
 
+## 课程实验
+
+[Workspace 的提醒策略联调](experiments/workspace_shadow/README.md)包含可复现的配对实验、iOS 通知回放和逐场景数据。该实验仅在独立测试进程运行。
+
 ## 产品目标
 
 - 一个主设备和多个副设备，指定长期在线的副设备承载 Personal Agent。

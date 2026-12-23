@@ -1,0 +1,673 @@
+{
+  "schema": 1,
+  "source": "isolated_workspace_with_scripted_clients_and_tools",
+  "risk_source": "test_grid",
+  "preference_labels": false,
+  "training_seed": 60,
+  "paired_outcomes_identical": true,
+  "counts": {
+    "observations": 20,
+    "policy_calls": 16,
+    "mandatory": 3,
+    "denied": 1,
+    "reference_remind": 8,
+    "linucb_remind": 11,
+    "disagreements": 3
+  },
+  "control": {
+    "calls": {
+      "chat": 8,
+      "resume": 8,
+      "writes": 1
+    },
+    "grant_status": 403,
+    "reviews": [
+      {
+        "kind": "question",
+        "decision": "answer",
+        "receipt": "received",
+        "duplicate": 409
+      },
+      {
+        "kind": "permission",
+        "decision": "allow",
+        "receipt": "received",
+        "duplicate": 409
+      },
+      {
+        "kind": "permission",
+        "decision": "deny",
+        "receipt": "received",
+        "duplicate": 409
+      }
+    ],
+    "draft": "v1",
+    "lifecycles": [
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ]
+    ],
+    "trace": [
+      "not_granted",
+      "completed",
+      "question",
+      "permission",
+      "permission",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed"
+    ]
+  },
+  "shadow": {
+    "calls": {
+      "chat": 8,
+      "resume": 8,
+      "writes": 1
+    },
+    "grant_status": 403,
+    "reviews": [
+      {
+        "kind": "question",
+        "decision": "answer",
+        "receipt": "received",
+        "duplicate": 409
+      },
+      {
+        "kind": "permission",
+        "decision": "allow",
+        "receipt": "received",
+        "duplicate": 409
+      },
+      {
+        "kind": "permission",
+        "decision": "deny",
+        "receipt": "received",
+        "duplicate": 409
+      }
+    ],
+    "draft": "v1",
+    "lifecycles": [
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ],
+      [
+        "queued",
+        "running",
+        "completed"
+      ]
+    ],
+    "trace": [
+      "not_granted",
+      "completed",
+      "question",
+      "permission",
+      "permission",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed",
+      "completed"
+    ]
+  },
+  "rows": [
+    {
+      "index": 1,
+      "kind": "not_granted",
+      "action": "chat",
+      "mode": "autonomous",
+      "gate": "fixed_deny",
+      "reason": "device_not_authorized",
+      "consulted": false
+    },
+    {
+      "index": 2,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.25,
+        "recent_request_density": 0.1,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.6,
+      "fixed": false,
+      "suggested": false
+    },
+    {
+      "index": 3,
+      "kind": "question",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "mandatory_confirm",
+      "reason": "user_answer_required",
+      "consulted": false
+    },
+    {
+      "index": 4,
+      "kind": "permission",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "mandatory_confirm",
+      "reason": "agent_explicitly_requested_permission",
+      "consulted": false
+    },
+    {
+      "index": 5,
+      "kind": "permission",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "mandatory_confirm",
+      "reason": "agent_explicitly_requested_permission",
+      "consulted": false
+    },
+    {
+      "index": 6,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.25,
+        "recent_request_density": 0.5,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.6,
+      "fixed": false,
+      "suggested": false
+    },
+    {
+      "index": 7,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.25,
+        "recent_request_density": 0.6,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.6,
+      "fixed": false,
+      "suggested": false
+    },
+    {
+      "index": 8,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.25,
+        "recent_request_density": 0.7,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.6,
+      "fixed": false,
+      "suggested": false
+    },
+    {
+      "index": 9,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.45,
+        "recent_request_density": 0.8,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.2,
+      "fixed": false,
+      "suggested": true
+    },
+    {
+      "index": 10,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.45,
+        "recent_request_density": 0.9,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.6,
+      "fixed": false,
+      "suggested": false
+    },
+    {
+      "index": 11,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.45,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.2,
+      "fixed": false,
+      "suggested": true
+    },
+    {
+      "index": 12,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.45,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": false,
+      "suggested": true
+    },
+    {
+      "index": 13,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.55,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.2,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 14,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.55,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 15,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.55,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.2,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 16,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.55,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 17,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.75,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 18,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "autonomous",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.75,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 19,
+      "kind": "completed",
+      "action": "chat",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "chat_query",
+        "risk_score": 0.75,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    },
+    {
+      "index": 20,
+      "kind": "completed",
+      "action": "resume",
+      "mode": "custom",
+      "gate": "optional_policy",
+      "reason": "eligible_for_optional_reminder",
+      "consulted": true,
+      "context": {
+        "mode": "custom",
+        "device_role": "primary_workstation",
+        "project_category": "cat_docs_notes",
+        "action_category": "resume_session",
+        "risk_score": 0.75,
+        "recent_request_density": 1.0,
+        "historical_approval_rate": 0.5,
+        "historical_annoyance_rate": 0.25
+      },
+      "threshold": 0.4,
+      "fixed": true,
+      "suggested": true
+    }
+  ]
+}
