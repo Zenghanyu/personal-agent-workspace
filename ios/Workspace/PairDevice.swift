@@ -11,6 +11,8 @@ struct PairDevice: View {
     @State private var failure: String?
 
     var body: some View {
+        let preview = try? Invitation.parse(text)
+        let conflict = preview.flatMap { fleet.pairingIssue($0.address) }
         NavigationStack {
             Form {
                 Section {
@@ -36,12 +38,21 @@ struct PairDevice: View {
                 } footer: {
                     Text("每个配对码只能使用一次，5 分钟内有效。连接前请核对名称、指纹与权限。不要转发配对码。")
                 }
-                if let invite = try? Invitation.parse(text) {
+                if let invite = preview {
                     Section("核对设备") {
                         LabeledContent("名称", value: invite.name)
                         LabeledContent("地址", value: invite.endpoint.replacingOccurrences(of: "https://", with: ""))
                         Text("指纹  \(invite.address.displayedFingerprint)")
                             .font(.footnote.monospaced()).foregroundStyle(.secondary)
+                        if let conflict {
+                            Label(conflict.localizedDescription, systemImage: "exclamationmark.shield")
+                                .font(.callout).foregroundStyle(.orange)
+                                .accessibilityIdentifier("existingPairing")
+                            ForEach(fleet.devices.filter { $0.address.endpoint == invite.endpoint }) { saved in
+                                LabeledContent(saved.name, value: saved.address.displayedFingerprint)
+                                    .font(.footnote.monospaced())
+                            }
+                        }
                     }
                     Section("这台 iPhone 将获得的权限") {
                         if let grants = invite.grants {
@@ -74,7 +85,7 @@ struct PairDevice: View {
                 } label: {
                     if busy { ProgressView().frame(maxWidth: .infinity) }
                     else { Text("确认配对").fontWeight(.semibold).frame(maxWidth: .infinity) }
-                }.disabled(text.isEmpty)
+                }.disabled(text.isEmpty || conflict != nil)
             }
             .navigationTitle("添加设备").navigationBarTitleDisplayMode(.inline)
             .disabled(busy)

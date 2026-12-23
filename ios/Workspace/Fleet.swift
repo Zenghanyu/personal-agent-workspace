@@ -45,6 +45,7 @@ final class Fleet: ObservableObject {
     @Published private(set) var reviewItems: [String: [AgentReview]] = [:]
     private var reviewGeneration: [String: Int] = [:]
     @Published private(set) var catalogs: [String: SessionCatalog] = [:]
+    @Published private(set) var sessionMarks = SessionMarks()
     @Published private(set) var history: [String: [WorkItem]] = [:]
     @Published private(set) var jobUpdates: [RequestRoute: JobUpdate] = [:]
     @Published var conversation = Conversation() {
@@ -73,6 +74,11 @@ final class Fleet: ObservableObject {
         if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode([Device].self, from: data) {
             devices = Device.labeled(saved)
+        }
+        if let data = defaults.data(forKey: SessionMarks.key),
+           let marks = try? JSONDecoder().decode(SessionMarks.self, from: data) {
+            sessionMarks = marks
+            editMarks { $0.retain(devices) }
         }
         if let data = defaults.data(forKey: Self.hostKey) {
             preferredHost = try? JSONDecoder().decode(HostBinding.self, from: data)
@@ -137,8 +143,33 @@ final class Fleet: ObservableObject {
 
     private func save(_ value: [Device]) {
         devices = Device.labeled(value)
+        editMarks { $0.retain(devices) }
         defaults.set(try? JSONEncoder().encode(devices), forKey: Self.key)
         rememberFirstHost()
+    }
+
+    private func editMarks(_ update: (inout SessionMarks) -> Void) {
+        var next = sessionMarks
+        update(&next)
+        guard next != sessionMarks else { return }
+        sessionMarks = next
+        if next.isEmpty { defaults.removeObject(forKey: SessionMarks.key) }
+        else { defaults.set(try? JSONEncoder().encode(next), forKey: SessionMarks.key) }
+    }
+
+    func canMark(_ source: LocatedSession) -> Bool {
+        guard let status = online[source.device.id], status.grants.contains("sessions"),
+              status.projects.contains(source.session.project),
+              devices.contains(where: { $0.samePairing(as: source.device) && $0.grants.contains("sessions") })
+        else { return false }
+        return catalogs[source.device.id]?.sessions.contains {
+            $0.ref == source.id && $0.project == source.session.project && $0.tool == source.session.tool
+        } == true
+    }
+
+    func updateMark(_ source: LocatedSession, _ update: (inout SessionMark) -> Void) {
+        guard canMark(source) else { return }
+        editMarks { update(&$0[source]) }
     }
 
     private func closeInaccessibleConversation(on device: Device, grants: [String]) {
@@ -186,10 +217,23 @@ final class Fleet: ObservableObject {
         save(updated)
     }
 
+    func pairingIssue(_ address: NodeAddress) -> NodeError? {
+        if devices.contains(where: { $0.address == address }) { return .duplicate }
+        if devices.contains(where: { $0.address.endpoint == address.endpoint }) { return .endpointConflict }
+        return nil
+    }
+
+    func conflictingDevices(for device: Device) -> [Device] {
+        devices.filter {
+            $0.address.endpoint == device.address.endpoint && $0.address.pin != device.address.pin
+        }
+    }
+
     func pair(_ invite: Invitation) async throws {
-        guard !devices.contains(where: { $0.address == invite.address }) else { throw NodeError.duplicate }
+        if let error = pairingIssue(invite.address) { throw error }
         let (device, token, status) = try await Node.enroll(invite, name: UIDevice.current.model)
         do {
+            if let error = pairingIssue(device.address) { throw error }
             guard !devices.contains(where: { $0.id == device.id }) else { throw NodeError.duplicate }
             try device.credential.save(token)
         } catch {
@@ -266,6 +310,11 @@ final class Fleet: ObservableObject {
         }
         appliedStatus[device.client] = order
         let previous = devices[index]
+        if let catalog = catalogs[device.id],
+           catalog.sessions.contains(where: { !status.projects.contains($0.project) }) {
+            catalogs.removeValue(forKey: device.id)
+        }
+        editMarks { $0.restrict(device, to: status.grants.contains("sessions") ? status.projects : []) }
         online[device.id] = status
         closeInaccessibleConversation(on: device, grants: status.grants)
         consecutiveErrors[device.client] = 0
@@ -363,6 +412,7 @@ final class Fleet: ObservableObject {
         errors[device.id] = error.localizedDescription
         nextFileCheck[device.client] = nil
         if case NodeError.unauthorized = error {
+            editMarks { $0.restrict(device, to: []) }
             closeInaccessibleConversation(on: device, grants: [])
             catalogs.removeValue(forKey: device.id)
             history.removeValue(forKey: device.id)
@@ -550,6 +600,13 @@ struct DeviceReconnect: View {
 
     var body: some View {
         if let error = fleet.errors[device.id] {
+            let conflicts = fleet.conflictingDevices(for: device)
+            if !conflicts.isEmpty {
+                let names = conflicts.map { $0.name + (fleet.online[$0.id] == nil ? "" : "（在线）") }
+                Label("同一地址还有其他配对，证书不同。请核对「\(names.joined(separator: "、"))」和本机的指纹。", systemImage: "exclamationmark.shield")
+                    .foregroundStyle(.orange).font(.callout)
+                    .accessibilityIdentifier("addressConflict")
+            }
             Text(error).font(.callout).foregroundStyle(.secondary)
             Button {
                 guard !checking else { return }
@@ -646,7 +703,8 @@ struct DevicesPage: View {
 
     func subtitle(_ device: Device) -> String {
         let state = fleet.online[device.id] != nil ? "在线" : (fleet.errors[device.id] == nil ? "正在连接" : "离线")
-        return [state, device.platform == "Darwin" ? "macOS" : device.platform, device.group]
+        let conflict = fleet.online[device.id] == nil && !fleet.conflictingDevices(for: device).isEmpty
+        return [state, conflict ? "同地址需核对" : "", device.platform == "Darwin" ? "macOS" : device.platform, device.group]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }

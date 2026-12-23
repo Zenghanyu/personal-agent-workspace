@@ -296,6 +296,8 @@ struct AssistantPage: View {
             VStack(alignment: .leading, spacing: 12) {
                 Label(session.session.tool, systemImage: "terminal.fill").foregroundStyle(.indigo)
                 Text(session.session.project).font(.largeTitle.bold())
+                let note = fleet.sessionMarks[session].note
+                if !note.isEmpty { Label(note, systemImage: "note.text").font(.subheadline) }
                 Text("\(session.device.name) · \(session.session.label) · \(session.id.prefix(6))")
                     .foregroundStyle(.secondary)
                 Text("下一条消息会发送到这个会话。").font(.callout).foregroundStyle(.secondary)

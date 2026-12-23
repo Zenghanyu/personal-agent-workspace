@@ -17,7 +17,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.personalagent.workspace
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "38"
+        CURRENT_PROJECT_VERSION: "39"
         WORKSPACE_PUSH: "off"
         PAW_ENTITLEMENTS_development: WorkspacePush.entitlements
         PAW_ENTITLEMENTS_production: WorkspacePush.entitlements

@@ -4,7 +4,7 @@ import Security
 
 enum NodeError: LocalizedError {
     case invite, duplicate, identity, expired, unauthorized, forbidden, offline, reply, integrity
-    case grantsChanged, cannotConnect, timedOut
+    case grantsChanged, cannotConnect, timedOut, endpointConflict
     case response(Int, String)
 
     static func connection(_ code: URLError.Code) -> NodeError {
@@ -20,8 +20,9 @@ enum NodeError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invite: "配对信息不完整。请扫描设备生成的二维码，或粘贴完整的配对信息。"
-        case .duplicate: "此设备已配对。如需更换授权，请先解除原来的配对。"
-        case .identity: "设备证书或身份不匹配，已停止连接。请在设备上核实后重新配对。"
+        case .duplicate: "此设备已配对。需要修改权限时，可在电脑端调整现有配对。"
+        case .endpointConflict: "此地址已有另一份配对，证书不同。请先保留原配对，在电脑端打开原节点目录并核对指纹。"
+        case .identity: "设备证书或身份不匹配，已停止连接。请保留配对，核对电脑端的节点目录和证书指纹。"
         case .expired: "配对码已过期或已使用。请在设备上生成新码。"
         case .unauthorized: "授权已撤销，请重新配对。"
         case .forbidden: "此次配对没有授予该权限。"

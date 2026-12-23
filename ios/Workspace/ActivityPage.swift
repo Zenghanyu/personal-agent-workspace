@@ -112,6 +112,9 @@ struct SessionList: View {
     let select: (LocatedSession) -> Void
     @State private var search = ""
     @State private var reading: LocatedSession?
+    @State private var editing: LocatedSession?
+    @State private var note = ""
+    @State private var showNote = false
 
     private var scopedDevice: Device? {
         guard let scope else { return nil }
@@ -128,11 +131,8 @@ struct SessionList: View {
 
     private var sessions: [LocatedSession] {
         guard available else { return [] }
-        return fleet.sessions.filter { work in
-            if let scope, !scope.includes(work) { return false }
-            let names = work.device.searchNames + [work.session.tool, work.session.project]
-            return search.isEmpty || names.joined(separator: " ").localizedCaseInsensitiveContains(search)
-        }
+        let rows = fleet.sessions.filter { scope?.includes($0) ?? true }
+        return fleet.sessionMarks.rows(rows, matching: search)
     }
 
     private func choose(_ work: LocatedSession) {
@@ -200,8 +200,27 @@ struct SessionList: View {
                 ContentUnavailableView.search(text: search)
             }
         }
-        .searchable(text: $search, prompt: scope == nil ? "项目、工具或设备" : "在此项目中搜索")
-        .onChange(of: fleet.request) { if fleet.request != nil { reading = nil } }
+        .searchable(text: $search, prompt: scope == nil ? "项目、工具、设备或备注" : "在此项目中搜索")
+        .onChange(of: fleet.request) {
+            if fleet.request != nil { reading = nil; clearNote() }
+        }
+        .onChange(of: editing.map { fleet.canMark($0) && available }) {
+            if let editing, !available || !fleet.canMark(editing) { clearNote() }
+        }
+        .alert("会话备注", isPresented: $showNote, presenting: editing) { work in
+            TextField("最多 24 个字", text: $note)
+                .accessibilityIdentifier("sessionNoteField")
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            Button("取消", role: .cancel) { clearNote() }
+            Button("保存") {
+                if let clean = SessionMark.clean(note) {
+                    fleet.updateMark(work) { $0.note = clean }
+                }
+                clearNote()
+            }.disabled(SessionMark.clean(note) == nil)
+        } message: { work in
+            Text("\(work.device.name) · \(work.session.project) · \(work.session.tool) · \(work.id.prefix(6))\n仅保存在这部 iPhone。留空可删除备注。")
+        }
         .sheet(item: $reading) { source in
             SessionRepliesPage(source: source) { ready in
                 reading = nil
@@ -214,16 +233,31 @@ struct SessionList: View {
         }
     }
 
+    private func clearNote() {
+        showNote = false
+        editing = nil
+        note = ""
+    }
+
     private func sessionRow(_ work: LocatedSession, connected: Bool) -> some View {
         let item = work.session
         let canOpen = work.canResume && connected
+        let mark = fleet.sessionMarks[work]
         let summary = VStack(alignment: .leading, spacing: 7) {
             HStack {
+                if mark.pinned {
+                    Image(systemName: "pin.fill").font(.caption).foregroundStyle(.indigo)
+                        .accessibilityLabel("已置顶")
+                }
                 Text(item.project).font(.headline).foregroundStyle(.primary)
                 Spacer()
                 Text(connected ? work.statusLabel : "设备离线")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(canOpen ? Color.indigo : .secondary)
+            }
+            if !mark.note.isEmpty {
+                Text(mark.note).font(.subheadline.weight(.medium)).foregroundStyle(.indigo)
+                    .lineLimit(2).accessibilityIdentifier("sessionNote-" + work.rowKey)
             }
             Text("\(item.tool) · \(work.device.name)").font(.subheadline).foregroundStyle(.secondary)
             HStack {
@@ -231,7 +265,7 @@ struct SessionList: View {
                 Text("· \(item.ref.prefix(6))").monospaced()
             }.font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical, 4).contentShape(Rectangle())
-        return HStack(spacing: 12) {
+        return HStack(spacing: 4) {
             if canOpen {
                 Button { choose(work) } label: { summary }
                     .buttonStyle(.plain)
@@ -248,6 +282,25 @@ struct SessionList: View {
                 .accessibilityLabel("查看 \(item.project) 的 \(item.tool) 最近回复")
                 .accessibilityIdentifier("recentReplies-" + work.id)
             }
+            Menu {
+                Button(mark.pinned ? "取消置顶" : "置顶会话",
+                       systemImage: mark.pinned ? "pin.slash" : "pin") {
+                    fleet.updateMark(work) { $0.pinned = !mark.pinned }
+                }
+                Button(mark.note.isEmpty ? "添加备注" : "编辑备注", systemImage: "pencil") {
+                    guard fleet.canMark(work) else { return }
+                    editing = work
+                    note = fleet.sessionMarks[work].note
+                    showNote = true
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!connected)
+            .accessibilityLabel("管理 \(item.project) 会话 \(item.ref.prefix(6))")
+            .accessibilityValue(mark.pinned ? "已置顶" : "未置顶")
+            .accessibilityIdentifier("sessionMark-" + work.rowKey)
         }
     }
 }

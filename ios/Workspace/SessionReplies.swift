@@ -79,6 +79,8 @@ struct SessionRepliesPage: View {
                         LabeledContent("项目", value: current.session.project)
                         LabeledContent("工具", value: current.session.tool)
                         LabeledContent("会话", value: String(current.id.prefix(6)))
+                        let note = fleet.sessionMarks[current].note
+                        if !note.isEmpty { LabeledContent("本机备注", value: note) }
                         LabeledContent("状态", value: current.session.label)
                         let steps = fleet.recentSteps(for: current)
                         if !steps.isEmpty {

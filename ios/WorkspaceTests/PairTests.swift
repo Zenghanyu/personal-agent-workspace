@@ -4,6 +4,38 @@ import XCTest
 final class PairTests: XCTestCase {
     private let pin = String(repeating: "a", count: 64)
 
+    @MainActor func testSameEndpointNeverUsesInviteOrReplacesOriginalPairing() async throws {
+        let name = "PairTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let address = NodeAddress(endpoint: "https://127.0.0.1:17443", pin: pin)
+        let original = Device(id: "mac", name: "Studio", role: "primary", platform: "Darwin",
+                              client: "first", address: address, grants: ["terminal", "sessions"])
+        let other = Device(id: "new", name: "Studio", role: "primary", platform: "Darwin",
+                           client: "other", address: .init(endpoint: address.endpoint,
+                           pin: String(repeating: "b", count: 64)), grants: ["files"])
+        let key = "workspace.pairedDevices.v1"
+        let saved = try JSONEncoder().encode([original])
+        defaults.set(saved, forKey: key)
+        let fleet = Fleet(defaults: defaults)
+        guard case .duplicate? = fleet.pairingIssue(address) else { return XCTFail() }
+        XCTAssertNil(fleet.pairingIssue(.init(endpoint: "https://127.0.0.1:17444", pin: other.address.pin)))
+        let data: [String: Any] = ["version": 1, "endpoint": address.endpoint, "name": "Studio",
+                                   "code": String(repeating: "x", count: 43), "pin": other.address.pin]
+        let invite = try Invitation.parse(String(decoding: JSONSerialization.data(withJSONObject: data), as: UTF8.self))
+        do {
+            try await fleet.pair(invite)
+            XCTFail("Should fail before connecting")
+        } catch NodeError.endpointConflict {}
+        XCTAssertEqual(defaults.data(forKey: key), saved)
+        defaults.set(try JSONEncoder().encode([original, other]), forKey: key)
+        let legacy = Fleet(defaults: defaults)
+        XCTAssertEqual(legacy.conflictingDevices(for: original).map(\.client), ["other"])
+        XCTAssertEqual(legacy.conflictingDevices(for: other).map(\.client), ["first"])
+        guard case .duplicate? = legacy.pairingIssue(other.address) else { return XCTFail() }
+        XCTAssertEqual(legacy.devices.count, 2)
+    }
+
     func testAddressValidation() throws {
         for host in ["127.0.0.1", "100.64.0.1", "100.127.255.254"] {
             _ = try NodeAddress(endpoint: "https://\(host):17443", pin: pin).checkedURL()

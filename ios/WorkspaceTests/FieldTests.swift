@@ -47,6 +47,36 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    // Read-only check for a restored Mac while a second pairing with the same
+    // endpoint may be present. No terminal, plan, approval, or file submission.
+    func testRestoredComputerAndHost() async throws {
+        _ = try ticket("Recovery")
+        let fleet = Fleet()
+        let saved = fleet.devices
+        let required: Set<String> = ["sessions", "resume", "review", "terminal", "files", "upload", "screen"]
+        let candidates = saved.filter { $0.role == "primary" && required.isSubset(of: $0.grants) }
+        guard candidates.count == 1, let primary = candidates.first,
+              let host = fleet.host, host.role == "host", host.grants.contains("chat"),
+              saved.allSatisfy({ (try? $0.address.checkedURL().host?.hasPrefix("100.")) == true })
+        else { throw NodeError.identity }
+        for device in saved {
+            let key = try device.credential.read()
+            XCTAssertFalse(key.isEmpty)
+        }
+        let mac = try await Node(primary).status()
+        let server = try await Node(host).status()
+        guard mac.id == primary.id, mac.role == primary.role, mac.version == 1,
+              server.id == host.id, server.role == host.role, server.version == 1,
+              Set(mac.grants) == Set(primary.grants), Set(server.grants) == Set(host.grants)
+        else { throw NodeError.identity }
+        let sessions: SessionCatalog = try await Node(primary).get("sessions")
+        XCTAssertTrue(sessions.sessions.allSatisfy { mac.projects.contains($0.project) })
+        print("Verified original primary and host. Saved keys \(saved.count), endpoint conflicts \(fleet.conflictingDevices(for: primary).count)")
+        print("Project count \(mac.projects.count), session count \(sessions.sessions.count), Mac Bark \(mac.bark?.active == true), host Bark \(server.bark?.active == true)")
+        print("Coordination \(mac.planTargets?.contains(host.cacheMarker) == true), cache \(mac.cacheTargets?.contains(host.cacheMarker) == true)")
+        XCTAssertTrue(Fleet().devices == saved)
+    }
+
     private func verifiedHost() async throws -> (Device, Node) {
         let host = try await existing("host", ["chat"])
         let board = try Node(host)

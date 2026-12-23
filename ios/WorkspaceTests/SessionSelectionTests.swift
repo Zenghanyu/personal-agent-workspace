@@ -105,6 +105,65 @@ final class SessionSelectionTests: XCTestCase {
     private var mac: Device { device("Mac", "m") }
     private var mini: Device { device("Mac Mini", "n") }
     private var vps: Device { device("VPS-2", "v", writing: false) }
+
+    func testSessionMarksNeverConfuseDevicesToolsOrProjects() throws {
+        let twin = device("Mac", "m2")
+        let one = item(mac, "Workspace", "a")
+        let two = item(twin, "Workspace", "a")
+        let other = item(mac, "Workspace", "b")
+        let sample = [two, other, one]
+        var marks = SessionMarks()
+        marks[one] = SessionMark(pinned: true, note: "构建记录")
+        XCTAssertEqual(marks.rows(sample, matching: "").map(\.device.id), ["m", "m2", "m"])
+        XCTAssertEqual(marks.rows(sample, matching: "构建").map(\.device.client), [one.device.client])
+        XCTAssertEqual(marks.rows(sample, matching: "BBBBBB").map(\.id), [other.id])
+        XCTAssertEqual(marks[item(mac, "Workspace", "a", state: "busy", updated: 222)], marks[one])
+        for changed in [two, other, item(mac, "Workspace", "a", tool: "Codex CLI"),
+                        item(mac, "Other", "a")] {
+            XCTAssertEqual(marks[changed], SessionMark())
+        }
+        let data = try JSONEncoder().encode(marks)
+        let saved = String(decoding: data, as: UTF8.self)
+        for value in [mac.address.endpoint, mac.address.pin, mac.client, one.id, one.session.project] {
+            XCTAssertFalse(saved.contains(value))
+        }
+        let routing = try JSONEncoder().encode(Routing(prompt: "继续", sessions: sample.map(\.session)))
+        XCTAssertFalse(String(decoding: routing, as: UTF8.self).contains("构建记录"))
+        XCTAssertEqual(try JSONDecoder().decode(SessionMarks.self, from: data), marks)
+        marks[one] = SessionMark()
+        XCTAssertTrue(marks.isEmpty)
+    }
+
+    @MainActor func testSessionMarksRequireAccessAndArePrunedOnRevocation() throws {
+        let suite = "SessionMarkTest." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let one = item(mac, "Workspace", "a"), other = item(mac, "Other", "a")
+        let second = item(vps, "Workspace", "a")
+        var marks = SessionMarks()
+        for work in [one, other, second] { marks[work].pinned = true }
+        marks.restrict(mac, to: ["Workspace"])
+        XCTAssertTrue(marks[one].pinned)
+        XCTAssertTrue(marks[second].pinned)
+        XCTAssertFalse(marks[other].pinned)
+        defaults.set(try JSONEncoder().encode(marks), forKey: SessionMarks.key)
+        defaults.set(try JSONEncoder().encode([mac]), forKey: "workspace.pairedDevices.v1")
+        let before = Fleet(defaults: defaults)
+        XCTAssertTrue(before.sessionMarks[one].pinned)
+        XCTAssertFalse(before.sessionMarks[second].pinned)
+        before.updateMark(one) { $0.note = "offline" }
+        XCTAssertEqual(before.sessionMarks[one].note, "")
+        var revoked = mac
+        revoked.grants = ["files"]
+        defaults.set(try JSONEncoder().encode([revoked]), forKey: "workspace.pairedDevices.v1")
+        XCTAssertTrue(Fleet(defaults: defaults).sessionMarks.isEmpty)
+        XCTAssertNil(defaults.data(forKey: SessionMarks.key))
+        XCTAssertEqual(SessionMark.clean("  项目 A  "), "项目 A")
+        XCTAssertEqual(SessionMark.clean("  "), "")
+        for raw in ["a\nb", "a\u{202E}b", String(repeating: "字", count: 25)] {
+            XCTAssertNil(SessionMark.clean(raw))
+        }
+    }
     private var rows: [LocatedSession] {
         [item(mac, "web", "a"), item(mac, "web-api", "b"), item(mini, "web-api", "c"),
          item(mini, "天气", "d"), item(vps, "财务", "e")]

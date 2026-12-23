@@ -100,6 +100,26 @@ final class CoordinationUITests: XCTestCase {
         app.tabBars.firstMatch.buttons["动态"].tap()
         tap("会话")
         wait("recentSessionStep", "发起工具调用", timeout: 12)
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "sessionMark-")).firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 8))
+        options.tap()
+        tap("置顶会话")
+        options.tap()
+        tap("添加备注")
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Build 39")
+        tap("保存")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Build 39")).firstMatch
+            .waitForExistence(timeout: 6))
+        app.terminate()
+        app.launch()
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        tap("会话")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Build 39")).firstMatch
+            .waitForExistence(timeout: 12))
+        options.tap()
+        tap("取消置顶")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "openSession-")).firstMatch.exists)
         tap("recentSessionStep")
         wait("sessionStep0", "收到新消息", timeout: 6)
@@ -109,6 +129,7 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertTrue(read.waitForExistence(timeout: 5))
         read.tap()
         wait("sessionReply0", "Earlier answer", timeout: 8)
+        XCTAssertTrue(app.staticTexts["Build 39"].exists)
         wait("recentSessionStep", "收到工具返回", timeout: 20)
         XCTAssertTrue(item("earlierSessionReplies").waitForExistence(timeout: 5))
         XCTAssertFalse(item("continueOriginalSession").exists)
@@ -121,8 +142,10 @@ final class CoordinationUITests: XCTestCase {
         XCTAssertFalse(item("recentSessionStep").exists)
         XCTAssertFalse(item("sessionReply0").exists)
         XCTAssertFalse(app.staticTexts["Demo"].exists)
+        XCTAssertFalse(app.staticTexts["Build 39"].exists)
         tap("关闭")
         XCTAssertFalse(item("recentSessionStep").exists)
+        XCTAssertFalse(options.exists)
     }
 
     func testReadOnlyReplyHasNoHandoff() throws {
