@@ -98,18 +98,50 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.queue.items(snapshot, history=True), [])
         self.assertEqual(self.queue.poll(fresh).action, "deny")
 
-    def test_withdrawal_does_not_cancel_unrelated_reviews(self):
-        all_grants = {"review", "resume", "sessions"}
-        self.store.set_grants(self.owner, all_grants)
+    def running_job(self, action="resume"):
         seed = {
             "id": str(uuid.uuid4()), "thread": str(uuid.uuid4()), "prompt": "sample",
             "mode": "assisted", "project": "mobile",
         }
         jobs = self.app.state.engine.jobs
-        jobs.insert(self.owner, seed, {"action": "resume", "approval": True}, None)
+        ref = uuid.uuid4().hex
+        jobs.insert(self.owner, seed, {"action": action, "ref": ref, "approval": True}, None)
         jobs.move(self.owner, seed["id"], ("waiting",), "running")
+        return seed["id"], ref
+
+    def test_resumed_review_stays_bound_to_the_exact_running_session(self):
+        self.store.set_grants(self.owner, {"review", "resume", "sessions"})
+        job, ref = self.running_job()
+        other, other_ref = self.running_job()
+        chat, chat_ref = self.running_job("chat")
+
+        def create(task, session):
+            return self.queue.create(self.owner, "mobile", "OMP", self.operation, job=task, ref=session)
+
+        for task, session in [(job, other_ref), (other, ref), (job, None), (chat, chat_ref)]:
+            with self.subTest(task=task, session=session), self.assertRaises(PermissionError):
+                create(task, session)
+        sent = create(job, ref)
+        pending = create(job, ref)
+        independent = create(other, other_ref)
+        self.post(sent, "allow").raise_for_status()
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET ref=? WHERE owner=? AND id=?", (uuid.uuid4().hex, self.owner, job))
+        visible = self.client.get("/api/reviews", headers=self.headers).json()
+        self.assertEqual([item["id"] for item in visible], [independent])
+        self.assertEqual(self.post(pending, "allow").status_code, 409)
+        self.assertEqual(self.queue.poll(sent).action, "deny")
+        self.queue.cleanup()
+        self.assertEqual(self.queue.poll(pending).action, "deny")
+        self.post(independent, "allow").raise_for_status()
+        self.assertEqual(self.queue.poll(independent).action, "allow")
+
+    def test_withdrawal_does_not_cancel_unrelated_reviews(self):
+        all_grants = {"review", "resume", "sessions"}
+        self.store.set_grants(self.owner, all_grants)
+        job, ref = self.running_job()
         desktop = self.queue.create(self.owner, "mobile", "Codex CLI", self.operation)
-        resumed = self.queue.create(self.owner, "mobile", "OMP", self.operation, job=seed["id"])
+        resumed = self.queue.create(self.owner, "mobile", "OMP", self.operation, job=job, ref=ref)
         self.store.set_grants(self.owner, all_grants | {"files"})
         self.assertEqual(len(self.client.get("/api/reviews", headers=self.headers).json()), 2)
         self.post(resumed, "allow").raise_for_status()

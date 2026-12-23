@@ -291,13 +291,13 @@ class PushRelay:
             rows = db.execute(
                 """WITH pending AS (
                        SELECT owner,id,'review' AS category,kind='question' AS question,created,expires,
-                              grant_name,project,job,NULL AS plan,NULL AS phase FROM reviews
+                              grant_name,project,job,NULL AS plan,NULL AS phase,ref FROM reviews
                        WHERE state='pending' AND expires>? AND heartbeat>=?
                        UNION ALL
-                       SELECT owner,id,'job',0,created,created+300,action,project,NULL,NULL,NULL
+                       SELECT owner,id,'job',0,created,created+300,action,project,NULL,NULL,NULL,NULL
                            FROM jobs WHERE state='waiting' AND created>?
                        UNION ALL
-                       SELECT j.owner,j.id,'result',0,j.updated,j.updated+300,j.action,j.project,NULL,NULL,NULL
+                       SELECT j.owner,j.id,'result',0,j.updated,j.updated+300,j.action,j.project,NULL,NULL,NULL,NULL
                            FROM bark_results r JOIN jobs j ON j.owner=r.owner
                            LEFT JOIN job_outputs o ON o.owner=j.owner AND o.item=j.id
                            WHERE j.updated>=r.since AND j.updated>?
@@ -305,7 +305,7 @@ class PushRelay:
                              AND (r.mode='all' OR (r.mode='important' AND
                                  (j.state!='completed' OR o.state IN ('ready','partial','unavailable'))))
                        UNION ALL
-                       SELECT b.owner,e.id,'plan',0,e.created,e.created+300,'chat',NULL,NULL,e.plan,e.kind
+                       SELECT b.owner,e.id,'plan',0,e.created,e.created+300,'chat',NULL,NULL,e.plan,e.kind,NULL
                            FROM plan_notices e JOIN plans b ON b.id=e.plan
                            JOIN bark_plans r ON r.owner=b.owner
                            WHERE e.created>=r.since AND e.created>?
@@ -336,9 +336,7 @@ class PushRelay:
                 if bark and now - row["created"] < (8 if row["category"] in {"result", "plan"} else 4):
                     continue
                 if row["category"] == "review":
-                    if not self.reviews.authorized(
-                        db, row["owner"], row["grant_name"], row["project"], row["job"]
-                    ):
+                    if not self.reviews.authorized_row(db, row):
                         continue
                 elif row["grant_name"] not in capabilities(self.settings).intersection(
                     json.loads(row["grants"])

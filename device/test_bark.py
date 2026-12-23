@@ -87,6 +87,35 @@ class BarkTests(unittest.TestCase):
             )
         return self.queue.create(self.owner, "private project", "Codex CLI", prompt, timeout=90)
 
+    def test_only_matching_resume_session_can_trigger_a_review_alert(self):
+        self.settings.resume = True
+        self.store.set_grants(self.owner, ["sessions", "resume", "review"])
+        self.bind()
+        jobs = self.app.state.engine.jobs
+        prompt = Prompt(kind="permission", title="local request", detail="private operation")
+
+        def request():
+            job, ref = str(uuid.uuid4()), uuid.uuid4().hex
+            body = {
+                "id": job, "thread": str(uuid.uuid4()), "prompt": "local text",
+                "mode": "assisted", "project": "private project",
+            }
+            jobs.insert(self.owner, body, {"action": "resume", "approval": True, "ref": ref}, None)
+            jobs.move(self.owner, job, ("waiting",), "running")
+            return job, self.queue.create(
+                self.owner, "private project", "OMP", prompt, job=job, ref=ref
+            )
+
+        stale, _ = request()
+        with self.store.db() as db:
+            db.execute("UPDATE jobs SET ref=? WHERE id=?", (uuid.uuid4().hex, stale))
+        _, valid = request()
+        with patch("device.push.time.time", return_value=time.time() + 6):
+            alert = self.relay.next_alert()
+            self.assertEqual(alert.item, valid)
+            self.assertEqual(alert.route, f"workspace.{self.owner}.review.{valid}")
+            self.assertIsNone(self.relay.next_alert())
+
     def preference(self, mode, auth=None):
         return self.api.post(self.base + "/results", json={"mode": mode}, headers=auth or self.auth)
 

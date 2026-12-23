@@ -191,23 +191,31 @@ class Reviews:
         ).fetchone()
         return capabilities(self.settings).intersection(json.loads(row[0])) if row else set()
 
-    def authorized(self, db, owner, grant, project, job):
+    def authorized(self, db, owner, grant, project, job, ref):
         grants = self._grants(db, owner)
         if grant not in grants or (grant == "resume" and "sessions" not in grants):
             return False
         if project not in self.settings.projects:
             return False
-        if job:
+        if job is not None:
+            if grant != "resume" or not ref:
+                return False
             return bool(
                 db.execute(
-                    "SELECT 1 FROM jobs WHERE owner=? AND id=? AND state='running' AND project=?",
-                    (owner, job, project),
+                    """SELECT 1 FROM jobs WHERE owner=? AND id=? AND state='running'
+                       AND action='resume' AND project=? AND ref=?""",
+                    (owner, job, project, ref),
                 ).fetchone()
             )
-        return bool(
+        return grant == "review" and bool(
             db.execute(
                 "SELECT 1 FROM review_routes WHERE project=? AND owner=?", (project, owner)
             ).fetchone()
+        )
+
+    def authorized_row(self, db, row):
+        return self.authorized(
+            db, row["owner"], row["grant_name"], row["project"], row["job"], row["ref"]
         )
 
     def create(self, owner, project, tool, prompt: Prompt, *, job=None, ref=None, timeout=300):
@@ -219,7 +227,7 @@ class Reviews:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             self._expire(db, now)
-            if not self.authorized(db, owner, grant, project, job):
+            if not self.authorized(db, owner, grant, project, job, ref):
                 raise PermissionError("not_granted")
             count = db.execute(
                 "SELECT count(*) FROM reviews WHERE owner=? AND state IN ('pending','sent')", (owner,)
@@ -261,7 +269,7 @@ class Reviews:
         with self.db() as db:
             self._expire(db, time.time())
             for row in db.execute("SELECT * FROM reviews WHERE state IN ('pending','sent')").fetchall():
-                if not self.authorized(db, row["owner"], row["grant_name"], row["project"], row["job"]):
+                if not self.authorized_row(db, row):
                     self._finish(db, row["id"], "cancelled")
 
     def _finish(self, db, identifier, state):
@@ -326,6 +334,7 @@ class Reviews:
                 )
                 for r in rows
                 if r["project"] in self.settings.projects
+                and (r["state"] not in LIVE or self.authorized_row(db, r))
             ]
 
     def respond(self, client, identifier, reply: Reply):
@@ -339,7 +348,7 @@ class Reviews:
                 raise HTTPException(404, "review_missing")
             if row["state"] != "pending" or row["expires"] <= now or row["heartbeat"] < now - LEASE:
                 raise HTTPException(409, "review_closed")
-            if not self.authorized(db, row["owner"], row["grant_name"], row["project"], row["job"]):
+            if not self.authorized_row(db, row):
                 raise HTTPException(409, "review_closed")
             if not reply.valid_for(Prompt.model_validate_json(row["payload"])):
                 raise HTTPException(422, "invalid_answer")
@@ -360,7 +369,7 @@ class Reviews:
             if row["expires"] <= now or row["heartbeat"] < now - LEASE:
                 self._finish(db, identifier, "expired")
                 return Reply(action="deny")
-            if not self.authorized(db, row["owner"], row["grant_name"], row["project"], row["job"]):
+            if not self.authorized_row(db, row):
                 self._finish(db, identifier, "cancelled")
                 return Reply(action="deny")
             if row["state"] == "sent":
