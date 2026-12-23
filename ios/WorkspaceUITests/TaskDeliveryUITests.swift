@@ -47,6 +47,14 @@ final class TaskDeliveryUITests: XCTestCase {
     }
 
     @MainActor func testHandoffKeepsDraftWhenSessionChanges() throws {
+        try checkHandoff(project: "shared", request: "Continue Studio OMP shared")
+    }
+
+    @MainActor func testHandoffWithDeviceAndToolInQuotedName() throws {
+        try checkHandoff(project: "Cloud Codex CLI", request: #"Continue Studio OMP project "Cloud Codex CLI""#)
+    }
+
+    @MainActor private func checkHandoff(project: String, request: String) throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Routing QA" else {
             throw XCTSkip("Only run with the disposable routing fixture")
         }
@@ -58,7 +66,6 @@ final class TaskDeliveryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["executionMode"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["executionMode"].label.contains("辅助模式"))
         let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
-        let request = "Continue Studio OMP shared"
         for (input, reason) in [("Continue project missing", "找不到指定的项目"), (request, "电脑上的会话已经更新")] {
             app.buttons["新对话"].tap()
             field.tap()
@@ -71,7 +78,7 @@ final class TaskDeliveryUITests: XCTestCase {
         }
         app.buttons["发送"].tap()
         XCTAssertTrue(app.buttons["确认执行"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Studio · shared · OMP"].exists)
+        XCTAssertTrue(app.buttons["Studio · \(project) · OMP"].exists)
         app.buttons["取消任务"].tap()
         XCTAssertTrue(app.buttons["确认执行"].waitForNonExistence(timeout: 8))
     }

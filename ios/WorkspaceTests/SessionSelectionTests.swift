@@ -34,25 +34,28 @@ final class SessionSelectionTests: XCTestCase {
         try await fleet.pair(studio)
         try await fleet.pair(cloud)
         XCTAssertEqual(fleet.sessions.map(\.device.name), ["Cloud", "Studio"])
-        for (prompt, reason) in [("继续 shared 项目", "ambiguous_device"), ("继续「缺失」项目", "project_missing")] {
+        let name = try XCTUnwrap(fleet.sessions.first?.session.project)
+        XCTAssertTrue(["shared", "Cloud Codex CLI"].contains(name))
+        XCTAssertTrue(fleet.sessions.allSatisfy { $0.session.project == name })
+        for (prompt, reason) in [("继续「\(name)」项目", "ambiguous_device"), ("继续「缺失」项目", "project_missing")] {
             do {
                 _ = try await fleet.route(prompt, from: Conversation())
                 XCTFail("Unexpected destination")
             } catch let error as WorkFailure { XCTAssertEqual(error.code, reason) }
         }
-        guard case let .send(device, thread, entry?) = try await fleet.route("在主电脑上用 OMP 继续 shared 项目", from: Conversation())
+        let command = "在主电脑上用 OMP 继续「\(name)」项目"
+        guard case let .send(device, thread, entry?) = try await fleet.route(command, from: Conversation())
         else { return XCTFail("Expected Studio") }
         XCTAssertEqual(device.name, "Studio")
         XCTAssertEqual(thread.ref, entry.ref)
-        XCTAssertEqual(entry.project, "shared")
+        XCTAssertEqual(entry.project, name)
+        XCTAssertEqual(entry.tool, "OMP")
         XCTAssertEqual(fleet.online[device.id]?.sessionVersionCheck, true)
         do {
             _ = try await fleet.route("在副设备上继续", from: thread)
             XCTFail("Expected a pinned-session conflict")
         } catch let error as WorkFailure { XCTAssertEqual(error.code, "session_conflict") }
-        UserDefaults.standard.set(Autonomy.assisted.rawValue, forKey: "mode")
-        XCTAssertTrue(UserDefaults.standard.synchronize())
-        XCTAssertEqual(Set(Fleet().devices.map(\.client)), Set(fleet.devices.map(\.client)))
+        try await waitForSimulatorPairings(fleet, mode: .assisted)
     }
     #endif
 
@@ -268,6 +271,46 @@ final class SessionSelectionTests: XCTestCase {
         XCTAssertEqual(scope("在主电脑上继续").issue, "device_missing")
         XCTAssertEqual(scope("在 Cloud 上继续").choices.map(\.id), [row.id])
         XCTAssertEqual(scope("继续 web", pinned: row).choices.map(\.id), [row.id])
+    }
+
+    func testQuotedProjectsAreNotToolOrDeviceSelectors() throws {
+        let cloud = device("Cloud", "c", role: "secondary")
+        let omp = device("OMP", "o", role: "secondary")
+        let machines = [mac, cloud, omp]
+        let rows = [item(mac, "Cloud", "a"), item(mac, "Codex CLI", "b"),
+                    item(mac, "OMP", "c", tool: "Claude Code"),
+                    item(mac, "智能体主机", "d"), item(cloud, "Mac", "e"),
+                    item(omp, "Cloud Copy", "f")]
+        func scope(_ text: String, pinned: LocatedSession? = nil) -> SessionSelection {
+            SessionSelection(text, devices: machines, sessions: rows, online: ["m", "c", "o"],
+                             projects: [:], pinned: pinned)
+        }
+        for (text, index) in [
+            ("继续「Cloud」项目", 0), ("在 Mac 上用 OMP 继续项目：“Cloud”", 0),
+            ("用 OMP 继续「Codex CLI」项目", 1), ("继续项目：\"omp\"", 2),
+            ("Continue project \"Codex CLI\"", 1), ("继续「智能体主机」项目", 3),
+            ("在 Cloud 上继续「Mac」项目", 4), ("继续「Cloud Copy」项目", 5),
+        ] {
+            let match = scope(text)
+            XCTAssertNil(match.issue, text)
+            XCTAssertEqual(match.choices.map(\.id), [rows[index].id], text)
+            XCTAssertEqual(match.prompt, text.hasPrefix("Continue") ? "Continue" : "继续", text)
+        }
+        XCTAssertEqual(scope("继续「Cloud」项目和「Mac」项目").issue, "ambiguous_project")
+        XCTAssertEqual(scope("继续「Cloud」项目和「Missing」项目").issue, "project_missing")
+        for bad in ["继续项目「Cloud", "继续项目：“Mac」", "Continue project \"Cloud", "继续「」项目"] {
+            XCTAssertEqual(scope(bad).issue, "project_missing", bad)
+        }
+        XCTAssertFalse(SessionSelection.requestsHost("继续「智能体主机」项目"))
+        XCTAssertTrue(SessionSelection.requestsHost("在智能体主机上继续「Cloud」项目"))
+        XCTAssertEqual(scope("继续「Cloud」项目", pinned: rows[1]).issue, "session_conflict")
+        XCTAssertEqual(scope("继续「Cloud」项目，用 OMP 和 Claude Code").issue, "ambiguous_tool")
+        XCTAssertEqual(scope("在 Mac 上继续「Cloud」项目，交给 Cloud").issue, "ambiguous_device")
+        XCTAssertEqual(scope("用 OMP 继续「OMP」项目").choices.count, 0)
+        XCTAssertEqual(scope("在 Mac 上用 OMP 继续").choices.count, 3)
+        XCTAssertTrue(SessionSelection.destinations(in: "继续「Cloud」项目", devices: machines).isEmpty)
+        XCTAssertEqual(SessionSelection.destinations(in: "在 Mac 上用 OMP 继续「Cloud」项目",
+                                                     devices: machines), [mac])
     }
 
     func testVersionBindingSurvivesRetryAndIsAbsentOnLegacyNodes() throws {

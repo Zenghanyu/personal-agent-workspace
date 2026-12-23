@@ -16,20 +16,21 @@ from device.identity import Store
 from device.sessions import Session
 
 
-async def exercise(root, invites):
+async def exercise(root, invites, *, quoted=False):
+    project = "Cloud Codex CLI" if quoted else "shared"
     revisions = {"Studio": 1797970200.1234567, "Cloud": 1797970500.25}
     # References belong to the pairing. Imported histories can have identical IDs.
     refs = {"Studio": "a" * 32, "Cloud": "a" * 32}
     previews, writes, results, rejected = [], [], [], asyncio.Event()
 
     def scan(settings):
-        folder = settings.projects["shared"]
+        folder = settings.projects[project]
         ref = refs[settings.name]
         return {
             ref: Session(
                 ref,
                 "OMP",
-                "shared",
+                project,
                 revisions[settings.name],
                 "idle",
                 "synthetic",
@@ -46,13 +47,13 @@ async def exercise(root, invites):
             role="primary" if primary else "host",
             name=label,
             port=port,
-            projects={"shared": home / "shared"},
+            projects={project: home / "shared"},
             directory=home / "deliveries",
             resume=True,
             gateway=None if primary else home / "stub.json",
         )
         settings.initialize(home)
-        settings.projects["shared"].mkdir(mode=0o700)
+        settings.projects[project].mkdir(mode=0o700)
         grants = ["sessions", "resume"] + ([] if primary else ["chat"])
         invite = Store(home).invite(settings, grants)
         with (invites / f"WorkspaceRoute{label}.json").open("x") as file:
@@ -67,6 +68,12 @@ async def exercise(root, invites):
             if path == "/api/route":
                 body = await request.json()
                 previews.append((label, [s["ref"] for s in body["sessions"]]))
+                if quoted and (
+                    body["prompt"] not in ("继续", "Continue")
+                    or [s["project"] for s in body["sessions"]] != [project]
+                    or [s["tool"] for s in body["sessions"]] != ["OMP"]
+                ):
+                    return JSONResponse({"detail": "unexpected_preview"}, 403)
                 return await call_next(request)
             if path == "/api/tasks":
                 task = await request.json()
@@ -75,7 +82,8 @@ async def exercise(root, invites):
                     not primary
                     or task.get("mode") != "assisted"
                     or task.get("ref") != refs[label]
-                    or task.get("project") != "shared"
+                    or task.get("project") != project
+                    or quoted and task.get("prompt") != 'Continue Studio OMP project "Cloud Codex CLI"'
                     or task.get("sessionUpdated") != revisions[label]
                 ):
                     return JSONResponse({"detail": "unexpected_submission"}, 403)
@@ -132,8 +140,9 @@ async def exercise(root, invites):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--invites", required=True, type=Path)
+    parser.add_argument("--quoted", action="store_true", help="Use a project named after a device and a different tool")
     os.umask(0o077)
     options = parser.parse_args()
     ensure_private(options.invites)
     with TemporaryDirectory() as directory:
-        asyncio.run(exercise(Path(directory), options.invites))
+        asyncio.run(exercise(Path(directory), options.invites, quoted=options.quoted))

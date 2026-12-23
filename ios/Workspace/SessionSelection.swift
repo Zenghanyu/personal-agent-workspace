@@ -13,6 +13,40 @@ struct SessionSelection {
         let tool: String?
         let action: String
         let body: String
+        let quotedProjects: [String]
+        let remaining: String
+
+        var deviceText: String { [device, remaining].compactMap { $0 }.joined(separator: "\n") }
+        var toolText: String { [tool, remaining].compactMap { $0 }.joined(separator: "\n") }
+        // The local filter has already resolved explicit tools and quoted
+        // projects. A second free-text match could read a name as another tool.
+        var preview: String { quotedProjects.isEmpty && tool == nil ? action + body : action }
+    }
+
+    private static let projectPattern: NSRegularExpression = {
+        let quoted = #"(?:「([^」\n]*)」|“([^”\n]*)”|"([^"\n]*)")"#
+        return try! NSRegularExpression(
+            pattern: quoted + #"\s*项目|(?:项目|\bproject\b)\s*[:：]?\s*"# + quoted,
+            options: .caseInsensitive
+        )
+    }()
+
+    private static func projectFields(_ body: String) -> (names: [String], remaining: String) {
+        var names = [String]()
+        let bounds = NSRange(body.startIndex..., in: body)
+        let matches = projectPattern.matches(in: body, range: bounds)
+        guard !matches.isEmpty else { return ([], body) }
+        let remaining = NSMutableString(string: body)
+        for match in matches.reversed() {
+            for index in 1..<match.numberOfRanges {
+                if let range = Range(match.range(at: index), in: body) {
+                    names.append(String(body[range]).trimmingCharacters(in: .whitespaces))
+                    break
+                }
+            }
+            remaining.replaceCharacters(in: match.range, with: "\n")
+        }
+        return (names, remaining as String)
     }
 
     private static func command(_ text: String) -> Command? {
@@ -22,7 +56,10 @@ struct SessionSelection {
         func capture(_ i: Int) -> String? {
             Range(match.range(at: i), in: text).map { String(text[$0]) }
         }
-        return Command(device: capture(1), tool: capture(2), action: capture(3) ?? "", body: capture(4) ?? "")
+        let body = capture(4) ?? ""
+        let fields = projectFields(body)
+        return Command(device: capture(1), tool: capture(2), action: capture(3) ?? "", body: body,
+                       quotedProjects: fields.names, remaining: fields.remaining)
     }
 
     /// Keep ordinary chat out of the session picker, including its metadata.
@@ -41,7 +78,7 @@ struct SessionSelection {
     }
 
     static func destinations(in input: String, devices: [Device], defaultHost: String? = nil) -> [Device] {
-        let names = mentions(in: input, names: Set(devices.flatMap(Self.names)))
+        let names = mentions(in: command(input)?.deviceText ?? input, names: Set(devices.flatMap(Self.names)))
         return devices.filter { device in
             var aliases = Self.names(of: device)
             if let defaultHost, defaultHost != device.client, device.name != "智能体主机" {
@@ -51,15 +88,21 @@ struct SessionSelection {
         }
     }
 
+    static func requestsHost(_ input: String) -> Bool {
+        (command(input)?.deviceText ?? input).contains("智能体主机")
+    }
+
     // Only interpret explicit project selectors. A bare "继续这个项目" asks for recency.
     private static func namesMissingProject(_ body: String, selected: Set<String>, devices: [Device]) -> Bool {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Complete fields have been consumed. A dangling quote must not
+        // select the newest unrelated session.
+        if text.range(of: #"(?:项目|\bproject\b)\s*[:：]?\s*[「“"]|[」”"]\s*项目"#,
+                      options: [.regularExpression, .caseInsensitive]) != nil { return true }
         func matches(_ name: String) -> Bool {
             selected.contains { $0.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
         }
-        for pattern in [#"[「“"]([^」”"\n]+)[」”"]\s*项目"#,
-                        #"项目\s*(?:[：:]\s*)?[「“"]([^」”"\n]+)[」”"]"#,
-                        #"项目\s*[：:]\s*([^\s，。,:：]+)"#, #"\bproject\s+([\w.-]+)"#] {
+        for pattern in [#"项目\s*[：:]\s*([^\s，。,:：]+)"#, #"\bproject\s+([\w.-]+)"#] {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
                   let hit = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let range = Range(hit.range(at: 1), in: text) else { continue }
@@ -87,7 +130,7 @@ struct SessionSelection {
         let command = Self.command(input)
         let targets = Self.destinations(in: input, devices: devices, defaultHost: defaultHost)
         // Only normalize the planning prompt. The executor receives the original text.
-        prompt = command.map { $0.action + $0.body + ($0.tool.map { " " + $0 } ?? "") } ?? input
+        prompt = command?.preview ?? input
         if let part = command?.device {
             guard targets.contains(where: {
                 Self.names(of: $0).contains { $0.compare(part, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }
@@ -113,10 +156,19 @@ struct SessionSelection {
             issue = "session_scan_pending"
             return
         }
+        let tools = Self.toolNames(in: command?.toolText ?? input)
+        guard !tools.ambiguous else { issue = "ambiguous_tool"; return }
         let known = Set(sessions.map(\.session.project)).union(projects.values.joined())
-        let selected = Self.mentions(in: prompt, names: known)
+        var selected = Self.mentions(in: command?.remaining ?? input, names: known)
+        for name in command?.quotedProjects ?? [] {
+            let matches = known.filter {
+                $0.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame
+            }
+            guard !name.isEmpty, !matches.isEmpty else { issue = "project_missing"; return }
+            selected.formUnion(matches)
+        }
         guard selected.count <= 1 else { issue = "ambiguous_project"; return }
-        if let command, Self.namesMissingProject(command.body, selected: selected, devices: targets) {
+        if let command, Self.namesMissingProject(command.remaining, selected: selected, devices: targets) {
             issue = "project_missing"
             return
         }
@@ -124,8 +176,6 @@ struct SessionSelection {
             issue = "tool_unavailable"
             return
         }
-        let tools = Self.toolNames(in: prompt)
-        guard !tools.ambiguous else { issue = "ambiguous_tool"; return }
         if let pinned, (targets.first.map { $0.client != pinned.device.client } == true ||
                            (!tools.names.isEmpty && !tools.names.contains(pinned.session.tool)) ||
                            (!selected.isEmpty && !selected.contains(pinned.session.project))) {

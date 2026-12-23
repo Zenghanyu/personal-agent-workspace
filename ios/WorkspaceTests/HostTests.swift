@@ -18,6 +18,28 @@ func disposableInvite(_ file: String) throws -> Invitation {
     return invite
 }
 
+#if targetEnvironment(simulator)
+@MainActor
+func waitForSimulatorPairings(_ fleet: Fleet, mode: Autonomy) async throws {
+    UserDefaults.standard.set(mode.rawValue, forKey: "mode")
+    XCTAssertTrue(UserDefaults.standard.synchronize())
+    XCTAssertEqual(Fleet().devices, fleet.devices)
+    // XCTest can terminate the host immediately. Wait for the simulator's
+    // preferences daemon to finish writing before the UI test relaunch.
+    let file = URL.libraryDirectory.appending(path: "Preferences/app.personalagent.workspace.plist")
+    for _ in 0..<100 {
+        if let data = try? Data(contentsOf: file),
+           let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let pairs = saved["workspace.pairedDevices.v1"] as? Data,
+           let devices = try? JSONDecoder().decode([Device].self, from: pairs), devices == fleet.devices,
+           saved["mode"] as? String == mode.rawValue,
+           saved["workspace.assistantHost.v1"] != nil { return }
+        try await Task.sleep(for: .milliseconds(125))
+    }
+    XCTFail("Simulator did not persist both pairings and their test mode")
+}
+#endif
+
 final class HostTests: XCTestCase {
     #if targetEnvironment(simulator)
     @MainActor func testPrepareHostChoice() async throws {
@@ -32,22 +54,8 @@ final class HostTests: XCTestCase {
         }
         XCTAssertEqual(fleet.host?.name, "Alpha")
         XCTAssertEqual(fleet.chatHosts.map(\.name), ["Alpha", "Beta"])
-        UserDefaults.standard.set(Autonomy.autonomous.rawValue, forKey: "mode")
         UserDefaults.standard.set(AssistantIdentity.original, forKey: AssistantIdentity.key)
-        XCTAssertTrue(UserDefaults.standard.synchronize())
-        XCTAssertEqual(Fleet().devices, fleet.devices)
-        // XCTest can terminate the host immediately. Wait for the simulator's
-        // preferences daemon to finish writing before the UI test relaunch.
-        let file = URL.libraryDirectory.appending(path: "Preferences/app.personalagent.workspace.plist")
-        for _ in 0..<40 {
-            if let data = try? Data(contentsOf: file),
-               let saved = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-               let pairs = saved["workspace.pairedDevices.v1"] as? Data,
-               let devices = try? JSONDecoder().decode([Device].self, from: pairs), devices == fleet.devices,
-               saved["workspace.assistantHost.v1"] != nil { return }
-            try await Task.sleep(for: .milliseconds(125))
-        }
-        XCTFail("Simulator did not persist both host pairings")
+        try await waitForSimulatorPairings(fleet, mode: .autonomous)
     }
     #endif
 

@@ -442,7 +442,7 @@ extension Fleet {
             return .send(host, Conversation(thread: previous.thread, deviceID: host.id))
         }
         let chosen = host?.client
-        if chosen == nil, prompt.contains("智能体主机") { throw WorkFailure(code: "host_selection") }
+        if chosen == nil, SessionSelection.requestsHost(prompt) { throw WorkFailure(code: "host_selection") }
         let targets = SessionSelection.destinations(in: prompt, devices: devices, defaultHost: chosen)
         guard targets.count <= 1 else { throw WorkFailure(code: "ambiguous_device") }
         try await refreshForHandoff(targets.isEmpty ? devices : targets)

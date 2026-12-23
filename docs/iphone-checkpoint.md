@@ -166,6 +166,8 @@ iPhone 15 通过 Tailscale 连接 Mac 和 VPS 的两个临时节点。手机为�
 
 测试第 32 版设备详情入口时，用新的空白模拟器和临时服务重复上述步骤，将界面用例换成 `WorkspaceUITests/TaskDeliveryUITests/testOpenProjectOnlyOnSelectedComputer`。两个界面用例各自需要一次独立的初始会话版本。
 
+测试第 33 版的项目名识别时，在新的独立环境中给 `checks.route_fixture` 加 `--quoted`，仍用相同的配对准备测试。改跑 `WorkspaceUITests/TaskDeliveryUITests/testHandoffWithDeviceAndToolInQuotedName`。两台电脑的项目都叫 `Cloud Codex CLI`，工具均为 OMP。服务会核对预览使用简化的接续动作，实际提交的指令保留带引号的项目全名。
+
 ### 第 22 版
 
 第 22 版将[不同设备的待办和任务刷新分开](notifications.md#多台设备同时在线)。在「设备详情」或「工作台」可以[单独重连一台设备](networking.md#已配对的电脑离线)。iPhone 无签名 Release 构建通过。
