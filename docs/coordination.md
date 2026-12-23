@@ -6,7 +6,9 @@
 
 ## 配置
 
-在已经启用 OpenClaw 的 host 节点导出公开身份。
+如果执行端由电脑窗口启动，可以在[设备互联](desktop.md#在手机和电脑上设置设备互联)中选择「协作调度」。每台执行电脑分别确认一次。已完成关联的电脑可跳过下面的命令。
+
+使用独立服务时，在已经启用 OpenClaw 的 host 节点导出公开身份。
 
 ```sh
 python -m device coordinator identity > workspace-coordinator.json
