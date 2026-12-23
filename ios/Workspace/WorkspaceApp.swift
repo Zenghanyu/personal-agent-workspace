@@ -32,6 +32,10 @@ struct WorkspaceApp: App {
             }
             .environmentObject(notifications)
             .environmentObject(fleet)
+            .task(id: phase == .active && !fleet.devices.isEmpty) {
+                guard phase == .active, !fleet.devices.isEmpty else { return }
+                await NetworkRefresh.watch { fleet.pathRecovered() }
+            }
             .onOpenURL { url in
                 guard let link = BarkLink(url, clients: fleet.devices.map(\.client)) else { return }
                 switch link {

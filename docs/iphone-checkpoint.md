@@ -2,6 +2,14 @@
 
 ## 当前进度
 
+### 第 31 版 · 网络恢复后提前检查各台设备
+
+[网络恢复](networking.md#已配对的电脑离线)版本已通过无签名 Release 构建。常规模拟器 109 项通过，27 项需要专项环境。真机仍为第 30 版，等待合批更新。
+
+- 在独立模拟器上运行 `WorkspaceTests/NetworkRefreshTests`。验证取消实际系统监听、合并重复变化、抑制短暂恢复后立即断开的刷新，以及等待读取结束再刷新。
+- 双节点专项测试中，用合成的系统路径事件、两台独立的回环 HTTPS 设备和一次 503 响应模拟断线。一台延迟响应，另一台在 0.79 秒内恢复读取会话目录。每台只额外刷新一次，未提交任务或审批，结束后撤销临时配对。本次没有实际切换 iPhone 的蜂窝网络、Wi-Fi 或 Tailscale。
+- 复测时，先在名为 `Workspace Reconnect QA` 的专用空白模拟器运行普通单元测试以创建 App 容器。启动 `python -m checks.path_fixture --sim "$SIM"`，等候就绪后运行 `WorkspaceTests/NetworkRefreshTests/testRecoverSessionsBeforeSlowPeerCompletes`，核对两端结果和临时配对清理输出。
+
 ### 电脑端第 12 版 · 记住上次使用的节点目录
 
 打开自选的[原节点目录](desktop.md#下次直接核对原目录)时可选择记住路径。再次连接前重新核对身份、每台手机的当前权限及配对码。手机沿用第 30 版。实际 Mac 原目录仍受系统访问权限限制，本次使用临时目录复测。

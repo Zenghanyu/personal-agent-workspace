@@ -53,6 +53,7 @@ final class Fleet: ObservableObject {
 
     private let defaults: UserDefaults
     private var refreshing = Set<String>()
+    private var polls: [String: PollWake] = [:]
     private static let key = "workspace.pairedDevices.v1"
     private static let hostKey = "workspace.assistantHost.v1"
     @Published private var preferredHost: HostBinding?
@@ -195,6 +196,7 @@ final class Fleet: ObservableObject {
         if planBrowserClient == device.client { planBrowserClient = nil }
         unavailable.remove(device.client)
         consecutiveErrors.removeValue(forKey: device.client)
+        polls.removeValue(forKey: device.client)?.request()
         if alertedDevice?.id == device.id { alertedDevice = nil }
         if conversation.deviceID == device.id { conversation = Conversation() }
     }
@@ -255,7 +257,13 @@ final class Fleet: ObservableObject {
     func refresh(_ device: Device, waitForFiles: Bool = true) async {
         guard !Task.isCancelled, devices.contains(where: { $0.client == device.client }),
               refreshing.insert(device.client).inserted else { return }
-        defer { refreshing.remove(device.client) }
+        defer {
+            refreshing.remove(device.client)
+            if let poll = polls[device.client], poll.waitingForRead {
+                poll.waitingForRead = false
+                poll.request()
+            }
+        }
         do {
             let node = try Node(device)
             let status = try await node.status()
@@ -375,15 +383,29 @@ final class Fleet: ObservableObject {
         }
     }
 
+    func pathRecovered() {
+        for poll in polls.values { poll.request() }
+    }
+
     func observe(client: String) async {
+        let poll = PollWake()
+        polls[client]?.request()
+        polls[client] = poll
+        defer { if polls[client] === poll { polls[client] = nil } }
         if let device = devices.first(where: { $0.client == client }), canReadFiles(device) {
             nextFileCheck[client] = nil
             await restoreFiles(device)
         }
-        while !Task.isCancelled, let device = devices.first(where: { $0.client == client }) {
-            await refresh(device, waitForFiles: false)
+        while !Task.isCancelled, polls[client] === poll, let device = devices.first(where: { $0.client == client }) {
+            if refreshing.contains(client) {
+                // A refresh from another view may have started before the new route was available.
+                poll.waitingForRead = true
+            } else {
+                await refresh(device, waitForFiles: false)
+            }
+            guard polls[client] === poll else { return }
             let delay = online[device.id] != nil && history[device.id]?.contains(where: \.active) == true ? 4 : 15
-            do { try await Task.sleep(for: .seconds(delay)) } catch { break }
+            await poll.wait(.seconds(delay))
         }
     }
 

@@ -46,8 +46,10 @@ class Node:
         certificate(self.home, self.config)
 
     @contextlib.asynccontextmanager
-    async def running(self):
+    async def running(self, prepare=None):
         app = create_app(self.home, self.config)
+        if prepare is not None:
+            prepare(app)
         server = uvicorn.Server(uvicorn.Config(
             app, host="127.0.0.1", port=self.config.port,
             ssl_keyfile=str(self.home / "identity.key"), ssl_certfile=str(self.home / "identity.pem"),
