@@ -59,6 +59,8 @@ def create_app(home: Path, settings: Settings):
     async def lifespan(app):
         await app.state.engine.start()
         app.state.forwarding.closed.clear()
+        app.state.forwarding.wake = asyncio.Event()
+        recovery = asyncio.create_task(app.state.forwarding.recover())
         cleanup = asyncio.create_task(app.state.terminals.watch_revocations())
         delivery = asyncio.create_task(app.state.push.run())
         expiry = asyncio.create_task(app.state.copies.run())
@@ -66,11 +68,12 @@ def create_app(home: Path, settings: Settings):
         try:
             yield
         finally:
+            recovery.cancel()
             cleanup.cancel()
             delivery.cancel()
             expiry.cancel()
             coordination.cancel()
-            await asyncio.gather(cleanup, delivery, expiry, coordination, return_exceptions=True)
+            await asyncio.gather(cleanup, delivery, expiry, coordination, recovery, return_exceptions=True)
             await app.state.terminals.shutdown()
             await app.state.forwarding.close()
             await app.state.engine.stop()
@@ -185,6 +188,7 @@ def create_app(home: Path, settings: Settings):
             sessionVersionCheck={"sessions", "resume"}.issubset(grants),
             taskFiles={"files", "sessions", "resume"}.issubset(client["grants"]),
             cacheReceiver=writable(settings, client["grants"]),
+            transferRecovery="files" in client["grants"],
             cacheTargets=sorted(app.state.forwarding.peers.all()) if "files" in client["grants"] else [],
             **app.state.push.status(client),
         )

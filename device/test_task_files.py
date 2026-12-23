@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 
 from device import interactive
 from device.api import create_app
+from device.cache_peers import CachePeer
 from device.config import Settings
+from device.identity import certificate
 from device.task_files import GRANTS
 
 SCRIPT = r"""
@@ -198,6 +200,44 @@ class TaskFileTests(unittest.TestCase):
         self.app.state.store.set_grants(self.owner, ["files"])
         self.assertEqual(self.listing(), [])
         self.assertEqual(self.client.get(link).status_code, 404)
+
+    def test_private_recovery_rechecks_project_before_contacting_receiver(self):
+        self.run_job("deliver")
+        (report,) = self.listing()
+        target = self.root / "receiver"
+        config = Settings(role="host", directory=target / "files")
+        config.initialize(target)
+        certificate(target, config)
+        peer = CachePeer.describe(target, config)
+        source = self.app.state.forwarding
+        source.peers.trust(peer)
+        copy = "a" * 64
+        data = {
+            "copy": copy, "ticket": "b" * 64, "original": report["id"],
+            "target": peer.marker, "autoResume": True,
+        }
+        key = (self.owner, copy)
+        with patch.object(CachePeer, "connect", side_effect=ConnectionError) as connect:
+            self.assertEqual(self.client.post("/api/transfers", headers=self.other, json=data).status_code, 404)
+            self.assertEqual(self.client.post("/api/transfers", json=data).status_code, 202)
+            for _ in range(100):
+                row = source.queue.find(key)
+                if row is not None and row["failures"] == 1:
+                    break
+                time.sleep(0.03)
+            connect.assert_called_once()
+            self.assertEqual(row["failures"], 1)
+            with patch.dict(self.settings.projects, {"QA": self.root / "different"}):
+                with self.app.state.store.db() as db:
+                    db.execute("UPDATE pending_transfers SET retry=0")
+                self.client.portal.call(source.wake.set)
+                for _ in range(100):
+                    if source.queue.find(key) is None:
+                        break
+                    time.sleep(0.03)
+                self.assertIsNone(source.queue.find(key))
+                connect.assert_called_once()
+                self.assertEqual(self.client.get("/api/transfers/" + copy).json()["state"], "failed")
 
     def test_missing_and_modified_objects(self):
         self.run_job()

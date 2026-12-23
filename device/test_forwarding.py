@@ -119,6 +119,130 @@ class RelayTests(unittest.TestCase):
             time.sleep(0.025)
         self.fail("The forwarding worker did not terminate")
 
+    def wait_for(self, state, client=None):
+        phone = client or self.client
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            reply = phone.get(self.path)
+            if reply.status_code == 200 and reply.json()["state"] == state:
+                return reply.json()
+            time.sleep(0.04)
+        self.fail(f"Timed out waiting for {state} (HTTP {reply.status_code})")
+
+    def pause_copy(self):
+        self.reserve()
+        self.ticket["autoResume"] = True
+        original = forwarding.exchange
+
+        def interrupted(connection, transfer, method, **kw):
+            reply = original(connection, transfer, method, **kw)
+            if method == "PATCH":
+                raise ConnectionResetError("lost acknowledgement")
+            return reply
+
+        with patch("device.forwarding.exchange", side_effect=interrupted):
+            self.start()
+            deadline = time.monotonic() + 6
+            while time.monotonic() < deadline:
+                status = self.wait_for("waiting")
+                if status["issue"] == "receiver_offline":
+                    break
+                time.sleep(0.04)
+            self.assertEqual(status["issue"], "receiver_offline")
+            self.assertLess(status["retryAt"], status["expires"])
+            self.assertLessEqual(status["expires"], time.time() + 3600)
+        self.assertEqual(self.mobile.get("/api/cache").json()[0]["offset"], MAX_PART)
+        return status
+
+    def due_now(self):
+        with self.node.state.store.db() as db:
+            db.execute("UPDATE pending_transfers SET retry=0")
+
+    @property
+    def pending(self):
+        return self.forwarding.queue.find((self.owner, self.ticket["copy"]))
+
+    def test_source_restart_continues_at_receiver_offset_without_a_phone_request(self):
+        self.assertTrue(self.client.get("/api/status").json()["transferRecovery"])
+        self.assertFalse(self.forwarding.queue.key.exists())
+        self.pause_copy()
+        before = self.pending
+        self.assertIsNotNone(before)
+        self.assertEqual(self.forwarding.queue.key.stat().st_mode & 0o077, 0)
+        for value in (self.ticket["ticket"], self.file["name"], self.reader["Authorization"]):
+            self.assertNotIn(value.encode(), before["payload"])
+        self.assertEqual(self.client.get(self.path, headers=self.other).status_code, 404)
+        self.start()  # Duplicate acceptance cannot extend the original deadline.
+        self.assertEqual(self.pending["payload"], before["payload"])
+        self.client.__exit__(None, None, None)
+        self.due_now()
+        sent = []
+        original = forwarding.exchange
+
+        def track(connection, transfer, method, **kw):
+            if method == "PATCH":
+                sent.append(kw["offset"])
+            return original(connection, transfer, method, **kw)
+
+        with patch("device.forwarding.exchange", side_effect=track), TestClient(
+            create_app(self.local, self.origin), headers=self.reader
+        ) as restarted:
+            deadline = time.monotonic() + 10
+            while self.pending and time.monotonic() < deadline:
+                time.sleep(0.025)
+            self.assertIsNone(self.pending)
+            self.assertEqual(sent, [MAX_PART, 2 * MAX_PART])
+            self.assertEqual(restarted.get(self.path).json(), {"state": "complete", "issue": None})
+        self.assertEqual(self.mobile.get("/api/files/" + self.ticket["copy"]).content, self.data)
+
+    def test_regrant_and_retrust_never_revive_an_automatic_copy(self):
+        self.pause_copy()
+        store = self.node.state.store
+        store.set_grants(self.owner, [])
+        store.set_grants(self.owner, ["files"])
+        self.assertIsNone(self.pending)
+        self.mobile.delete("/api/cache/" + self.ticket["copy"]).raise_for_status()
+        self.pause_copy()
+        self.peers.remove(self.peer.id)
+        self.peers.trust(self.peer)
+        self.assertIsNone(self.pending)
+        self.mobile.delete("/api/cache/" + self.ticket["copy"]).raise_for_status()
+        self.pause_copy()
+        store.revoke(self.owner)
+        self.assertIsNone(self.pending)
+
+    def test_receiver_cancelled_or_replaced_source_is_not_resumed(self):
+        self.pause_copy()
+        self.mobile.delete("/api/cache/" + self.ticket["copy"]).raise_for_status()
+        self.due_now()
+        self.client.portal.call(self.forwarding.wake.set)
+        self.assertEqual(self.wait_for("failed")["issue"], "deposit_missing")
+        self.assertIsNone(self.pending)
+        self.pause_copy()
+        self.source.unlink()
+        self.source.write_bytes(self.data)
+        self.due_now()
+        self.client.portal.call(self.forwarding.wake.set)
+        self.assertEqual(self.wait_for("failed")["issue"], "file_changed")
+        self.assertIsNone(self.pending)
+        self.assertEqual(self.mobile.get("/api/cache").json()[0]["offset"], MAX_PART)
+
+    def test_no_retry_after_expiry_or_corrupt_record(self):
+        self.pause_copy()
+        with self.node.state.store.db() as db:
+            db.execute("UPDATE pending_transfers SET expires=0,retry=0")
+        self.assertEqual(self.forwarding.queue.due(), [])
+        self.assertIsNone(self.pending)
+        self.mobile.delete("/api/cache/" + self.ticket["copy"]).raise_for_status()
+        self.pause_copy()
+        with self.node.state.store.db() as db:
+            db.execute("UPDATE pending_transfers SET payload=?,retry=0", (b"corrupt",))
+        with patch.object(CachePeer, "connect") as connect:
+            self.client.portal.call(self.forwarding.wake.set)
+            self.assertEqual(self.wait_for("failed")["issue"], "transfer_interrupted")
+            self.assertIsNone(self.pending)
+            connect.assert_not_called()
+
     def test_direct_transfer_survives_mobile_disconnect_and_retry(self):
         self.reserve()
         original = forwarding.exchange
@@ -137,6 +261,7 @@ class RelayTests(unittest.TestCase):
             self.mobile.close()
             self.assertEqual(self.outcome(), {"state": "complete", "issue": None})
         self.assertEqual(chunks, [0, MAX_PART, MAX_PART * 2])
+        self.assertFalse(self.forwarding.queue.key.exists())
         self.assertEqual(self.client.get(self.path, headers=self.other).status_code, 404)
         self.source.unlink()
         with TestClient(create_app(self.remote, self.target), headers=self.auth) as phone:

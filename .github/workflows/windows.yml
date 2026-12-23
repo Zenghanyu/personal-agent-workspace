@@ -36,6 +36,8 @@ on:
       - 'device/__main__.py'
       - 'device/requirements.txt'
       - 'device/api.py'
+      - 'device/forwarding.py'
+      - 'device/transfer_queue.py'
       - 'device/deliveries.py'
       - 'device/uploads.py'
       - 'device/task_files.py'
