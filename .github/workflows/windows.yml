@@ -71,6 +71,10 @@ jobs:
           device.test_sessions.SessionTests.test_torn_newest_event_never_exposes_a_previous_idle_turn
           device.test_sessions.SessionTests.test_torn_harness_frame_does_not_uncover_an_old_end_event
           device.test_sessions.SessionTests.test_harness_active_segment_beats_stale_json_copy_even_if_never_reopened
+          device.test_sessions.SessionTests.test_recent_events_are_bounded_and_never_include_session_content
+          device.test_sessions.SessionTests.test_authority_is_rechecked_when_a_session_scan_finishes
+          device.test_sessions.SessionTests.test_only_the_current_turn_and_original_project_supply_progress
+          device.test_sessions.SessionTests.test_sqlite_segments
           device.test_tasks.TaskTests.test_torn_tail_never_starts_even_with_matching_timestamp
           device.test_tasks.TaskTests.test_fresh_session_preview_observes_a_turn_started_during_the_cache_window
           device.test_plans.PlanTests.test_local_cancellation_stops_an_approved_step_after_restart

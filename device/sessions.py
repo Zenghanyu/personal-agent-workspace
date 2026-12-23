@@ -10,13 +10,13 @@ import sqlite3
 import sys
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import catalog
-from .access import requires
+from .access import authenticated, requires
 from .config import current_project
 
 COMMANDS = dict(zip(catalog.TOOLS, ("codex", "codex", "claude", "omp", "dsh"), strict=True))
@@ -76,45 +76,112 @@ def tail(path):
         yield row
 
 
-def latest_state(tool, rows):
-    """Require an explicit end event. A long silence is not a sign of completion."""
-    for row in rows:
-        kind = row.get("type")
-        if tool.startswith("Codex"):
-            payload = row.get("payload")
-            if not isinstance(payload, dict):
-                continue
-            event = payload.get("type")
-            if kind == "event_msg" and event in ("task_complete", "turn_aborted"):
-                return "idle"
-            if kind == "event_msg" and event in ("task_started", "user_message", "agent_message"):
-                return "busy"
-            if kind == "response_item" and event in ("function_call", "custom_tool_call", "message"):
-                return "busy"
-        elif tool == "DeepSeek Harness":
-            if kind == "turn/end":
-                return "idle"
-            if kind in ("turn/start", "step/start", "user/message", "assistant/message"):
-                return "busy"
-        elif tool == "Claude Code":
-            if kind == "user":
-                return "busy"
-            if kind == "assistant" and isinstance(row.get("message"), dict):
-                return (
-                    "idle"
-                    if row["message"].get("stop_reason") in ("end_turn", "stop_sequence")
-                    else "busy"
-                )
-        elif tool == "OMP" and kind == "message" and isinstance(row.get("message"), dict):
-            message = row["message"]
-            if message.get("role") == "assistant" and message.get("stopReason") in (
-                "stop",
-                "error",
-                "aborted",
+TERMINAL = ("end", "stopped", "failed")
+MAX_STEPS = 5
+
+
+def event_kind(tool, row):
+    """Map only structural events to a fixed vocabulary. Never return data from the transcript."""
+    kind = row.get("type")
+    if not isinstance(kind, str):
+        return "unknown"
+    if tool in ("Codex App", "Codex CLI"):
+        payload = row.get("payload")
+        if not isinstance(payload, dict):
+            return "unknown" if kind in ("event_msg", "response_item") else None
+        event = payload.get("type")
+        if not isinstance(event, str):
+            return "unknown"
+        if kind == "event_msg":
+            return {
+                "task_complete": "end",
+                "turn_aborted": "stopped",
+                "task_started": "start",
+                "user_message": "request",
+                "agent_message": "reply",
+            }.get(event)
+        if kind == "response_item":
+            if event in ("function_call", "custom_tool_call", "web_search_call"):
+                return "tool"
+            if event in ("function_call_output", "custom_tool_call_output"):
+                return "result"
+            if event == "message":
+                if payload.get("role") == "assistant":
+                    return "reply"
+                return "request" if payload.get("role") == "user" else "busy"
+    elif tool == "DeepSeek Harness":
+        return {
+            "turn/end": "end",
+            "turn/start": "start",
+            "user/message": "request",
+            "step/start": "step",
+            "assistant/message": "reply",
+        }.get(kind)
+    elif tool == "Claude Code" and kind in ("user", "assistant"):
+        message = row.get("message")
+        if not isinstance(message, dict):
+            return "busy" if kind == "user" else "unknown"
+        if kind == "user":
+            blocks = message.get("content")
+            if isinstance(blocks, list) and any(
+                isinstance(block, dict) and block.get("type") == "tool_result" for block in blocks
             ):
-                return "idle"
-            return "busy"
-    return "unknown"
+                return "result"
+            return "request"
+        reason = message.get("stop_reason")
+        if reason in ("end_turn", "stop_sequence"):
+            return "end"
+        return "tool" if reason == "tool_use" else "busy"
+    elif tool == "OMP" and kind == "message":
+        message = row.get("message")
+        if not isinstance(message, dict):
+            return "unknown"
+        role = message.get("role")
+        if role == "assistant":
+            reason = message.get("stopReason")
+            if reason == "stop":
+                return "end"
+            if reason == "error":
+                return "failed"
+            if reason == "aborted":
+                return "stopped"
+            if reason == "toolUse":
+                return "tool"
+        if role == "user":
+            return "request"
+        return "result" if role == "toolResult" else "busy"
+    return None
+
+
+def recent_activity(tool, rows, identifier=None, cwd=None):
+    """Read newest first. Only an explicit ending may unlock the session."""
+    state = "unknown"
+    steps = []
+    for row in rows:
+        event = event_kind(tool, row)
+        if event is None:
+            continue
+        if event == "unknown" or row.get("isSidechain") or row.get("parentSession"):
+            break
+        if tool == "Claude Code" and identifier is not None:
+            if row.get("sessionId") != identifier or row.get("cwd") != cwd:
+                break
+        if state == "unknown":
+            state = "idle" if event in TERMINAL else "busy"
+        elif event in TERMINAL:
+            break
+        if event == "busy":
+            # An internal or unsupported message is not a public progress marker.
+            break
+        if not steps or steps[-1] != event:
+            steps.append(event)
+        if event in ("request", "start") or len(steps) >= MAX_STEPS:
+            break
+    return state, tuple(reversed(steps))
+
+
+def latest_state(tool, rows):
+    return recent_activity(tool, rows)[0]
 
 
 def deepseek_activity(path, identifier):
@@ -125,9 +192,8 @@ def deepseek_activity(path, identifier):
                ON e.segment_id=s.head_segment_id WHERE s.session_id=? ORDER BY e.seq DESC LIMIT 128""",
             (identifier,),
         ).fetchall()
-    return latest_state("DeepSeek Harness", (dict(type=r[0]) for r in rows)), rows[0][
-        1
-    ] / 1000 if rows else 0
+    state, activity = recent_activity("DeepSeek Harness", (dict(type=r[0]) for r in rows))
+    return state, activity, rows[0][1] / 1000 if rows else 0
 
 
 @dataclass(frozen=True)
@@ -141,6 +207,7 @@ class Session:
     cwd: Path
     path: Path
     executable: str | None
+    activity: tuple[str, ...] = field(default=(), compare=False)
 
     def public(self, writable, active=False):
         state = "busy" if active else self.state
@@ -179,13 +246,15 @@ def scan(settings, roots=None):
             if project is None or not cwd.is_dir():
                 continue
             if path.suffix == ".sqlite":
-                state, event_time = deepseek_activity(path.absolute(), identifier)
+                state, activity, event_time = deepseek_activity(path.absolute(), identifier)
                 updated = max(updated, event_time)
             else:
-                state = latest_state(tool, tail(path))
+                state, activity = recent_activity(tool, tail(path), identifier, entry["cwd"])
         except (OSError, ValueError, RuntimeError, TypeError, sqlite3.Error):
             continue
         if time.time() - updated < 3:
+            if state != "busy":
+                activity = ()
             state = "busy"
         if tool not in commands:
             commands[tool] = agent_command(tool)
@@ -193,7 +262,9 @@ def scan(settings, roots=None):
         if tool in ("Codex App", "Codex CLI", "Claude Code") and not UUID_ID.fullmatch(identifier):
             executable = None
         ref = hashlib.sha256(f"{settings.id}:{tool}:{identifier}".encode()).hexdigest()[:32]
-        sessions[ref] = Session(ref, tool, project, updated, state, identifier, cwd, path, executable)
+        sessions[ref] = Session(
+            ref, tool, project, updated, state, identifier, cwd, path, executable, activity
+        )
     return dict(sorted(sessions.items(), key=lambda item: -item[1].updated))
 
 
@@ -221,15 +292,40 @@ class Catalog:
         if "sessions" not in grants:
             return []
         entries = await self.refresh(force=force)
+        return self.public_sessions(entries, grants)
+
+    def public_sessions(self, entries, grants):
         return [s.public("resume" in grants, ref in self.active) for ref, s in entries.items()]
 
 
 @router.get("/api/sessions")
 async def sessions(request: Request, fresh: bool = False, client=Depends(requires("sessions"))):
     # Leave normal foreground polling cached. An explicit handoff must see new turns.
-    items = await request.app.state.catalog.snapshot(client["grants"], force=fresh)
+    catalog = request.app.state.catalog
+    entries = await catalog.refresh(force=fresh)
+    latest = authenticated(request)
+    grants = set(client["grants"]).intersection(latest["grants"])
+    if latest["id"] != client["id"] or "sessions" not in grants:
+        raise HTTPException(403, "permission_denied")
+    # Project registration can change while a scan is running or still cached.
+    projects = {
+        name: path for name, path in catalog.settings.projects.items() if current_project(path)
+    }
+    entries = {
+        ref: s
+        for ref, s in entries.items()
+        if s.project in projects and s.cwd.is_relative_to(projects[s.project])
+    }
+    items = catalog.public_sessions(entries, grants)
+    # Keep these optional display hints out of task routing and session version checks.
+    activity = {
+        ref: s.activity
+        for ref, s in entries.items()
+        if s.activity and not (ref in catalog.active and s.state != "busy")
+    }
     return dict(
         sessions=items,
+        activity=activity,
         tools=[
             dict(
                 name=name,
