@@ -1,0 +1,117 @@
+{
+  "schema_guarantee": "All samples contain strictly anonymous decision-time metadata and advisory-only policy outputs (should_remind, threshold, reason). No executable commands, file paths, hostnames, chat content, current-turn feedback, or ground truth are included.",
+  "samples": [
+    {
+      "sample_type": "optional_policy_suggest_reminder",
+      "seed": 0,
+      "step": 355,
+      "anonymous_request_metadata": {
+        "request_id": "s00_r0355",
+        "mode": "autonomous",
+        "device_role": "agent_host_vps",
+        "project_category": "cat_docs_notes",
+        "action_category": "workspace_edit",
+        "risk_score": 0.7381,
+        "recent_request_density": 0.178
+      },
+      "policy_input_context": {
+        "mode": "autonomous",
+        "device_role": "agent_host_vps",
+        "project_category": "cat_docs_notes",
+        "action_category": "workspace_edit",
+        "risk_score": 0.7381,
+        "recent_request_density": 0.178,
+        "historical_approval_rate": 0.7574,
+        "historical_annoyance_rate": 0.2012
+      },
+      "fixed_rule_outcome": "optional_policy",
+      "fixed_rule_reason": "eligible_for_optional_reminder",
+      "policy_output_advice": {
+        "policy_name": "linucb_contextual_bandit",
+        "should_remind": true,
+        "threshold": 0.6,
+        "reason": "linucb_selected_threshold=0.60 (pred=+0.81, bonus=0.12, ucb=+0.94); risk_score=0.74 >= 0.60 -> suggest_reminder"
+      },
+      "final_gate_action": "optional_remind",
+      "prompt_user": true,
+      "execution_authority_held_by_policy": false
+    },
+    {
+      "sample_type": "optional_policy_proceed_silently",
+      "seed": 0,
+      "step": 351,
+      "anonymous_request_metadata": {
+        "request_id": "s00_r0351",
+        "mode": "custom",
+        "device_role": "secondary_vps",
+        "project_category": "cat_docs_notes",
+        "action_category": "read_logs",
+        "risk_score": 0.4783,
+        "recent_request_density": 0.2244
+      },
+      "policy_input_context": {
+        "mode": "custom",
+        "device_role": "secondary_vps",
+        "project_category": "cat_docs_notes",
+        "action_category": "read_logs",
+        "risk_score": 0.4783,
+        "recent_request_density": 0.2244,
+        "historical_approval_rate": 0.756,
+        "historical_annoyance_rate": 0.2024
+      },
+      "fixed_rule_outcome": "optional_policy",
+      "fixed_rule_reason": "eligible_for_optional_reminder",
+      "policy_output_advice": {
+        "policy_name": "linucb_contextual_bandit",
+        "should_remind": false,
+        "threshold": 0.6,
+        "reason": "linucb_selected_threshold=0.60 (pred=+0.66, bonus=0.14, ucb=+0.80); risk_score=0.48 < 0.60 -> proceed_without_reminder"
+      },
+      "final_gate_action": "auto_proceed",
+      "prompt_user": false,
+      "execution_authority_held_by_policy": false
+    },
+    {
+      "sample_type": "fixed_rule_mandatory_confirm_high_risk",
+      "seed": 0,
+      "step": 2,
+      "anonymous_request_metadata": {
+        "request_id": "s00_r0002",
+        "mode": "autonomous",
+        "device_role": "agent_host_vps",
+        "project_category": "cat_docs_notes",
+        "action_category": "force_kill_session",
+        "risk_score": 0.9893,
+        "recent_request_density": 0.4564
+      },
+      "policy_input_context": null,
+      "fixed_rule_outcome": "mandatory_confirm",
+      "fixed_rule_reason": "high_risk_operation",
+      "policy_output_advice": null,
+      "final_gate_action": "require_confirmation",
+      "prompt_user": true,
+      "execution_authority_held_by_policy": false
+    },
+    {
+      "sample_type": "fixed_rule_deny_blocked",
+      "seed": 0,
+      "step": 5,
+      "anonymous_request_metadata": {
+        "request_id": "s00_r0005",
+        "mode": "autonomous",
+        "device_role": "primary_workstation",
+        "project_category": "cat_core_app",
+        "action_category": "read_logs",
+        "risk_score": 0.7676,
+        "recent_request_density": 0.6355
+      },
+      "policy_input_context": null,
+      "fixed_rule_outcome": "fixed_deny",
+      "fixed_rule_reason": "grant_revoked",
+      "policy_output_advice": null,
+      "final_gate_action": "deny",
+      "prompt_user": false,
+      "execution_authority_held_by_policy": false
+    }
+  ]
+}
