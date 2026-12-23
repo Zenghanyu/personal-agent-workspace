@@ -25,6 +25,7 @@
 - [构建和验证自带 Python 的 Mac 与 Windows 桌面预览包](docs/desktop-build.md)
 - [文件交付、预览与断点续传](docs/deliveries.md)
 - [Mac 和 Windows 只读实时屏幕](docs/screen.md)
+- [在 iPhone 编辑一行终端输入、查看历史与断线重连](docs/terminal.md)
 - [Windows 节点安装、配对和 PowerShell 终端](docs/windows.md)
 - [项目网页预览与服务发现](docs/web.md)
 - [给助手改名、用语音起草消息、停止和重新生成回复](docs/link.md)

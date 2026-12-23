@@ -97,7 +97,7 @@ struct DeviceTools: View {
             if grants.contains("terminal") {
                 NavigationLink { ShellList(device: device) } label: {
                     Label("终端", systemImage: "terminal.fill")
-                }
+                }.accessibilityIdentifier("workspaceTerminal")
             }
             if grants.contains("sessions") {
                 Button {

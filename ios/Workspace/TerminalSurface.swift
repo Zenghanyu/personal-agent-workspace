@@ -5,13 +5,20 @@ import SwiftUI
 final class ShellConnection: NSObject, ObservableObject, @preconcurrency TerminalViewDelegate {
     enum State: String {
         case connecting = "连接中", ready = "已连接", offline = "连接中断", ended = "会话已结束"
+        case denied = "终端授权已撤回"
     }
 
     @Published private(set) var state = State.connecting
     @Published private(set) var dimensions = WindowSize(cols: 80, rows: 24)
+    @Published private(set) var draft = TerminalDraft()
+    private struct Outgoing {
+        let frame: URLSessionWebSocketTask.Message
+        let draftID: UUID?
+    }
     private var stream: URLSessionWebSocketTask?
-    private var outbox: AsyncStream<URLSessionWebSocketTask.Message>.Continuation?
+    private var outbox: AsyncStream<Outgoing>.Continuation?
     private var generation = UUID()
+    private var hasConnected = false
     weak var terminal: TerminalView?
 
     func stop() {
@@ -20,14 +27,17 @@ final class ShellConnection: NSObject, ObservableObject, @preconcurrency Termina
     }
 
     private func disconnect() {
+        draft.disconnected()
+        _ = terminal?.resignFirstResponder()
         outbox?.finish()
         outbox = nil
         stream?.cancel(with: .goingAway, reason: nil)
         stream = nil
-        if state != .ended { state = .offline }
+        if state != .ended && state != .denied { state = .offline }
     }
 
     func watch(_ shell: Shell, device: Device) async {
+        guard !Task.isCancelled, state != .denied, state != .ended else { return }
         disconnect()
         let attempt = UUID()
         generation = attempt
@@ -39,23 +49,29 @@ final class ShellConnection: NSObject, ObservableObject, @preconcurrency Termina
             state = .connecting
             do {
                 let node = try Node(device)
-                if failures > 0 {
+                if failures > 0 || hasConnected {
                     let shells = try await node.listShells()
                     guard generation == attempt && !Task.isCancelled else { return }
-                    guard shells.first(where: { $0.id == shell.id })?.alive == true else {
+                    guard let current = shells.first(where: { $0.id == shell.id }), current.alive,
+                          current.project == shell.project, current.created == shell.created else {
+                        draft = TerminalDraft()
                         state = .ended
                         return
                     }
                 }
                 let socket = try node.connect(shell, size: dimensions)
                 stream = socket
-                let messages = AsyncStream<URLSessionWebSocketTask.Message>.makeStream(bufferingPolicy: .bufferingOldest(256))
+                let messages = AsyncStream<Outgoing>.makeStream(bufferingPolicy: .bufferingOldest(256))
                 outbox = messages.continuation
                 let sender = Task {
                     do {
-                        for await frame in messages.stream {
+                        for await item in messages.stream {
                             guard !Task.isCancelled, generation == attempt, socket === stream else { return }
-                            try await socket.send(frame)
+                            try await socket.send(item.frame)
+                            if let id = item.draftID, !Task.isCancelled, generation == attempt, socket === stream {
+                                // A local write does not confirm execution on the remote shell.
+                                draft.didWrite(id)
+                            }
                         }
                     } catch { socket.cancel(with: .goingAway, reason: nil) }
                 }
@@ -69,8 +85,10 @@ final class ShellConnection: NSObject, ObservableObject, @preconcurrency Termina
                     while generation == attempt && !Task.isCancelled {
                         let frame = try await socket.receive()
                         guard generation == attempt && !Task.isCancelled else { return }
+                        guard socket === stream else { throw CancellationError() }
                         if case .data(let bytes) = frame {
                             if state != .ready {
+                                hasConnected = true
                                 failures = 0
                                 state = .ready
                                 enqueue(dimensions.message)
@@ -84,6 +102,13 @@ final class ShellConnection: NSObject, ObservableObject, @preconcurrency Termina
             } catch {
                 if generation != attempt || Task.isCancelled { return }
                 disconnect()
+                switch error {
+                case NodeError.unauthorized, NodeError.forbidden:
+                    draft = TerminalDraft()
+                    state = .denied
+                    return
+                default: break
+                }
                 failures += 1
                 guard failures <= 4 else { return }
                 do { try await Task.sleep(for: .seconds(1 << failures)) } catch { return }
@@ -93,11 +118,26 @@ final class ShellConnection: NSObject, ObservableObject, @preconcurrency Termina
 
     func key(_ text: String) { enqueue(.data(Data(text.utf8))) }
 
-    private func enqueue(_ frame: URLSessionWebSocketTask.Message) {
-        guard state == .ready else { return }
+    func editDraft(_ value: String) {
+        guard state != .denied, state != .ended else { return }
+        draft.edit(value)
+    }
+    func checkedTerminal() { draft.checkedTerminal() }
+
+    func sendDraft(enter: Bool) {
+        guard state == .ready, stream != nil, outbox != nil,
+              let request = draft.prepare(enter: enter) else { return }
+        enqueue(.data(request.bytes), draftID: request.id)
+    }
+
+    private func enqueue(_ frame: URLSessionWebSocketTask.Message, draftID: UUID? = nil) {
+        guard state == .ready, let outbox else { return }
         // If a slow connection fills the queue, discard that connection's input.
         // Never replay keystrokes on a new socket.
-        if case .dropped = outbox?.yield(frame) { disconnect() }
+        guard case .enqueued = outbox.yield(Outgoing(frame: frame, draftID: draftID)) else {
+            disconnect()
+            return
+        }
     }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
@@ -143,6 +183,9 @@ struct TerminalSurface: UIViewRepresentable {
         view.inputAccessoryView = nil
         view.accessibilityIdentifier = "terminalSurface"
         let terminal = view.getTerminal()
+        // A steady caret marks the remote insertion point even while the
+        // blinking iOS caret is active in the local line editor.
+        terminal.setCursorStyle(.steadyBlock)
         link.sizeChanged(source: view, newCols: terminal.cols, newRows: terminal.rows)
         return view
     }
