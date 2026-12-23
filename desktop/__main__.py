@@ -1,5 +1,6 @@
 """Run the local Workspace pairing window with python -m desktop."""
 
+import html
 import os
 import platform
 import sys
@@ -23,7 +24,6 @@ from PySide6.QtWidgets import (
 )
 
 from desktop.awake_menu import IdleButton
-from desktop.peer_dialog import PeerDialog
 from desktop.node import (
     DesktopNode,
     SetupError,
@@ -31,6 +31,8 @@ from desktop.node import (
     capture_helper,
     project_folder,
 )
+from desktop.peer_dialog import PeerDialog
+from desktop.recent import RecentNode
 from desktop.recovery import preview_node
 from desktop.view import STYLE, brand, button, card, invitation_image, stack, text
 from device.access import capabilities
@@ -94,6 +96,14 @@ class Window(QWidget):
         self.permissions_page()
         self.scan_page()
         self.clients_page()
+        self.recent = RecentNode(node.home.parent / ".paw-desktop")
+        self.saved = None
+        try:
+            self.saved = self.recent.load()
+        except SetupError as exc:
+            self.notice.setText(str(exc))
+        if self.saved:
+            self.recent_page()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(1000)
@@ -152,10 +162,67 @@ class Window(QWidget):
             "连接服务" if self.existing else "启动并选择权限", self.start, "primary"
         )
         actions = stack(True)
+        self.return_recent = button("返回上次的目录", self.back_to_recent)
+        self.return_recent.hide()
+        actions.addWidget(self.return_recent)
         self.restore_button = button("打开原节点目录", self.pick_original)
         actions.addWidget(self.restore_button)
         actions.addWidget(self.connect_button, 1)
         layout.addLayout(actions)
+
+    def recent_page(self):
+        page, layout = card()
+        self.shortcut_page = page
+        self.pages.addWidget(page)
+        layout.addWidget(text("01   /   重新连接", "step"))
+        layout.addWidget(text("恢复与 iPhone 的连接", "title"))
+        layout.addWidget(text("在 iPhone 打开「设备 → 这台电脑 → 核对原配对」，查看地址和证书指纹。", wrap=True))
+        layout.addStretch()
+        layout.addWidget(text("已记住的节点目录", "section"))
+        location = text()
+        location.setText(location.fontMetrics().elidedText(
+            self.saved.location, Qt.TextElideMode.ElideMiddle, 610
+        ))
+        location.setToolTip("<p>" + html.escape(self.saved.location) + "</p>")
+        layout.addWidget(location)
+        layout.addWidget(text("点击后才读取原目录。确认身份和当前手机权限后连接，不会创建新配对。", wrap=True))
+        self.reconnect = button("核对原目录", self.reopen, "primary")
+        layout.addWidget(self.reconnect)
+        layout.addStretch()
+        options = stack(True)
+        self.forget_location = button("忘记目录", self.remove_location)
+        options.addWidget(self.forget_location)
+        options.addStretch()
+        self.alternate = button("其他连接方式", self.other_connections)
+        options.addWidget(self.alternate)
+        layout.addLayout(options)
+        self.pages.setCurrentWidget(page)
+
+    def other_connections(self):
+        self.notice.clear()
+        self.return_recent.setVisible(self.saved is not None)
+        self.pages.setCurrentIndex(0)
+
+    def back_to_recent(self):
+        if self.saved:
+            self.notice.clear()
+            self.pages.setCurrentWidget(self.shortcut_page)
+
+    def reopen(self):
+        self.run(lambda: self.recent.open(self.saved), lambda item: self.confirm_original(item, saved=True))
+
+    def remove_location(self):
+        if not self.confirm("忘记上次的目录？", "仅删除本机的目录记录。不会打开原目录、删除文件或撤销配对。"):
+            return
+        try:
+            self.recent.forget(self.saved)
+        except SetupError as exc:
+            self.notice.setText(str(exc))
+            return
+        self.saved = None
+        self.other_connections()
+        self.pages.removeWidget(self.shortcut_page)
+        self.shortcut_page.deleteLater()
 
     def pick_original(self):
         selected = QFileDialog.getExistingDirectory(
@@ -165,7 +232,7 @@ class Window(QWidget):
         if selected:
             self.run(lambda: preview_node(Path(selected)), self.confirm_original)
 
-    def confirm_original(self, original):
+    def confirm_original(self, original, *, saved=False):
         settings = original.settings
         role = "主设备" if settings.role == "primary" else "副设备"
         details = [
@@ -176,19 +243,49 @@ class Window(QWidget):
         ]
         if original.phones:
             details.append("已授权范围包括" + rights(original.grants) + "。")
+            if len(original.phones) == 1:
+                details.append("手机标识末六位  " + original.phones[0][0][-6:])
         if original.invites:
             pending = {g for _, grants in original.invites for g in grants}
             details.append(f"还有 {len(original.invites)} 个有效配对码，可授权" + rights(pending) + "。")
         if settings.capture:
             details.append("由此窗口启动时只使用本版本的录屏组件，系统可能需要重新授权。")
         details.append("仅打开本机可信的原目录。若服务未运行，确认后将启动服务。")
-        if self.confirm("核对原设备和手机权限", "\n\n".join(details)):
-            self.node = DesktopNode(original.home)
-            self.run(lambda: self.node.start(original=original), self.original_connected)
+        keep = False
 
-    def original_connected(self, _):
+        def remember_choice(checked):
+            # QMessageBox owns its checkbox and can destroy it as soon as exec returns.
+            nonlocal keep
+            keep = checked
+
+        remember = None
+        if not saved:
+            remember = QCheckBox("记住此目录，下次打开时核对" if not self.saved else "用此目录替换上次记住的目录")
+            remember.toggled.connect(remember_choice)
+        breakdown = []
+        if len(original.phones) > 1:
+            details.append("展开详情可按手机标识末六位核对每台手机的权限。")
+            breakdown.extend(f"手机  {cid[-6:]}    {rights(grants)}" for cid, grants in original.phones)
+        if self.confirm(
+            "核对原设备和手机权限", "\n\n".join(details), checkbox=remember, breakdown="\n".join(breakdown)
+        ):
+            self.node = DesktopNode(original.home)
+
+            def connect():
+                if saved and self.recent.load() != self.saved:
+                    raise SetupError("已记住的目录发生变化。请重新打开窗口。")
+                self.node.start(original=original)
+
+            self.run(connect, lambda _: self.original_connected(original if keep else None))
+
+    def original_connected(self, remember):
         self.permissions()
         self.show_clients()
+        if remember:
+            try:
+                self.saved = self.recent.save(remember, self.saved)
+            except SetupError as exc:
+                self.notice.setText(str(exc))
 
     def pick_project(self):
         if self.project:
@@ -454,12 +551,16 @@ class Window(QWidget):
         ):
             self.notice.setText("无法打开交付目录，请核对本机目录权限。")
 
-    def confirm(self, title, details):
+    def confirm(self, title, details, *, checkbox=None, breakdown=""):
         box = QMessageBox(self)
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setWindowTitle("Workspace")
         box.setText(title)
         box.setInformativeText(details)
+        if breakdown:
+            box.setDetailedText(breakdown)
+        if checkbox is not None:
+            box.setCheckBox(checkbox)
         accept = box.addButton("确认", QMessageBox.ButtonRole.AcceptRole)
         cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(cancel)

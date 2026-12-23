@@ -1,6 +1,8 @@
 """Original directory selection using disposable identities and loopback TLS."""
 
+import json
 import os
+import shutil
 import socket
 import ssl
 import tempfile
@@ -11,6 +13,7 @@ from unittest.mock import patch
 import httpx
 
 from desktop.node import DesktopNode, SetupError, verify_service
+from desktop.recent import RecentNode
 from desktop.recovery import preview_node
 from desktop.test_node import ephemeral_settings
 from device.config import Settings
@@ -32,6 +35,105 @@ class OriginalNodeTests(unittest.TestCase):
 
     def contents(self):
         return {f.name: f.read_bytes() for f in self.home.iterdir() if f.is_file()}
+
+    def test_shortcut_has_no_credentials_and_refreshes_current_permissions(self):
+        folder = self.root / "local"
+        shortcut = RecentNode(folder)
+        self.assertIsNone(shortcut.load())
+        self.assertFalse(folder.exists())
+        original = preview_node(self.home)
+        saved = shortcut.save(original, None)
+        raw = shortcut.file.read_text(encoding="utf8")
+        self.assertEqual(set(json.loads(raw)), {"identity", "location"})
+        for private in [self.phone["token"], self.phone["id"], self.invite["code"],
+                        original.pin, self.settings.name, self.settings.address, "upload"]:
+            self.assertNotIn(private, raw)
+        if os.name == "posix":
+            self.assertFalse(shortcut.file.stat().st_mode & 0o077)
+        self.store.set_grants(self.phone["id"], {"files"})
+        self.store.invite(self.settings, ["sessions"])
+        live = RecentNode(folder).open(saved)
+        self.assertEqual(live.grants, {"files"})
+        self.assertEqual(len(live.invites), 1)
+        self.local.assert_not_called()
+        self.node.start(original=live)
+        self.assertEqual(self.node.pin, original.pin)
+        self.assertEqual(self.node.store.clients()[0]["id"], self.phone["id"])
+        shortcut.forget(saved)
+        self.assertIsNone(shortcut.load())
+        self.assertTrue(self.node.serving)
+
+    def test_missing_original_and_restored_copy_require_explicit_selection(self):
+        shortcut = RecentNode(self.root / "local")
+        saved = shortcut.save(preview_node(self.home), None)
+        moved = self.home.rename(self.root / "moved")
+        with self.assertRaises(SetupError):
+            shortcut.open(saved)
+        self.assertFalse(self.home.exists())
+        shutil.copytree(moved, self.home)
+        self.assertEqual(preview_node(self.home).pin, self.invite["pin"])
+        with self.assertRaisesRegex(SetupError, "已变化"):
+            shortcut.open(saved)
+        self.local.assert_not_called()
+        with patch("desktop.recent.preview_node", side_effect=AssertionError):
+            shortcut.forget(saved)
+        self.assertTrue(moved.is_dir() and self.home.is_dir())
+
+    def test_shortcut_rejects_changes_of_identity_or_replacement_while_open(self):
+        shortcut = RecentNode(self.root / "local")
+        saved = shortcut.save(preview_node(self.home), None)
+        self.settings.replace(self.home, port=17445 if self.settings.port != 17445 else 17446)
+        with self.assertRaisesRegex(SetupError, "已变化"):
+            shortcut.open(saved)
+        current = preview_node(self.home)
+        second = shortcut.save(current, saved)
+        with self.assertRaises(SetupError):
+            shortcut.forget(saved)
+        with self.assertRaises(SetupError):
+            shortcut.save(current, saved)
+        with self.assertRaises(SetupError):
+            shortcut.open(saved)
+        self.assertEqual(shortcut.load(), second)
+        self.local.assert_not_called()
+
+    def test_invalid_shortcuts_never_redirect_reads_or_writes(self):
+        shortcut = RecentNode(self.root / "local")
+        node = preview_node(self.home)
+        record = shortcut.save(node, None)
+        with patch("desktop.recent.preview_node", side_effect=AssertionError):
+            for contents in [b"broken", b" " * 65537, json.dumps(
+                {"location": "../relative", "identity": record.identity}
+            ).encode()]:
+                shortcut.file.write_bytes(contents)
+                with self.assertRaises(SetupError):
+                    shortcut.open(record)
+                with self.assertRaises(SetupError):
+                    shortcut.save(node, record)
+                self.assertEqual(shortcut.file.read_bytes(), contents)
+            if os.name == "posix":
+                shortcut.file.unlink()
+                shortcut.file.symlink_to(self.home / "config.json")
+                before = self.contents()
+                with self.assertRaises(SetupError):
+                    shortcut.forget(record)
+                with self.assertRaises(SetupError):
+                    shortcut.save(node, record)
+                self.assertEqual(self.contents(), before)
+        self.assertEqual(list(shortcut.root.iterdir()), [shortcut.file])
+
+    def test_busy_shortcut_is_not_changed_by_a_second_window(self):
+        shortcut = RecentNode(self.root / "local")
+        profile = preview_node(self.home)
+        saved = shortcut.save(profile, None)
+        other = RecentNode(shortcut.root)
+        with shortcut._edit(saved):
+            with self.assertRaises(SetupError):
+                other.forget(saved)
+            with self.assertRaises(SetupError):
+                other.save(profile, saved)
+        self.assertEqual(other.load(), saved)
+        other.forget(saved)
+        self.assertIsNone(shortcut.load())
 
     def test_preview_no_writes_or_secrets_then_reconnect_with_original_credential(self):
         original = self.contents()

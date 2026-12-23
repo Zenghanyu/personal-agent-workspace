@@ -18,8 +18,8 @@ from unittest.mock import patch
 import httpx
 import zxingcpp
 from PIL import Image
-from PySide6.QtCore import QBuffer, QIODevice
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QBuffer, QIODevice, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop.__main__ import Window
 from desktop.bundle_check import sample_session
@@ -266,6 +266,104 @@ class WindowTests(unittest.TestCase):
         self.assertIn(phone["id"][-6:], self.win.phones.currentItem().text())
         self.assertEqual(self.win.client_details.text(), "浏览与下载")
         self.assertFalse(self.node.home.exists())
+        self.assertFalse(self.win.recent.root.exists())
+
+    def test_opt_in_shortcut_requires_confirmation_after_reopening(self):
+        original = DesktopNode(self.node.home.parent / "原节点")
+        self.addCleanup(original.close)
+        original.start(name="Studio", role="primary")
+        invite = original.invite({"files", "upload"})
+        store = original.store
+        phone = store.enroll(invite["code"], "iPhone")
+        original.close()
+        choose = "desktop.__main__.QFileDialog.getExistingDirectory"
+
+        seen = []
+        dialog_exec = QMessageBox.exec
+
+        def remember(box):
+            def accept():
+                checkbox = box.checkBox()
+                if checkbox is not None:
+                    seen.append(checkbox.isChecked())
+                    checkbox.click()
+                next(b for b in box.buttons() if box.buttonRole(b) == QMessageBox.ButtonRole.AcceptRole).click()
+            QTimer.singleShot(0, accept)
+            return dialog_exec(box)
+
+        with patch(choose, return_value=str(original.home)), patch.object(QMessageBox, "exec", remember):
+            self.win.restore_button.click()
+            self.settle(3)
+        self.assertEqual(seen, [False])
+        saved = self.win.recent.load()
+        self.assertIsNotNone(saved)
+        self.win.close()
+        store.set_grants(phone["id"], {"files"})
+        with patch("desktop.recent.preview_node", side_effect=AssertionError) as read:
+            self.win = Window(self.node)
+            self.addCleanup(self.win.close)
+            self.win.show()
+            self.settle(4)
+            self.win.alternate.click()
+            self.settle(0)
+            self.win.return_recent.click()
+            self.settle(4)
+            read.assert_not_called()
+        self.assertFalse(self.win.node.serving)
+        with patch.object(self.win, "confirm", return_value=False) as confirm:
+            self.win.reconnect.click()
+            self.settle(4)
+            details = confirm.call_args.args[1]
+            self.assertIn(phone["id"][-6:], details)
+            self.assertNotIn("上传文件", details)
+            self.assertFalse(self.win.node.serving)
+        with patch.object(self.win, "confirm", return_value=True):
+            self.win.reconnect.click()
+            self.settle(3)
+        self.assertEqual(self.win.node.pin, invite["pin"])
+        self.assertEqual(self.win.client_details.text(), "浏览与下载")
+        self.assertEqual(self.win.recent.load(), saved)
+        self.win.close()
+        self.win = Window(self.node)
+        self.addCleanup(self.win.close)
+        self.win.show()
+        with patch.object(self.win, "confirm", return_value=True), patch(
+            "desktop.recent.preview_node", side_effect=AssertionError
+        ) as read:
+            self.win.forget_location.click()
+            self.settle(0)
+            read.assert_not_called()
+        self.assertFalse(self.win.recent.file.exists())
+        self.assertEqual(store.clients()[0]["id"], phone["id"])
+        self.assertFalse(self.node.home.exists())
+
+    def test_multiple_phone_preview_and_failed_launch_do_not_save(self):
+        original = DesktopNode(self.node.home.parent / "Primary")
+        self.addCleanup(original.close)
+        original.start(name="Test", role="primary")
+        first = original.store.enroll(original.invite({"files"})["code"], "One")
+        second = original.store.enroll(original.invite(set())["code"], "Two")
+        original.close()
+        captured = []
+
+        def accept(title, details, *, checkbox, breakdown):
+            captured.append(breakdown)
+            checkbox.setChecked(True)
+            return True
+
+        with (
+            patch("desktop.__main__.QFileDialog.getExistingDirectory", return_value=str(original.home)),
+            patch.object(self.win, "confirm", accept),
+            patch("desktop.node.local_address", side_effect=SetupError("离线")),
+        ):
+            self.win.restore_button.click()
+            self.settle(0)
+        self.assertIn("离线", self.win.notice.text())
+        self.assertEqual(set(captured[0].splitlines()), {
+            f"手机  {first['id'][-6:]}    浏览与下载", f"手机  {second['id'][-6:]}    仅设备状态"
+        })
+        self.assertFalse(self.win.recent.root.exists())
+        self.assertFalse(self.win.node.serving)
 
     def test_failed_original_selection_never_initializes_that_folder(self):
         empty = self.node.home.parent / "empty"

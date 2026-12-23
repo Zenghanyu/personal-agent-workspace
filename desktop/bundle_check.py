@@ -179,6 +179,53 @@ def terminal_roundtrip(client, tls, manager):
         require(client.delete(path).status_code == 204, "terminal cleanup")
 
 
+def reconnect_window(app, root, profile):
+    """Exercise the packaged dialog with the temporary node from this check only."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    from desktop.__main__ import DesktopNode, Window
+
+    require(profile.home == root / "node" and profile.settings.address == "127.0.0.1", "test home")
+    window = Window(DesktopNode(root / "unused"))
+    window.show()
+    app.processEvents()
+
+    def confirm_test_folder():
+        box = app.activeModalWidget()
+        if not isinstance(box, QMessageBox) or box.parent() is not window:
+            return
+        if str(profile.home) in box.informativeText() and box.checkBox() and not box.checkBox().isChecked():
+            box.checkBox().click()
+            for option in box.buttons():
+                if box.buttonRole(option) == QMessageBox.ButtonRole.AcceptRole:
+                    option.click()
+                    return
+        box.reject()
+
+    def timeout():
+        for box in window.findChildren(QMessageBox):
+            box.reject()
+
+    timer = QTimer(window)
+    timer.setSingleShot(True)
+    timer.timeout.connect(timeout)
+    try:
+        timer.start(5000)
+        QTimer.singleShot(0, confirm_test_folder)
+        window.confirm_original(profile)
+        timer.stop()
+        deadline = time.monotonic() + 20
+        while window.job and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.02)
+        require(window.node.serving and window.saved and window.recent.load() == window.saved, "remember dialog")
+        return window
+    except BaseException:
+        window.close()
+        raise
+
+
 def verify(terminal=False):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from desktop.__main__ import DesktopNode, QApplication, Window
@@ -256,7 +303,12 @@ def verify(terminal=False):
                 node.close()
                 profile = preview_node(home)
                 require(profile.pin == invite["pin"] and len(profile.phones) == 1, "original pairing preview")
-                node.start(original=profile)
+                restarted = reconnect_window(app, root, profile)
+                recent, saved = restarted.recent, restarted.saved
+                restarted.close()
+                node.start(original=recent.open(saved))
+                recent.forget(saved)
+                require(recent.load() is None, "forgotten folder")
                 require(node.pin == invite["pin"], "restart")
                 with httpx.Client(
                     base_url=invite["endpoint"], verify=tls, trust_env=False, timeout=25
@@ -281,7 +333,7 @@ def verify(terminal=False):
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder, shortcut dialog"
         + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )
