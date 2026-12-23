@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -313,10 +314,14 @@ class Window(QWidget):
         layout.addWidget(self.explanation)
         row = stack(True)
         self.add_folder = button("添加项目", self.add_first_project)
+        self.project_list = button("已登记项目", self.show_projects)
+        self.more_projects = button("添加其他项目", self.add_another_project)
         self.folder_hint = text("添加后，可单独授权发现会话、查看回复和接续。", wrap=True)
         self.add_folder.hide()
         self.folder_hint.hide()
         row.addWidget(self.add_folder)
+        row.addWidget(self.project_list)
+        row.addWidget(self.more_projects)
         row.addWidget(self.folder_hint, 1)
         layout.addLayout(row)
         self.options = {}
@@ -470,10 +475,16 @@ class Window(QWidget):
         self.fields = allowed
         self.add_folder.setVisible(node.can_add_project())
         self.folder_hint.setVisible(node.can_add_project())
+        count = len(node.settings.projects)
+        self.project_list.setVisible(bool(count))
+        self.project_list.setText(f"查看项目 · {count}")
+        self.more_projects.setVisible(node.can_extend_projects())
         if len(node.settings.projects) == 1:
             project = next(iter(node.settings.projects))
             short = self.summary.fontMetrics().elidedText(project, Qt.TextElideMode.ElideMiddle, 220)
             self.notes["sessions"].setText(f"可查看「{short}」的 Agent 会话和状态")
+        elif count:
+            self.notes["sessions"].setText(f"可查看全部 {count} 个已登记项目的 Agent 会话和状态")
         previous = set(record["grants"]) if record else set()
         self.resume_ready = False
         if "resume" in allowed:
@@ -517,15 +528,66 @@ class Window(QWidget):
             "取消后续手机配对或权限修改不会移除该项目。",
         ):
             return
+        self.save_project(lambda: self.node.add_project(folder))
+
+    def project_details(self):
+        return "\n\n".join(f"{name}\n{folder}" for name, folder in self.node.settings.projects.items())
+
+    def show_projects(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("已登记项目")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("这台电脑的项目权限适用于全部已登记项目。")
+        box.setInformativeText(self.project_details())
+        box.exec()
+
+    def add_another_project(self):
+        value = QFileDialog.getExistingDirectory(self, "选择另一个独立的项目目录")
+        if not value:
+            return
+        try:
+            folder = project_folder(self.node.home, value)
+        except SetupError as exc:
+            self.notice.setText(str(exc))
+            return
+        name, accepted = QInputDialog.getText(
+            self, "添加其他项目", "手机上显示的项目名（不会重命名文件夹）", text=folder.name
+        )
+        if accepted:
+            self.run(lambda: self.node.preview_project(folder, name), self.confirm_project)
+
+    def confirm_project(self, review):
+        phones = []
+        for client, grants in review.phones:
+            label = rights(grants)
+            if "resume" in grants and not review.resume:
+                label += "（本机接续未开启）"
+            phones.append(f"尾号 {client[-6:]}  ·  {label}")
+        scope = (
+            f"以下 {len(phones)} 台手机的现有权限会覆盖新项目。\n" + "\n".join(phones[:4])
+            if phones else "目前没有手机持有项目或终端权限。"
+        )
+        if len(phones) > 4:
+            scope += f"\n另有 {len(phones) - 4} 台，请展开详细信息核对。"
+        if self.confirm(
+            f"在这台电脑上添加「{review.name}」？",
+            f"{review.folder}\n\n{scope}\n\n"
+            "保存后立即生效。已获接续权限的手机可让 Agent 执行命令和修改文件。"
+            "不会安装项目回调。取消后续配对或权限修改不会移除此项目。",
+            breakdown="\n".join(phones) if len(phones) > 4 else "",
+        ):
+            self.save_project(lambda: self.node.add_reviewed_project(review))
+
+    def save_project(self, save):
         selected = {key for key in self.fields if self.options[key].isChecked()}
         record = self.editing
 
         def refresh(_):
             self.permissions(record=record)
-            for key in self.fields:
+            for key in self.options:
                 self.options[key].setChecked(key in selected)
 
-        self.run(lambda: self.node.add_project(folder), refresh)
+        self.run(save, refresh)
 
     def toggle_upload(self, enabled):
         if not enabled:
@@ -572,6 +634,15 @@ class Window(QWidget):
         record = self.editing
         previous = set(record["grants"]) if record else set()
         warnings = []
+        projects = self.node.settings.projects
+        breakdown = ""
+        if len(projects) > 1 and (grants - previous) & {"sessions", "replies", "resume", "terminal"}:
+            warnings.append(f"项目权限适用于这台电脑上全部 {len(projects)} 个已登记项目。")
+            if len(projects) <= 3:
+                warnings.append(self.project_details())
+            else:
+                warnings.append("请展开详细信息核对全部名称和目录。")
+                breakdown = self.project_details()
         if "terminal" in grants - previous:
             warnings.append("终端允许手机以当前系统账号执行任意命令，包括修改和删除文件。")
         if "screen" in grants - previous:
@@ -579,13 +650,15 @@ class Window(QWidget):
         if "replies" in grants - previous:
             warnings.append("手机能读取已登记项目中的最近公开回复，可能包含代码和私人信息。")
         if "resume" in grants - previous:
-            projects = self.node.settings.projects
-            if len(projects) != 1 or "sessions" not in grants or "resume" not in self.fields:
+            if not projects or "sessions" not in grants or "resume" not in self.fields:
                 self.notice.setText("请先授权发现会话，并核对项目和服务状态。")
                 return
-            name, folder = next(iter(projects.items()))
+            if len(projects) == 1:
+                name, folder = next(iter(projects.items()))
+                warnings.append(f"允许手机接续项目「{name}」的 Agent 会话？\n{folder}")
+            else:
+                warnings.append("允许手机接续这些项目的 Agent 会话？")
             warnings.append(
-                f"允许手机接续项目「{name}」的 Agent 会话？\n{folder}\n"
                 "Agent 可按电脑账号和工具本身的权限读取或修改文件、执行命令并使用模型额度。"
                 "项目目录仅用于筛选会话，无法限制工具访问其他位置。"
             )
@@ -598,13 +671,15 @@ class Window(QWidget):
                 self.show_clients()
                 return
             warnings.insert(0, "保存后的权限为" + rights(effective) + "。")
-            if self.confirm("修改尾号 " + record["id"][-6:] + " 的手机权限？", "\n".join(warnings)):
+            if self.confirm(
+                "修改尾号 " + record["id"][-6:] + " 的手机权限？", "\n".join(warnings), breakdown=breakdown
+            ):
                 self.run(
                     lambda: self.node.change_permissions(record, fields, grants),
                     lambda _: self.show_clients(),
                 )
             return
-        if warnings and not self.confirm("确认授予敏感权限？", "\n".join(warnings)):
+        if warnings and not self.confirm("确认授予敏感权限？", "\n".join(warnings), breakdown=breakdown):
             return
         self.run(lambda: self.node.invite(grants), self.show_invite)
 

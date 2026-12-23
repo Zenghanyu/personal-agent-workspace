@@ -14,6 +14,8 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
 import uvicorn
@@ -30,6 +32,21 @@ from device.sessions import COMMANDS, agent_command
 
 ROOT = Path(__file__).resolve().parent.parent
 GRANTS = frozenset({"sessions", "replies", "files", "upload", "terminal", "screen"})
+PROJECT_GRANTS = frozenset({"sessions", "replies", "resume", "review", "terminal"})
+
+
+@dataclass(frozen=True)
+class ProjectAddition:
+    name: str
+    folder: Path
+    phones: tuple[tuple[str, tuple[str, ...]], ...]
+    roots: tuple
+    node_id: str
+    resume: bool
+
+
+def project_key(name):
+    return unicodedata.normalize("NFKC", name.strip()).casefold()
 
 
 def local_address():
@@ -87,6 +104,30 @@ def project_folder(home, project):
     except (OSError, RuntimeError) as exc:
         raise SetupError("无法检查项目目录。请核对文件夹和访问权限。") from exc
     return folder
+
+
+def project_roots(home, settings, extra=None):
+    """Bind the local confirmation to the same folders, including existing roots."""
+    roots = []
+    projects = dict(settings.projects)
+    if extra:
+        projects.update([extra])
+    try:
+        delivery = settings.directory.resolve()
+        for name, folder in projects.items():
+            if project_folder(home, folder) != folder:
+                raise SetupError("项目目录已改变，请重新核对。")
+            if delivery.is_relative_to(folder) or folder.is_relative_to(delivery):
+                raise SetupError("项目目录不能与文件交付目录重叠。")
+            info = folder.stat()
+            identity = (info.st_dev, info.st_ino)
+            for _, previous, stamp in roots:
+                if identity == stamp or folder.is_relative_to(previous) or previous.is_relative_to(folder):
+                    raise SetupError("项目目录重复或互相包含，请选择独立的目录。")
+            roots.append((name, folder, identity))
+    except (OSError, RuntimeError) as exc:
+        raise SetupError("无法核对项目目录，请检查文件夹和访问权限。") from exc
+    return tuple(roots)
 
 
 def new_settings(home, address, name, role, project=None, screen=False, terminal=False):
@@ -281,10 +322,14 @@ class DesktopNode:
         allowed = capabilities(self.settings) & GRANTS
         if not self.settings.projects:
             allowed.discard("sessions")
-        # This window can enable local support for its single project. It does
-        # not activate dormant grants on an external service or advanced host.
-        if self.owned and len(self.settings.projects) == 1 and self.settings.role != "host":
-            allowed.add("resume")
+        # Resume applies to all registered projects on this device.
+        if self.serving and self.settings.projects and self.settings.role != "host":
+            try:
+                project_roots(self.home, self.settings)
+            except SetupError:
+                pass
+            else:
+                allowed.add("resume")
         try:
             with root_fd(self.settings.directory):
                 pass
@@ -295,12 +340,6 @@ class DesktopNode:
     def resume_status(self):
         if "resume" not in self.available():
             return False, "请通过原服务管理方式配置接续。"
-        folder = next(iter(self.settings.projects.values()))
-        try:
-            if project_folder(self.home, folder) != folder:
-                return False, "项目目录已改变，请重新核对。"
-        except SetupError as exc:
-            return False, str(exc)
         if not shutil.which("ruby"):
             return False, "未找到 Ruby。安装后重新打开电脑端，仍可只读查看。"
         tools = [name for name in COMMANDS if agent_command(name)]
@@ -347,6 +386,50 @@ class DesktopNode:
             updated = self._disk_settings().replace(self.home, projects={folder.name: folder})
             self.settings.projects = updated.projects
 
+    def can_extend_projects(self):
+        settings = self.settings
+        return (
+            self.serving and settings.role != "host" and bool(settings.projects)
+            and not settings.gateway and not settings.via_host
+        )
+
+    def _project_addition(self, db, folder, name):
+        if not self.can_extend_projects():
+            raise SetupError("请通过原服务管理方式添加项目。")
+        name = name.strip()
+        key = project_key(name)
+        if not key or len(name) > 255 or not name.isprintable() or "/" in key or "\\" in key:
+            raise SetupError("请使用 1 至 255 个可见字符作为项目名，不能包含路径分隔符。")
+        settings = self.settings
+        if any(key == project_key(item) for item in (*settings.projects, *settings.previews)):
+            raise SetupError("项目名与已登记的项目或网页重名，请换一个显示名称。")
+        roots = project_roots(self.home, settings, (name, folder))
+        invites = db.execute("SELECT grants FROM invites WHERE expires>?", (int(time.time()),))
+        if any(PROJECT_GRANTS.intersection(json.loads(row[0])) for row in invites):
+            raise SetupError("仍有项目相关配对码，请先取消、完成配对或等待过期。")
+        phones = []
+        for row in db.execute("SELECT id,grants FROM clients WHERE revoked IS NULL ORDER BY id"):
+            grants = PROJECT_GRANTS.intersection(json.loads(row["grants"]))
+            if grants:
+                phones.append((row["id"], tuple(sorted(grants))))
+        return ProjectAddition(name, folder, tuple(phones), roots, settings.id, settings.resume)
+
+    def preview_project(self, folder, name):
+        self.verify_owned()
+        with self.store.db() as db:
+            db.execute("BEGIN")
+            return self._project_addition(db, folder, name)
+
+    def add_reviewed_project(self, review):
+        self.verify_owned()
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if self._project_addition(db, review.folder, review.name) != review:
+                raise SetupError("目录或手机权限已改变，请重新确认项目。")
+            projects = {**self.settings.projects, review.name: review.folder}
+            updated = self._disk_settings().replace(self.home, projects=projects)
+            self.settings.projects = updated.projects
+
     def prepare_resume(self, record=None):
         ready, reason = self.resume_status()
         if not ready:
@@ -379,6 +462,8 @@ class DesktopNode:
             raise SetupError("查看回复需要同时允许发现项目会话。")
         if "resume" in grants and "sessions" not in grants:
             raise SetupError("接续工作需要同时允许发现项目会话。")
+        if "resume" in grants and self.serving:
+            project_roots(self.home, self.settings)
         if not grants <= self.available() or ("upload" in grants and "files" not in grants):
             raise SetupError("请选择可用权限，上传需要同时允许下载。")
         if Settings.load(self.home) != self._disk_settings() or local_address() != self.settings.address:

@@ -205,12 +205,15 @@ class Catalog:
         self.lock = asyncio.Lock()
         self.entries = {}
         self.scanned = 0
+        self.scanned_projects = None
         self.active = set()
 
     async def refresh(self, *, force=False):
         async with self.lock:
-            if force or time.monotonic() - self.scanned > 4:
+            projects = tuple(self.settings.projects.items())
+            if force or projects != self.scanned_projects or time.monotonic() - self.scanned > 4:
                 self.entries = await asyncio.to_thread(scan, self.settings)
+                self.scanned_projects = projects
                 self.scanned = time.monotonic()
             return self.entries
 

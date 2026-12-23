@@ -160,16 +160,93 @@ class ProjectGrantTests(unittest.TestCase):
         self.assertFalse(self.config.resume or Settings.load(self.home).resume)
         self.assertEqual(self.node.invite({"sessions"})["grants"], ["sessions"])
 
-    def test_external_service_and_multiple_projects_never_offer_activation(self):
+    def test_external_service_and_invalid_roots_never_offer_activation(self):
         other = DesktopNode(self.home)
         self.addCleanup(other.close)
         other.start()
+        self.assertFalse(other.can_extend_projects())
+        with self.assertRaises(SetupError):
+            other.preview_project(self.project, "outside")
         self.assertNotIn("resume", other.available())
         with self.assertRaises(SetupError):
             other.invite(self.grants)
         self.config.projects["second"] = self.home.parent
         self.assertNotIn("resume", self.node.available())
         self.assertFalse(self.config.resume or Settings.load(self.home).resume)
+
+    def test_additional_project_keeps_credentials_and_inactive_grants_after_restart(self):
+        second = self.home.parent / "Another" / self.project.name
+        second.mkdir(parents=True)
+        clients = []
+        for grants in ({"sessions", "review"}, self.grants, {"files"}, {"terminal"}):
+            code = self.store.invite(self.config, grants)["code"]
+            clients.append(self.store.enroll(code, "same name"))
+        self.store.invite(self.config, {"files"})
+        review = self.node.preview_project(second, "  Other  ")
+        self.assertFalse(review.resume)
+        self.assertEqual(review.name, "Other")
+        wanted = {c["id"]: tuple(c["grants"]) for c in clients if "files" not in c["grants"]}
+        self.assertEqual(dict(review.phones), wanted)
+        self.assertEqual(Settings.load(self.home).projects, {"项目": self.project})
+        self.node.add_reviewed_project(review)
+        self.node.close()
+        self.node.start()
+        self.assertEqual(self.node.settings.projects, {"项目": self.project, "Other": second})
+        self.assertFalse(self.node.settings.resume)
+        for client in clients:
+            current = self.node.store.authenticate("Bearer " + client["token"])
+            self.assertEqual(current["grants"], client["grants"])
+        with self.assertRaisesRegex(SetupError, "已有接续"):
+            self.node.invite(self.grants)
+
+    def test_additional_project_rechecks_invites_permissions_and_replacement(self):
+        second = self.home.parent / "Second"
+        second.mkdir()
+        review = self.node.preview_project(second, "Second")
+        invite = self.store.invite(self.config, {"sessions"})
+        with self.assertRaisesRegex(SetupError, "配对码"):
+            self.node.add_reviewed_project(review)
+        with self.assertRaisesRegex(SetupError, "配对码"):
+            self.node.preview_project(second, "Second")
+        phone = self.store.enroll(invite["code"], "after review")
+        with self.assertRaisesRegex(SetupError, "权限"):
+            self.node.add_reviewed_project(review)
+        review = self.node.preview_project(second, "Second")
+        self.store.set_grants(phone["id"], {"sessions", "replies"})
+        with self.assertRaisesRegex(SetupError, "权限"):
+            self.node.add_reviewed_project(review)
+        for folder in (self.project, second):
+            review = self.node.preview_project(second, "Second")
+            folder.rename(folder.with_suffix(".old"))
+            folder.mkdir()
+            with self.assertRaisesRegex(SetupError, "目录"):
+                self.node.add_reviewed_project(review)
+        self.assertEqual(Settings.load(self.home).projects, {"项目": self.project})
+        self.assertEqual(self.config.projects, {"项目": self.project})
+
+    def test_aliases_overlaps_and_stale_configuration_do_not_replace_projects(self):
+        second = self.home.parent / "Second"
+        second.mkdir()
+        self.node.add_reviewed_project(self.node.preview_project(second, "My Project"))
+        nested = second / "Nested"
+        nested.mkdir()
+        third = self.home.parent / "Third"
+        third.mkdir()
+        for folder in (second, nested, self.home, self.home.parent):
+            with self.subTest(folder=folder), self.assertRaises(SetupError):
+                self.node.preview_project(folder, "Duplicate")
+        for name in ("", "MY project ", "Ｍｙ Project", "A\nB", "A/B", "a\\b", "X" * 256):
+            with self.subTest(name=name), self.assertRaises(SetupError):
+                self.node.preview_project(third, name)
+        self.node.invite(self.grants)
+        self.assertTrue(self.config.resume)
+        self.node.cancel()
+        review = self.node.preview_project(third, "Third")
+        self.config.replace(self.home, name="changed")
+        with self.assertRaises(SetupError):
+            self.node.add_reviewed_project(review)
+        self.assertEqual(Settings.load(self.home).name, "changed")
+        self.assertNotIn("Third", self.config.projects)
 
 
 class PairingTests(unittest.TestCase):

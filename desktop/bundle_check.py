@@ -22,14 +22,14 @@ def require(success, stage):
         raise RuntimeError("Workspace package check failed at " + stage)
 
 
-def sample_session(root):
-    project = root / "Example"
+def sample_session(root, name="Example", identifier="qa-omp"):
+    project = root / name
     project.mkdir()
     transcripts = root / "sessions"
-    transcripts.mkdir()
-    source = transcripts / "sample.jsonl"
+    transcripts.mkdir(exist_ok=True)
+    source = transcripts / ("sample.jsonl" if identifier == "qa-omp" else f"{identifier}.jsonl")
     rows = [
-        dict(type="session", id="qa-omp", cwd=str(project)),
+        dict(type="session", id=identifier, cwd=str(project)),
         dict(type="message", message=dict(role="assistant", stopReason="stop")),
     ]
     source.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -324,6 +324,16 @@ def verify(terminal=False):
                     )
                     require(client.get("/api/peer-setup").status_code == 404, "setup closed by default")
                     check_resume(client, node, "resume" in grants)
+                    second, _ = sample_session(root, "Second", "qa-other")
+                    change = node.preview_project(second, "Other")
+                    require(len(change.phones) == 1, "review second project access")
+                    node.add_reviewed_project(change)
+                    status = client.get("/api/status").raise_for_status().json()
+                    require(status["projects"] == ["Example", "Other"], "second project")
+                    require(set(status["grants"]) == grants - {"resume"}, "no grant changes")
+                    sessions = client.get("/api/sessions").raise_for_status().json()["sessions"]
+                    require({s["project"] for s in sessions} == {"Example", "Other"}, "live project list")
+                    require(not any(s["resumable"] for s in sessions), "still read-only")
                     if terminal:
                         terminal_roundtrip(client, tls, node.server.config.app.state.terminals)
                     file_url = finish_transfer(client, *transfer)
@@ -333,7 +343,7 @@ def verify(terminal=False):
             finally:
                 node.close()
     print(
-        "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder, shortcut dialog"
+        "Workspace package checked: UI, QR, TLS, pairing, restart, setup closed, file resume, revocation, first project, original folder, shortcut dialog, multiple projects"
         + (", assisted session" if "resume" in grants else ", read-only without Ruby")
         + (", terminal" if terminal else "")
     )

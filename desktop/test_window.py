@@ -530,6 +530,57 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(client.get("/api/sessions").status_code, 403)
             self.assertEqual(self.node.pin, invite["pin"])
 
+    def test_second_project_previews_real_phones_and_refreshes_live_catalog(self):
+        root = self.node.home.parent
+        self.win.project, roots = sample_session(root)
+        second, _ = sample_session(root, "Other", "qa-second")
+        self.enterContext(patch("device.catalog.roots", return_value=roots))
+        self.enterContext(patch.object(self.node, "resume_status", return_value=(True, "OMP")))
+        self.enterContext(patch("desktop.__main__.QFileDialog.getExistingDirectory", return_value=str(second)))
+        label = self.enterContext(patch("desktop.__main__.QInputDialog.getText", return_value=("Mobile", True)))
+        self.win.connect_button.click()
+        self.settle(1)
+        self.assertTrue(self.win.more_projects.isVisible())
+        self.win.options["sessions"].click()
+        invite = self.scan()
+        tls = ssl.create_default_context(cafile=str(self.node.home / "identity.pem"))
+        with httpx.Client(base_url=invite["endpoint"], verify=tls, trust_env=False) as client:
+            phone = client.post("/api/pair", json=dict(code=invite["code"], name="existing")).json()
+            client.headers["Authorization"] = "Bearer " + phone["token"]
+            self.win.tick()
+            self.settle(3)
+            self.win.edit.click()
+            self.settle(1)
+            self.win.options["replies"].click()
+            read = self.node.store.enroll(self.node.invite({"sessions"})["code"], "two")
+            files = self.node.store.enroll(self.node.invite({"files"})["code"], "three")
+            self.assertEqual(len(client.get("/api/sessions").json()["sessions"]), 1)
+            with patch.object(self.win, "confirm", return_value=False) as dialog:
+                self.win.more_projects.click()
+                self.settle(1)
+                label.assert_called_once()
+                self.assertIn("Mobile", dialog.call_args.args[0])
+                details = dialog.call_args.args[1]
+                for text in (str(second), phone["id"][-6:], read["id"][-6:], "发现项目会话"):
+                    self.assertIn(text, details)
+                self.assertNotIn(files["id"][-6:], details)
+                self.assertEqual(client.get("/api/status").json()["projects"], ["Example"])
+            with patch.object(self.win, "confirm", return_value=True):
+                self.win.more_projects.click()
+                self.settle(1)
+            self.assertIn("2", self.win.project_list.text())
+            self.assertTrue(self.win.options["replies"].isChecked())
+            self.assertEqual(self.win.editing["id"], phone["id"])
+            self.assertEqual(client.get("/api/status").json()["grants"], ["sessions"])
+            rows = client.get("/api/sessions").json()["sessions"]
+            self.assertEqual({row["project"] for row in rows}, {"Example", "Mobile"})
+            self.win.options["resume"].click()
+            with patch.object(self.win, "confirm", return_value=False) as dialog:
+                self.win.make.click()
+                for text in ("全部 2 个", str(second), str(self.win.project), "模型额度"):
+                    self.assertIn(text, dialog.call_args.args[1])
+            self.assertFalse(self.node.settings.resume)
+
     def test_resume_needs_discovery_and_clear_project_confirmation(self):
         self.win.project, roots = sample_session(self.node.home.parent)
         self.enterContext(patch("device.catalog.roots", return_value=roots))
