@@ -464,12 +464,15 @@ extension Fleet {
               devices.contains(where: { $0.client == coordinator.client && $0.address == coordinator.address }),
               online[coordinator.id] != nil else { throw WorkFailure(code: "session_changed") }
         if route.action == "blocked", route.reason == "session_busy", route.ref == nil, let ref = route.busyRef {
-            _ = try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys))
-            return .busy(try latest.busyTarget(for: ref, current: sessions, online: Set(online.keys)))
+            let planned = try scope.busyTarget(for: ref, current: sessions, online: Set(online.keys))
+            let target = try latest.busyTarget(for: ref, current: sessions, online: Set(online.keys))
+            guard target.matchesSource(planned) else { throw WorkFailure(code: "session_changed") }
+            return .busy(target)
         }
         if route.action == "resume", route.busyRef == nil, let ref = route.ref {
-            _ = try scope.target(for: ref, current: sessions, online: Set(online.keys))
+            let planned = try scope.target(for: ref, current: sessions, online: Set(online.keys))
             let target = try latest.target(for: ref, current: sessions, online: Set(online.keys))
+            guard target.matchesSource(planned) else { throw WorkFailure(code: "session_changed") }
             return .send(target.device, Conversation(deviceID: target.device.id, ref: ref), target.session)
         }
         throw WorkFailure(code: route.reason ?? "session_missing")

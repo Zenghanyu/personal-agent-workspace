@@ -18,7 +18,8 @@ from device.sessions import Session
 
 async def exercise(root, invites):
     revisions = {"Studio": 1797970200.1234567, "Cloud": 1797970500.25}
-    refs = {"Studio": "a" * 32, "Cloud": "b" * 32}
+    # References belong to the pairing. Imported histories can have identical IDs.
+    refs = {"Studio": "a" * 32, "Cloud": "a" * 32}
     previews, writes, results, rejected = [], [], [], asyncio.Event()
 
     def scan(settings):

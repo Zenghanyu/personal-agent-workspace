@@ -337,6 +337,26 @@ final class SessionSelectionTests: XCTestCase {
         XCTAssertNil(decoded.busyRef)
     }
 
+    func testExplicitComputerDisambiguatesOnlyAcrossDistinctPairings() throws {
+        let first = item(mac, "shared", "a", updated: 100)
+        let other = item(mini, "shared", "a", updated: 200)
+        let all = [other, first]
+        let online: Set<String> = ["m", "n"]
+        func pick(_ text: String) -> SessionSelection {
+            SessionSelection(text, devices: [mac, mini], sessions: all, online: online, projects: [:])
+        }
+        XCTAssertEqual(pick("继续 shared 项目").issue, "ambiguous_device")
+        XCTAssertThrowsError(try pick("继续").target(for: first.id, current: all, online: online))
+        for row in all {
+            let scope = pick("在 \(row.device.name) 上继续 shared 项目")
+            XCTAssertEqual(try scope.target(for: row.id, current: all, online: online).device.client,
+                           row.device.client)
+            let others = all.filter { $0.device.client != row.device.client }
+            XCTAssertThrowsError(try scope.target(for: row.id, current: others, online: online))
+            XCTAssertThrowsError(try scope.target(for: row.id, current: all + [row], online: online))
+        }
+    }
+
     func testRecheckBeforeSending() throws {
         let scope = select("继续 Mac web-api")
         let ref = rows[1].id

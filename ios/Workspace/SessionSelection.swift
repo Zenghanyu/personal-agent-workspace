@@ -173,11 +173,13 @@ struct SessionSelection {
     }
 
     private func verified(_ ref: String, current: [LocatedSession], online: Set<String>) throws -> LocatedSession {
-        let matches = choices.filter { $0.id == ref }
-        guard matches.count == 1, let planned = matches.first else {
+        // The planner returns a reference without any device identity. It must
+        // identify one candidate in the entire scope, including beyond the wire limit.
+        guard let planned = choices.first(where: { $0.id == ref }),
+              eligible.filter({ $0.id == ref }).count == 1 else {
             throw WorkFailure(code: "session_changed")
         }
-        let live = current.filter { $0.id == ref }
+        let live = current.filter { $0.device.id == planned.device.id && $0.id == ref }
         guard live.count == 1, let value = live.first, online.contains(value.device.id),
               planned.device.client == value.device.client, planned.device.id == value.device.id,
               planned.device.address == value.device.address, planned.session == value.session else {
