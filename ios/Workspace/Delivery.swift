@@ -214,13 +214,14 @@ actor Downloads {
 }
 
 enum TransferError: LocalizedError {
-    case inProgress, tooLarge, invalidSource, invalidName
+    case inProgress, tooLarge, invalidSource, invalidName, sourceChanged
     var errorDescription: String? {
         switch self {
         case .inProgress: "同一份文件正在传输，请稍后再试。"
         case .tooLarge: "单次上传的文件不能超过 1 GiB。"
         case .invalidSource: "请从「文件」中选择一个普通文件。"
         case .invalidName: "请缩短文件名，避免以点开头或使用路径符号。"
+        case .sourceChanged: "文件内容与上次不同，已保留原进度。请关闭后重新选择原文件。"
         }
     }
 
@@ -228,6 +229,9 @@ enum TransferError: LocalizedError {
         switch error {
         case NodeError.response(409, "name_taken"): "已有同名文件，请改名后再发送。"
         case NodeError.response(409, "offset_mismatch"): "传输位置已变化，请重新连接后续传。"
+        case NodeError.response(409, "upload_changed"): "上传进度已变化，请从最新列表重新选择。"
+        case NodeError.response(404, "upload_missing"): "上传已过期、已移除或已交付，请刷新成果文件。"
+        case NodeError.response(409, "upload_corrupt"): "暂存内容有误，请检查未完成的上传。"
         case NodeError.response(422, "upload_corrupt"): "文件校验不一致，未发布。请重新选择源文件。"
         case NodeError.response(429, "pending_limit"): "目标设备的待传文件已达到上限。"
         case NodeError.response(507, _): "目标设备剩余空间不足。"

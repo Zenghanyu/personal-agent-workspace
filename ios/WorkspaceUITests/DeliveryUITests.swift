@@ -3,6 +3,49 @@ import XCTest
 #if targetEnvironment(simulator)
 final class DeliveryUITests: XCTestCase {
     @MainActor
+    func testPendingUploads() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Upload QA" else {
+            throw XCTSkip("Use the dedicated upload simulator")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        func label(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        func tap(_ element: XCUIElement) {
+            XCTAssertTrue(element.waitForExistence(timeout: 10))
+            element.tap()
+        }
+        app.launch()
+        tap(app.tabBars.firstMatch.buttons["工作台"])
+        tap(label("成果文件"))
+        tap(app.buttons["pendingUploads"])
+        XCTAssertTrue(label("discard.txt").waitForExistence(timeout: 10))
+        XCTAssertTrue(label("剩余 17 字节").exists)
+        XCTAssertTrue(app.buttons["选择原文件续传"].exists)
+        let discard = app.buttons["放弃上传 discard.txt"]
+        tap(discard)
+        tap(app.alerts.buttons["取消"])
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 4))
+        tap(discard)
+        tap(app.alerts.buttons["确认放弃"])
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 4))
+        // The fixture replaces this upload before processing the first delete.
+        XCTAssertTrue(label("上传进度已变化").waitForExistence(timeout: 8))
+        tap(discard)
+        tap(app.alerts.buttons["确认放弃"])
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(label("publish.txt").waitForExistence(timeout: 8))
+        tap(app.buttons["校验并交付"])
+        tap(app.alerts.buttons["确认交付"])
+        XCTAssertTrue(label("没有未完成的上传").waitForExistence(timeout: 8))
+        app.navigationBars["未完成的上传"].buttons.firstMatch.tap()
+        let delivered = label("publish.txt")
+        tap(delivered)
+        XCTAssertTrue(app.staticTexts["文件已校验"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor
     func testNewFileNoticeSaveAndOfflinePreview() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Files QA" else {
             throw XCTSkip("Only run on the dedicated file simulator")

@@ -185,6 +185,7 @@ struct DeviceStatus: Codable, Sendable {
     var cacheReceiver: Bool? = nil
     var cacheTargets: [String]? = nil
     var transferRecovery: Bool? = nil
+    var pendingUploads: Bool? = nil
     var peerSetup: Bool? = nil
     var assistantSettings: Bool? = nil
     var planHost: Bool? = nil

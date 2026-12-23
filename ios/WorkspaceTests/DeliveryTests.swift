@@ -10,6 +10,89 @@ final class DeliveryTests: XCTestCase {
         XCTAssertThrowsError(try UploadCursor(id: cursor.id, offset: 1, complete: true).check(size: 2))
     }
 
+    func testPendingUploadValidationAndLegacyPaths() throws {
+        let id = String(repeating: "a", count: 64)
+        let version = String(repeating: "3", count: 32)
+        func item(_ offset: Int64?, revision: String? = nil, expires: Double = 1) -> PendingUpload {
+            PendingUpload(id: id, revision: revision ?? version, name: "交付.txt", sha256: id,
+                          size: 2, offset: offset, expires: expires)
+        }
+        try item(nil).validate()
+        XCTAssertNil(item(nil).cursor)
+        XCTAssertThrowsError(try item(-1).validate())
+        XCTAssertThrowsError(try item(3).validate())
+        XCTAssertThrowsError(try item(2, expires: .infinity).validate())
+        XCTAssertThrowsError(try item(nil, revision: "../" + String(version.dropFirst(3))).validate())
+        let resumed = try XCTUnwrap(item(1).cursor)
+        XCTAssertEqual(resumed.path, "uploads/" + id + "/" + version)
+        XCTAssertEqual(resumed.offer?.name, "交付.txt")
+        let legacy = UploadCursor(id: id, offset: 2, complete: false)
+        XCTAssertEqual(legacy.path, "uploads/" + id)
+        XCTAssertThrowsError(try legacy.check(size: 2, previous: resumed, added: 1))
+        XCTAssertThrowsError(try item(2).cursor?.check(size: 2, previous: resumed, added: 1))
+        try item(2, revision: String(repeating: "b", count: 32)).cursor?.check(size: 2, previous: resumed, added: 1)
+        try UploadCursor(id: id, offset: 2, complete: true).check(size: 2, previous: resumed, added: 1)
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor func testPreparePendingUploads() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Upload QA"
+        else { throw XCTSkip("Use the dedicated upload simulator and checks.pending_fixture") }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.duplicate }
+        let invite = try disposableInvite("WorkspacePending.json")
+        guard invite.name == "Workspace Upload QA", invite.grants == ["files", "upload"] else { throw NodeError.invite }
+        try await fleet.pair(invite)
+        let device = try XCTUnwrap(fleet.devices.first)
+        XCTAssertTrue(fleet.canManageUploads(device))
+        let target = try Node(device)
+        func pause(_ name: String, data: Data) async throws {
+            let task = Task {
+                try await Uploads.send(.answer(data), name: name, device: device) { cursor, _ in
+                    if cursor.offset > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+            }
+            do { try await task.value; XCTFail("Unexpected publication") } catch is CancellationError {}
+        }
+        let sample = Data(repeating: 65, count: Uploads.chunkSize + 17)
+        try await pause("resumed.txt", data: sample)
+        let first = try await target.pendingUploads()
+        let row = try XCTUnwrap(first.first)
+        let cursor = try XCTUnwrap(row.cursor)
+        XCTAssertEqual(cursor.offset, Int64(Uploads.chunkSize))
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(repeating: 66, count: sample.count).write(to: file)
+        let draft = UploadDraft(url: file, device: device, resuming: cursor)
+        XCTAssertEqual(draft.name, "resumed.txt")
+        do {
+            try await Uploads.send(draft.source, name: draft.name, device: device, resuming: draft.resuming) { _, _ in
+                XCTFail("Different bytes must not reach the uploader")
+            }
+            XCTFail("Wrong same-size source was accepted")
+        } catch TransferError.sourceChanged {}
+        let unchanged = try await target.pendingUploads()
+        XCTAssertEqual(unchanged, first)
+        try sample.write(to: file)
+        let samples = ProgressSamples()
+        try await Uploads.send(draft.source, name: draft.name, device: device, resuming: draft.resuming) { cursor, _ in
+            await samples.record(cursor.offset)
+        }
+        let offsets = await samples.values
+        XCTAssertEqual(offsets, [Int64(Uploads.chunkSize), Int64(sample.count), Int64(sample.count)])
+        let published = try await target.deliveries()
+        XCTAssertEqual(published.first?.sha256, row.sha256)
+        let publishedFile = try XCTUnwrap(published.first)
+        let tail = try await target.chunk(publishedFile, offset: Int64(Uploads.chunkSize), length: 17)
+        XCTAssertEqual(tail, Data(repeating: 65, count: 17))
+        try await pause("publish.txt", data: Data("ready".utf8))
+        try await pause("discard.txt", data: sample)
+        let remaining = try await target.pendingUploads()
+        XCTAssertEqual(remaining.map(\.name), ["discard.txt", "publish.txt"])
+        try await waitForSimulatorPairings(fleet)
+    }
+    #endif
+
     func testForwardBetweenTwoDevices() async throws {
         let source = try disposableInvite("WorkspaceForwardSource.json")
         let destination = try disposableInvite("WorkspaceForwardTarget.json")

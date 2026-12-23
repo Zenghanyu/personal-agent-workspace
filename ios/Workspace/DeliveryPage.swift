@@ -74,6 +74,11 @@ struct DeliveryPage: View {
         }
         .navigationTitle("成果文件").navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if fleet.canManageUploads(device) {
+                NavigationLink { PendingUploadsPage(device: device) } label: {
+                    Label("未完成的上传", systemImage: "arrow.up.circle")
+                }.accessibilityIdentifier("pendingUploads")
+            }
             if permitted, fleet.online[device.id]?.cacheReceiver == true {
                 NavigationLink { CacheList(device: device) } label: {
                     Label("管理暂存", systemImage: "clock.arrow.circlepath")
