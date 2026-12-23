@@ -24,7 +24,7 @@ struct SessionSelection {
     }
 
     private static let projectPattern: NSRegularExpression = {
-        let quoted = #"(?:「([^」\n]*)」|“([^”\n]*)”|"([^"\n]*)")"#
+        let quoted = #"(?:「([^」\n]*)」|『([^』\n]*)』|“([^”\n]*)”|"([^"\n]*)")"#
         return try! NSRegularExpression(
             pattern: quoted + #"\s*项目|(?:项目|\bproject\b)\s*[:：]?\s*"# + quoted,
             options: .caseInsensitive
@@ -97,7 +97,7 @@ struct SessionSelection {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
         // Complete fields have been consumed. A dangling quote must not
         // select the newest unrelated session.
-        if text.range(of: #"(?:项目|\bproject\b)\s*[:：]?\s*[「“"]|[」”"]\s*项目"#,
+        if text.range(of: #"(?:项目|\bproject\b)\s*[:：]?\s*[「『“"]|[」』”"]\s*项目"#,
                       options: [.regularExpression, .caseInsensitive]) != nil { return true }
         func matches(_ name: String) -> Bool {
             selected.contains { $0.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }

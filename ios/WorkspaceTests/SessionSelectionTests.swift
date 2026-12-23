@@ -290,6 +290,7 @@ final class SessionSelectionTests: XCTestCase {
             ("用 OMP 继续「Codex CLI」项目", 1), ("继续项目：\"omp\"", 2),
             ("Continue project \"Codex CLI\"", 1), ("继续「智能体主机」项目", 3),
             ("在 Cloud 上继续「Mac」项目", 4), ("继续「Cloud Copy」项目", 5),
+            ("继续『Cloud』项目", 0), ("用 OMP 继续项目『Codex CLI』", 1),
         ] {
             let match = scope(text)
             XCTAssertNil(match.issue, text)
@@ -298,7 +299,8 @@ final class SessionSelectionTests: XCTestCase {
         }
         XCTAssertEqual(scope("继续「Cloud」项目和「Mac」项目").issue, "ambiguous_project")
         XCTAssertEqual(scope("继续「Cloud」项目和「Missing」项目").issue, "project_missing")
-        for bad in ["继续项目「Cloud", "继续项目：“Mac」", "Continue project \"Cloud", "继续「」项目"] {
+        for bad in ["继续项目「Cloud", "继续项目：“Mac」", "Continue project \"Cloud", "继续「」项目",
+                    "继续项目『Cloud", "继续项目『Mac」"] {
             XCTAssertEqual(scope(bad).issue, "project_missing", bad)
         }
         XCTAssertFalse(SessionSelection.requestsHost("继续「智能体主机」项目"))
