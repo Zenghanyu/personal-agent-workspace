@@ -40,6 +40,43 @@ final class ReviewTests: XCTestCase {
         XCTAssertNil(first.receipt)
     }
 
+    func testTaskInstructionNeedsTheSameRunningResumeAndPairGrants() throws {
+        let job = UUID().uuidString.lowercased()
+        let identifier = UUID().uuidString.lowercased()
+        let grants = ["sessions", "resume"]
+        func review(_ state: String, ref: String = "one", project: String = "Demo") -> AgentReview {
+            AgentReview(id: identifier, tool: "OMP", project: project, kind: "permission",
+                        title: "", detail: "", state: state, ref: ref, job: job, decision: nil,
+                        created: 10, updated: 11, expires: 300, questions: [])
+        }
+        func task(_ state: String = "running", ref: String = "one", project: String = "Demo",
+                  id: String? = nil, action: String = "resume", created: Double = 5) -> WorkItem {
+            WorkItem(id: id ?? job, thread: "thread", prompt: "Original", action: action,
+                     mode: "assisted", state: state, ref: ref, project: project, result: nil,
+                     error: nil, created: created, updated: 11, started: 6, tokens: nil)
+        }
+        let pending = review("pending")
+        let receipt = review("received")
+        XCTAssertTrue(receipt.sameSource(as: pending))
+        XCTAssertFalse(review("sent", ref: "two").sameSource(as: pending))
+        XCTAssertFalse(review("received", project: "Archive").sameSource(as: pending))
+        XCTAssertNoThrow(try pending.verifyTask(task(), grants: grants))
+        XCTAssertNoThrow(try receipt.verifyTask(task(), grants: grants))
+        for state in ["completed", "failed", "cancelled", "interrupted"] {
+            XCTAssertNoThrow(try receipt.verifyTask(task(state), grants: grants))
+            XCTAssertThrowsError(try pending.verifyTask(task(state), grants: grants))
+        }
+        for item in [task(id: "other"), task(ref: "two"), task(project: "Archive"), task(action: "chat"),
+                     task("waiting"), task("queued"), task("unexpected"), task(created: 15)] {
+            XCTAssertThrowsError(try pending.verifyTask(item, grants: grants))
+            XCTAssertThrowsError(try receipt.verifyTask(item, grants: grants))
+        }
+        for reduced in [["sessions"], ["resume"], ["review"]] {
+            XCTAssertThrowsError(try receipt.verifyTask(task(), grants: reduced))
+        }
+        XCTAssertThrowsError(try example().verifyTask(task(), grants: grants + ["review"]))
+    }
+
     func testReceiptStatesDoNotReportSuccessfulExecutionOrReuseQuestionText() throws {
         for (state, decision, text) in [("sent", "allow", "等待电脑端读取"), ("received", "allow", "已读取单次批准"),
                                         ("received", "answer", "已读取回答"), ("received", "deny", "已读取拒绝"),
@@ -77,6 +114,22 @@ final class ReviewTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor func testPrepareTaskReviews() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Review Task QA" else {
+            throw XCTSkip("Use the two disposable review source nodes")
+        }
+        let fleet = Fleet()
+        guard fleet.devices.isEmpty else { throw NodeError.invite }
+        for name in ["Studio", "Remote"] {
+            let ticket = try disposableInvite("WorkspaceTaskReview" + name + ".json")
+            guard ticket.name == "Review " + name, Set(ticket.grants ?? []) == ["resume", "sessions"],
+                  try ticket.address.checkedURL().host == "127.0.0.1" else { throw NodeError.invite }
+            try await fleet.pair(ticket)
+        }
+        try await waitForSimulatorPairings(fleet)
+        XCTAssertEqual(Set(fleet.devices.map(\.client)).count, 2)
+    }
+
     func testLoopbackHookReplies() async throws {
         let input = URL.cachesDirectory.appending(path: "WorkspaceReviewTest.json")
         guard FileManager.default.fileExists(atPath: input.path) else {

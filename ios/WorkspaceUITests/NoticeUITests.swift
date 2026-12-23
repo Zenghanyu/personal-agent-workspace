@@ -3,6 +3,82 @@ import XCTest
 #if targetEnvironment(simulator)
 final class NoticeUITests: XCTestCase {
     @MainActor
+    func testReviewSourceAndOutcomeStayOnOnePairing() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Review Task QA" else {
+            throw XCTSkip("Use the disposable task review nodes")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let banner = app.buttons["reviewBanner"]
+        func waitForBanner(_ name: String) {
+            let match = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == YES AND label CONTAINS %@", name), object: banner)
+            XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 12), .completed)
+            XCTAssertTrue(banner.label.contains("Demo"))
+            banner.tap()
+        }
+        waitForBanner("Review Studio")
+        let prompt = app.staticTexts["reviewPrompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        XCTAssertTrue(prompt.label.hasPrefix("Studio task"))
+        let compactHeight = prompt.frame.height
+        app.buttons["reviewInstruction"].tap()
+        XCTAssertGreaterThan(prompt.frame.height, compactHeight)
+        XCTAssertTrue(prompt.label.hasSuffix("EXACT_END"))
+        XCTAssertFalse(app.staticTexts["Remote task"].exists)
+        let approve = app.buttons["允许本次操作"]
+        XCTAssertTrue(approve.isHittable)
+        approve.tap()
+        app.buttons["仅允许这一次"].firstMatch.tap()
+        let receipt = app.staticTexts["电脑端已读取单次批准。执行结果请查看原任务。"]
+        XCTAssertTrue(receipt.waitForExistence(timeout: 12))
+        XCTAssertFalse(approve.exists)
+        XCTAssertFalse(prompt.exists)
+        app.buttons["reviewOutcome"].tap()
+        let result = app.staticTexts["reviewTaskResult"]
+        XCTAssertTrue(result.waitForExistence(timeout: 14))
+        XCTAssertEqual(result.label, "Studio completed once")
+        XCTAssertTrue(prompt.label.hasPrefix("Studio task"))
+        app.buttons["reviewOutcome"].tap()
+        XCTAssertFalse(result.exists)
+        app.buttons["backToChat"].tap()
+        waitForBanner("Review Remote")
+        XCTAssertTrue(app.staticTexts["请求与原任务不一致，已停止处理。请在原设备核对任务。"]
+            .waitForExistence(timeout: 8))
+        XCTAssertFalse(approve.exists)
+        XCTAssertFalse(app.buttons["拒绝"].exists)
+        XCTAssertFalse(prompt.exists)
+        XCTAssertFalse(result.exists)
+        XCTAssertFalse(app.buttons["发送回答"].exists)
+        app.buttons["重新核对"].tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        XCTAssertEqual(prompt.label, "Remote task")
+        let send = app.buttons["发送回答"]
+        XCTAssertFalse(send.isEnabled)
+        app.buttons["PDF"].firstMatch.tap()
+        send.tap()
+        XCTAssertTrue(app.buttons["backToChat"].waitForNonExistence(timeout: 8))
+        app.tabBars.firstMatch.buttons["动态"].tap()
+        app.segmentedControls.buttons["待处理"].tap()
+        let remote = app.buttons.matching(NSPredicate(
+            format: "identifier == 'reviewHistory' AND label CONTAINS 'Review Remote'"
+        )).firstMatch
+        XCTAssertTrue(remote.waitForExistence(timeout: 12))
+        remote.tap()
+        XCTAssertTrue(app.staticTexts["电脑端已读取回答。"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["选择文件格式"].exists)
+        XCTAssertFalse(prompt.exists)
+        app.buttons["reviewOutcome"].tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        XCTAssertEqual(prompt.label, "Remote task")
+        XCTAssertTrue(app.staticTexts["响应超时，请核对远端状态后重试。"].waitForExistence(timeout: 4))
+        XCTAssertFalse(result.exists)
+        XCTAssertFalse(approve.exists)
+        XCTAssertFalse(send.exists)
+    }
+
+    @MainActor
     func testLeavingForegroundAndRemovingOnlyOnePoller() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Poll QA" else {
             throw XCTSkip("Requires the disposable foreground lease fixture")

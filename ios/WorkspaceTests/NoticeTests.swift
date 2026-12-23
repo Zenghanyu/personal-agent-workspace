@@ -20,8 +20,7 @@ final class NoticeTests: XCTestCase {
         }
         XCTAssertEqual(fleet.online.count, 2)
         // This test host exits immediately. The separate UI runner must see both pairings on launch.
-        XCTAssertTrue(UserDefaults.standard.synchronize())
-        XCTAssertEqual(Fleet().devices, fleet.devices)
+        try await waitForSimulatorPairings(fleet)
     }
     #endif
 

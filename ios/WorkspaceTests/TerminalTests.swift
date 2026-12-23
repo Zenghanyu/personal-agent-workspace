@@ -77,7 +77,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(shell.alive)
         // Terminal-only pairings have no assistant host or mode. Verify a fresh
         // Fleet can load the same client here and launch the app again in XCUITest.
-        XCTAssertTrue(UserDefaults.standard.synchronize())
+        try await waitForSimulatorPairings(fleet)
         let restored = Fleet()
         XCTAssertNil(restored.host)
         XCTAssertEqual(restored.devices, [device])

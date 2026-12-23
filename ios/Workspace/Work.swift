@@ -305,6 +305,7 @@ struct WorkFailure: LocalizedError {
         case "not_granted": "当前设备没有授予此操作权限。"
         case "withdrawn_before_start": "执行权限已撤回，任务在开始前已取消。"
         case "review_missing", "review_closed": "这条请求已处理、已过期或已撤销。"
+        case "review_source_changed": "请求与原任务不一致，已停止处理。请在原设备核对任务。"
         case "invalid_answer": "请核对每个问题的选项和回答，请勿提交密码或密钥。"
         case "session_changed": "电脑上的会话已经更新，请核对最新状态后再继续。"
         case "host_missing": "请先添加已开启助手对话权限的智能体主机。"

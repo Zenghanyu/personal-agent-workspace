@@ -37,6 +37,23 @@ struct AgentReview: Decodable, Identifiable, Equatable, Sendable {
         job == nil ? grants.contains("review") : grants.contains("resume") && grants.contains("sessions")
     }
 
+    func sameSource(as earlier: Self) -> Bool {
+        id == earlier.id && job == earlier.job && ref == earlier.ref && tool == earlier.tool &&
+            project == earlier.project && kind == earlier.kind && created == earlier.created &&
+            expires == earlier.expires
+    }
+
+    // Never infer an original task by project, recency or a session on a different device.
+    func verifyTask(_ task: WorkItem, grants: [String]) throws {
+        guard canRead(grants), task.readable(with: grants) else { throw NodeError.forbidden }
+        guard let job, let ref, !ref.isEmpty, job == task.id, task.ref == ref,
+              task.project == project, task.action == "resume", task.created <= created,
+              task.state == "running" || (receipt != nil &&
+                ["completed", "failed", "cancelled", "interrupted"].contains(task.state)) else {
+            throw WorkFailure(code: "review_source_changed")
+        }
+    }
+
     static func match(_ items: [Self], id: String) throws -> Self {
         // Earlier nodes can return the entire history even with the identifier filter.
         let matches = items.filter { $0.id == id }
@@ -257,6 +274,7 @@ struct ReviewDetail: View {
     @EnvironmentObject private var fleet: Fleet
     @Environment(\.scenePhase) private var phase
     @State private var record: AgentReview?
+    @State private var original: WorkItem?
     @State private var draft = ReviewDraft()
     @State private var sending = false
     @State private var reconnecting = false
@@ -296,17 +314,23 @@ struct ReviewDetail: View {
                     revision += 1
                 }.id(revision).disabled(sending || phase != .active)
             } else if let record, let receipt = record.receipt {
-                VStack(alignment: .leading, spacing: 16) {
-                    Label(device.name, systemImage: device.icon).font(.headline)
-                    Text("\(record.project) · \(record.tool)").foregroundStyle(.secondary)
-                    Label(record.caption, systemImage: record.state == "sent" ? "clock" : "doc.text")
-                        .font(.title2.bold()).accessibilityIdentifier("reviewReceipt")
-                    Text(receipt)
-                    Text(Date(timeIntervalSince1970: record.updated), style: .time)
-                        .font(.caption).foregroundStyle(.secondary)
-                }.padding(20)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Label(device.name, systemImage: device.icon).font(.headline)
+                        Text("\(record.project) · \(record.tool)").foregroundStyle(.secondary)
+                        Label(record.caption, systemImage: record.state == "sent" ? "clock" : "doc.text")
+                            .font(.title2.bold()).accessibilityIdentifier("reviewReceipt")
+                        Text(receipt)
+                        Text(Date(timeIntervalSince1970: record.updated), style: .time)
+                            .font(.caption).foregroundStyle(.secondary)
+                        if record.job != nil {
+                            Divider()
+                            ReviewOutcome(device: device, review: record)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                }
             } else if let record {
-                ReviewForm(entry: LocatedReview(device: device, review: record), draft: $draft,
+                ReviewForm(entry: LocatedReview(device: device, review: record), original: original, draft: $draft,
                            sending: sending, failure: rejection) { reply in submit(reply, for: record) }
             }
         }
@@ -330,21 +354,38 @@ struct ReviewDetail: View {
             let node = try Node(device)
             var verify = true
             while current() {
-                let item = try await ReadRecovery.recover(current: current, reconnecting: {
+                let (item, source) = try await ReadRecovery.recover(current: current, reconnecting: {
                     reconnecting = $0
                     if $0 { verify = true }
                 }) {
-                    if verify || fleet.online[device.id] == nil {
+                    let refreshSource = verify || fleet.online[device.id] == nil
+                    if refreshSource {
                         try await fleet.verifyConnection(to: device)
                         verify = false
                     }
                     let rows = try await node.reviews(identifier: identifier)
-                    return try AgentReview.match(rows, id: identifier)
+                    let value = try AgentReview.match(rows, id: identifier)
+                    if let record, !value.sameSource(as: record) || (value.state == "pending" && value != record) {
+                        throw WorkFailure(code: "review_source_changed")
+                    }
+                    var source: WorkItem?
+                    if value.state == "pending", let job = value.job {
+                        // The activity list truncates long prompts. Read the exact task on this pairing.
+                        if !refreshSource, let original { source = original }
+                        else { source = try await node.job(job) }
+                    }
+                    return (value, source)
                 }
                 guard let status = fleet.online[device.id], item.canRead(status.grants) else {
                     throw NodeError.forbidden
                 }
-                if let record, item.state == "pending", item != record { throw NodeError.reply }
+                if let source {
+                    try item.verifyTask(source, grants: status.grants)
+                    if let original, !source.matches(original) {
+                        throw WorkFailure(code: "review_source_changed")
+                    }
+                }
+                if original != source { original = source }
                 if item.state == "pending" {
                     if uncertain { rejection = "设备尚未记录决定，请重新核对后提交。" }
                 } else {
@@ -366,6 +407,7 @@ struct ReviewDetail: View {
             guard !Task.isCancelled && current() else { return }
             failure = WorkFailure.describe(error)
             record = nil
+            original = nil
             draft = ReviewDraft()
         }
     }
@@ -373,6 +415,10 @@ struct ReviewDetail: View {
     private func submit(_ reply: ReviewReply, for item: AgentReview) {
         guard !checking, !sending, !uncertain, paired, canRead, !reconnecting, phase == .active, item == record,
               item.state == "pending", item.expires > Date().timeIntervalSince1970 else { return }
+        if item.job != nil {
+            guard let original, let status = fleet.online[device.id],
+                  (try? item.verifyTask(original, grants: status.grants)) != nil else { return }
+        }
         sending = true
         rejection = nil
         revision += 1
@@ -421,8 +467,115 @@ struct ReviewCheckProgress: View {
     }
 }
 
+private struct ReviewInstruction: View {
+    let task: WorkItem
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { expanded.toggle() } label: {
+                HStack {
+                    Label("原任务", systemImage: "text.bubble").font(.subheadline.bold())
+                    Spacer()
+                    Text(Date(timeIntervalSince1970: task.created), format: .dateTime.month().day().hour().minute())
+                        .font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "收起原任务" : "展开原任务")
+            .accessibilityIdentifier("reviewInstruction")
+            Text(verbatim: task.prompt).font(.callout)
+                .lineLimit(expanded ? nil : 2).fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled).accessibilityIdentifier("reviewPrompt")
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// A receipt only says whether the adapter collected a decision. Read the task
+/// separately and only on request. No task controls or local copy of the reply.
+private struct ReviewOutcome: View {
+    let device: Device
+    let review: AgentReview
+    @EnvironmentObject private var fleet: Fleet
+    @Environment(\.scenePhase) private var phase
+    @State private var expanded = false
+    @State private var task: WorkItem?
+    @State private var errorMessage: String?
+    @State private var retry = 0
+
+    private var readable: Bool {
+        guard let status = fleet.online[device.id] else { return false }
+        return review.canRead(status.grants) && fleet.devices.contains {
+            $0.client == device.client && $0.id == device.id && review.canRead($0.grants)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button {
+                expanded.toggle()
+                task = nil
+                errorMessage = nil
+            } label: {
+                Label(expanded ? "收起原任务" : "查看原任务和结果",
+                      systemImage: expanded ? "chevron.up" : "doc.text.magnifyingglass")
+            }
+            .accessibilityIdentifier("reviewOutcome")
+            if expanded && readable && phase == .active {
+                if let errorMessage {
+                    Text(errorMessage).font(.callout).foregroundStyle(.secondary)
+                    Button("重新读取原任务") { retry += 1 }
+                } else if let task {
+                    ReviewInstruction(task: task)
+                    Label("任务" + task.title, systemImage: task.icon)
+                        .foregroundStyle(task.tint).accessibilityIdentifier("reviewTaskState")
+                    if let reply = task.result, !reply.isEmpty {
+                        Text(verbatim: reply).textSelection(.enabled).accessibilityIdentifier("reviewTaskResult")
+                    }
+                    if let code = task.error {
+                        Text(WorkFailure(code: code).localizedDescription).foregroundStyle(.secondary)
+                    }
+                    TaskDeliveries(item: task, device: device, tool: review.tool)
+                } else {
+                    ProgressView("正在读取原任务")
+                }
+            }
+        }
+        .onChange(of: phase) { if phase != .active { task = nil } }
+        .task(id: expanded && readable && phase == .active ? retry : nil) {
+            guard expanded, readable, phase == .active, let job = review.job else { return }
+            task = nil
+            errorMessage = nil
+            do {
+                try await fleet.verifyConnection(to: device)
+                let node = try Node(device)
+                while !Task.isCancelled && readable {
+                    let latest = try await node.job(job)
+                    try Task.checkCancellation()
+                    guard expanded, readable, let status = fleet.online[device.id] else { return }
+                    try review.verifyTask(latest, grants: status.grants)
+                    if let task, !latest.matches(task) || !latest.canFollow(task) {
+                        throw WorkFailure(code: "review_source_changed")
+                    }
+                    if task != latest { task = latest }
+                    if !latest.active { return }
+                    try await Task.sleep(for: .seconds(4))
+                }
+            } catch {
+                guard !Task.isCancelled, expanded, readable else { return }
+                task = nil
+                errorMessage = WorkFailure.describe(error)
+            }
+        }
+    }
+}
+
 private struct ReviewForm: View {
     let entry: LocatedReview
+    let original: WorkItem?
     @Binding var draft: ReviewDraft
     let sending: Bool
     let failure: String?
@@ -441,6 +594,7 @@ private struct ReviewForm: View {
                     Label(item.project, systemImage: "folder").font(.title2.bold())
                     Text(item.tool + (item.job == nil ? " · 电脑发起" : " · 手机任务")).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                if let original { ReviewInstruction(task: original) }
                 Divider()
                 Text(verbatim: item.title).font(.title3.bold())
                 if !item.detail.isEmpty {
