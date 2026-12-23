@@ -51,6 +51,8 @@ final class SessionSelectionTests: XCTestCase {
             XCTFail("Expected a pinned-session conflict")
         } catch let error as WorkFailure { XCTAssertEqual(error.code, "session_conflict") }
         UserDefaults.standard.set(Autonomy.assisted.rawValue, forKey: "mode")
+        XCTAssertTrue(UserDefaults.standard.synchronize())
+        XCTAssertEqual(Set(Fleet().devices.map(\.client)), Set(fleet.devices.map(\.client)))
     }
     #endif
 
@@ -346,6 +348,7 @@ final class SessionSelectionTests: XCTestCase {
             SessionSelection(text, devices: [mac, mini], sessions: all, online: online, projects: [:])
         }
         XCTAssertEqual(pick("继续 shared 项目").issue, "ambiguous_device")
+        XCTAssertEqual(pick("继续").issue, "ambiguous_device")
         XCTAssertThrowsError(try pick("继续").target(for: first.id, current: all, online: online))
         for row in all {
             let scope = pick("在 \(row.device.name) 上继续 shared 项目")
@@ -355,6 +358,29 @@ final class SessionSelectionTests: XCTestCase {
             XCTAssertThrowsError(try scope.target(for: row.id, current: others, online: online))
             XCTAssertThrowsError(try scope.target(for: row.id, current: all + [row], online: online))
         }
+        let active = LocatedSession(device: mac, session: AgentSession(
+            ref: first.id, tool: "OMP", project: "shared", state: "busy", updated: 100,
+            resumable: false, canWaitForIdle: true))
+        let busy = SessionSelection("在 Mac 上继续 shared 项目", devices: [mac, mini],
+                                    sessions: [other, active], online: online, projects: [:])
+        XCTAssertEqual(try busy.busyTarget(for: first.id, current: [other, active], online: online).device.client,
+                       mac.client)
+        XCTAssertThrowsError(try busy.busyTarget(for: first.id, current: [other], online: online))
+        let middle = (1...399).map { number in
+            LocatedSession(device: mac, session: AgentSession(
+                ref: String(format: "%032x", number), tool: "OMP", project: "web",
+                state: "idle", updated: 120, resumable: true))
+        }
+        let longList = [other] + middle + [first]
+        let limited = SessionSelection("继续", devices: [mac, mini], sessions: longList,
+                                       online: online, projects: [:])
+        XCTAssertEqual(limited.issue, "ambiguous_device")
+        XCTAssertTrue(limited.choices.isEmpty)
+        XCTAssertThrowsError(try limited.target(for: other.id, current: longList, online: online))
+        let clear = SessionSelection("继续", devices: [mac, mini], sessions: [other] + middle,
+                                     online: online, projects: [:])
+        XCTAssertEqual(clear.choices.count, 400)
+        XCTAssertEqual(try clear.target(for: other.id, current: [other] + middle, online: online).device.id, mini.id)
     }
 
     func testRecheckBeforeSending() throws {

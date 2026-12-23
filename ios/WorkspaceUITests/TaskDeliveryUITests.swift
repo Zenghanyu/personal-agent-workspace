@@ -55,6 +55,7 @@ final class TaskDeliveryUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["新对话"].waitForExistence(timeout: 10))
         app.buttons["新对话"].tap()
+        XCTAssertTrue(app.buttons["executionMode"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["executionMode"].label.contains("辅助模式"))
         let field = app.descendants(matching: .any).matching(identifier: "prompt").firstMatch
         let request = "Continue Studio OMP shared"

@@ -152,7 +152,16 @@ struct SessionSelection {
             issue = "recent_session_offline"
             return
         }
-        eligible = available.sorted { $0.session.updated > $1.session.updated }
+        let sorted = available.sorted { $0.session.updated > $1.session.updated }
+        // A preview carries no device IDs. Don't send an ambiguous latest
+        // reference, even when the other computer falls beyond the first 400.
+        if let first = sorted.first, sorted.dropFirst().contains(where: {
+            $0.id == first.id && $0.device.id != first.device.id
+        }) {
+            issue = "ambiguous_device"
+            return
+        }
+        eligible = sorted
     }
 
     // Also check tool names on the phone. A previously selected conversation bypasses the Ruby preview.
