@@ -129,6 +129,7 @@ struct DeviceStatus: Codable, Sendable {
     var cacheReceiver: Bool? = nil
     var cacheTargets: [String]? = nil
     var transferRecovery: Bool? = nil
+    var peerSetup: Bool? = nil
     var assistantSettings: Bool? = nil
     var planHost: Bool? = nil
     var planScheduling: Bool? = nil
@@ -145,6 +146,10 @@ struct Enrollment: Decodable {
 private final class PinDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let host: String
     let pin: String
+    private let lock = NSLock()
+    private var verifiedLeaf: Data?
+
+    func publicCertificate() -> Data? { lock.withLock { verifiedLeaf } }
 
     init(host: String, pin: String) {
         self.host = host
@@ -167,6 +172,7 @@ private final class PinDelegate: NSObject, URLSessionTaskDelegate, @unchecked Se
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
+        lock.withLock { verifiedLeaf = SecCertificateCopyData(leaf) as Data }
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
@@ -284,6 +290,16 @@ final class Node: Sendable {
     }
 
     func status() async throws -> DeviceStatus { try await get("status") }
+
+    /// Only return the public leaf from a successful, pinned connection to this pairing.
+    func publicPeer(_ device: Device, purpose: LinkPurpose) async throws -> LinkIdentity {
+        guard try device.address.checkedURL() == base else { throw NodeError.identity }
+        let current = try await status()
+        guard purpose.supports(device, current),
+              let delegate = session.delegate as? PinDelegate, delegate.pin == device.address.pin,
+              let leaf = delegate.publicCertificate() else { throw NodeError.identity }
+        return try LinkIdentity(device, certificate: leaf)
+    }
 
     static func enroll(_ invite: Invitation, name: String) async throws -> (Device, String, DeviceStatus) {
         let registration: Enrollment = try await Node(invite.address).post("pair", ["code": invite.code, "name": name])

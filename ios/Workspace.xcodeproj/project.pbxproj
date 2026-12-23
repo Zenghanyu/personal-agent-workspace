@@ -25,6 +25,7 @@
 		28585A6C27B535560F6CB67B /* SearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0246A56402670D513F0031A3 /* SearchPage.swift */; };
 		289D42442DEF8C22CAC140EE /* VoiceDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD6A1EB9CB001C41F28ADD1 /* VoiceDraft.swift */; };
 		29820FEC9D9A41EC0CF2C4A6 /* DeviceCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5817570BB4AD2443A22F827 /* DeviceCopy.swift */; };
+		329A82ECE313F221D14EC0C6 /* PeerSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = EADC768D3C2A5F328EB7DFC6 /* PeerSetup.swift */; };
 		330F9A7658A66B314044AEE5 /* DiagnosticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12893B317B1BBF7A59460F4B /* DiagnosticsTests.swift */; };
 		33B7AF747D6AD9919BCB5228 /* NoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D515049B07007DE1CE726773 /* NoticeTests.swift */; };
 		3531D9DBD083498059264B9C /* Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8212F384AE55E01F3878B657 /* Diagnostics.swift */; };
@@ -219,6 +220,7 @@
 		DBDEF1995A7CC575BCD47301 /* DeliveryFromNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeliveryFromNotice.swift; sourceTree = "<group>"; };
 		E22B9B0AA3256B8CA1AA7B69 /* WorkspaceSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSearch.swift; sourceTree = "<group>"; };
 		EA8DA07CFFE5E6FB38CD62BC /* DesktopConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopConnection.swift; sourceTree = "<group>"; };
+		EADC768D3C2A5F328EB7DFC6 /* PeerSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeerSetup.swift; sourceTree = "<group>"; };
 		EB6B61505F0011D414C9F606 /* ExecutionRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionRulesTests.swift; sourceTree = "<group>"; };
 		EC1577926A883754F7BB96EF /* WorkspaceUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = WorkspaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EC6E89A52BAD2907598DFA67 /* ExecutionRulesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecutionRulesUITests.swift; sourceTree = "<group>"; };
@@ -334,6 +336,7 @@
 				165AB79E6993D390E51B8D61 /* NotificationPlan.swift */,
 				2C1FE55392337C7C198EC64F /* NotificationSettings.swift */,
 				7D38FF7BADECCBE0936BE32D /* PairDevice.swift */,
+				EADC768D3C2A5F328EB7DFC6 /* PeerSetup.swift */,
 				F8DD7AF29DFF9D82F0013CCF /* PhoneSpeech.swift */,
 				A752F0435E1DFD2E1A17023C /* PhotoExport.swift */,
 				1ED981C2D638DB287BC9E606 /* PlanDetails.swift */,
@@ -574,6 +577,7 @@
 				E0C775D08A64E5D1FC8B03BB /* NotificationPlan.swift in Sources */,
 				C779E2BB8C8A84C94BE1E2CF /* NotificationSettings.swift in Sources */,
 				0E8672CEFF27C22327D85309 /* PairDevice.swift in Sources */,
+				329A82ECE313F221D14EC0C6 /* PeerSetup.swift in Sources */,
 				7599CF4BC109A0785A4EDBBA /* PhoneSpeech.swift in Sources */,
 				9A03FAFB0C3295D733D243DA /* PhotoExport.swift in Sources */,
 				632B21F014EC725FEC9C2D17 /* PlanDetails.swift in Sources */,
@@ -707,7 +711,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;
@@ -762,7 +766,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "$(PAW_ENTITLEMENTS_$(WORKSPACE_PUSH))";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 29;
+				CURRENT_PROJECT_VERSION = 30;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Transport.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Workspace;

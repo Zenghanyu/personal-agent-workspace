@@ -626,6 +626,13 @@ struct DevicePage: View {
                     .textSelection(.enabled)
                 Button("核对原配对", systemImage: "checkmark.shield") { checkingIdentity = true }
                     .accessibilityIdentifier("inspectPairing")
+                if fleet.online[device.id]?.peerSetup == true {
+                    NavigationLink {
+                        PeerSetupPage(source: device)
+                    } label: {
+                        Label("设备互联", systemImage: "point.3.connected.trianglepath.dotted")
+                    }.accessibilityIdentifier("peerSetup")
+                }
                 DeviceReconnect(device: device)
             }
             if let status = fleet.online[device.id] {

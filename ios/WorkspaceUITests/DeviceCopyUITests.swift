@@ -2,6 +2,46 @@ import XCTest
 
 #if targetEnvironment(simulator)
 final class DeviceCopyUITests: XCTestCase {
+    @MainActor func testSubmitPeerPurposesSeparately() throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Link Setup QA" else {
+            throw XCTSkip("Dedicated desktop inbox simulator required")
+        }
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        func openSetup() {
+            app.launch()
+            let tab = app.tabBars.buttons["设备"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 10))
+            tab.tap()
+            let computer = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QA Computer")).firstMatch
+            XCTAssertTrue(computer.waitForExistence(timeout: 12))
+            computer.tap()
+            let open = app.buttons["peerSetup"].firstMatch
+            XCTAssertTrue(open.waitForExistence(timeout: 8))
+            open.tap()
+        }
+        openSetup()
+        let pending = app.descendants(matching: .any).matching(identifier: "peerSetupPending").firstMatch
+        let complete = app.descendants(matching: .any).matching(identifier: "peerSetupComplete").firstMatch
+        for title in ["文件暂存", "协作调度"] {
+            let offer = app.buttons["sendPeerIdentity"].firstMatch
+            XCTAssertTrue(offer.waitForExistence(timeout: 22))
+            XCTAssertTrue(app.staticTexts["QA Server"].exists)
+            offer.tap()
+            XCTAssertTrue(pending.waitForExistence(timeout: 8))
+            XCTAssertTrue(pending.label.contains(title))
+            if title == "文件暂存" {
+                app.terminate()
+                openSetup()
+                XCTAssertTrue(pending.waitForExistence(timeout: 8))
+                XCTAssertTrue(pending.label.contains(title))
+                XCTAssertFalse(offer.exists)
+            }
+            XCTAssertTrue(complete.waitForExistence(timeout: 30))
+            XCTAssertTrue(complete.label.contains(title))
+        }
+    }
+
     @MainActor func testCacheThenRetrieveWithOriginOffline() throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Cache QA" else {
             throw XCTSkip("Dedicated loopback cache node pair required")

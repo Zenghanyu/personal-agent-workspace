@@ -21,13 +21,13 @@ from device.identity import certificate
 from device.uploads import MAX_PART
 
 
-def caches(sim):
+def caches(sim, name="Workspace Cache QA"):
     inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "-j"]))
     if not any(
-        item["udid"] == sim and item["name"] == "Workspace Cache QA" and item["state"] == "Booted"
+        item["udid"] == sim and item["name"] == name and item["state"] == "Booted"
         for devices in inventory["devices"].values() for item in devices
     ):
-        raise ValueError("Boot a dedicated Workspace Cache QA simulator first")
+        raise ValueError(f"Boot a dedicated {name} simulator first")
     path = subprocess.check_output(
         ["xcrun", "simctl", "get_app_container", sim, "app.personalagent.workspace", "data"], text=True
     )
@@ -66,9 +66,9 @@ class Node:
             await task
 
 
-def invite(folder, name, node, state, grants):
+def invite(folder, name, config, state, grants):
     with (folder / name).open("x") as out:
-        json.dump(state.store.invite(node.config, grants, ttl=240), out)
+        json.dump(state.store.invite(config, grants, ttl=240), out)
 
 
 async def exercise(root, folder):
@@ -95,8 +95,8 @@ async def roundtrip(source, target, folder, sent, content):
     async with target.running() as host:
         async with source.running() as origin:
             origin.forwarding.peers.trust(CachePeer.describe(target.home, target.config))
-            invite(folder, "CacheOrigin.json", source, origin, ["files"])
-            invite(folder, "CacheTarget.json", target, host, ["files", "upload"])
+            invite(folder, "CacheOrigin.json", source.config, origin, ["files"])
+            invite(folder, "CacheTarget.json", target.config, host, ["files", "upload"])
             print("Ready for DeviceCopyTests and DeviceCopyUITests", flush=True)
             while True:
                 await asyncio.sleep(0.05)

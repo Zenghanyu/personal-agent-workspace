@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import Workspace
 
 final class DeviceCopyTests: XCTestCase {
@@ -6,6 +7,43 @@ final class DeviceCopyTests: XCTestCase {
     private let key = String(repeating: "a", count: 64)
     private let checksum = String(repeating: "b", count: 64)
     private let slot = String(repeating: "c", count: 64)
+
+    func testPublicPeerExportOmitsAllPairingSecrets() throws {
+        let der = Data(repeating: 77, count: 225)
+        let pin = SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+        let address = NodeAddress(endpoint: "https://127.0.0.1:17478", pin: pin)
+        let host = Device(id: id, name: "Private Name", role: "host", platform: "Linux",
+                          client: String(key.prefix(24)), address: address, grants: ["files", "upload"])
+        let publicData = try JSONEncoder().encode(LinkIdentity(host, certificate: der))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: publicData) as? [String: Any])
+        XCTAssertEqual(Set(payload.keys), ["id", "address", "port", "certificate"])
+        XCTAssertEqual(payload["address"] as? String, "127.0.0.1")
+        XCTAssertFalse(String(decoding: publicData, as: UTF8.self).contains(host.client))
+        XCTAssertThrowsError(try LinkIdentity(host, certificate: Data(repeating: 71, count: 225)))
+        XCTAssertThrowsError(try LinkWindow(nonce: String(key.prefix(32)), purpose: .cache,
+                                            seconds: 121, submitted: false).checked())
+    }
+
+    func testPendingLinkRequiresSameDeviceCertificateAndEndpointAfterReopening() throws {
+        func server(_ name: String, _ pin: String, _ port: Int) -> Device {
+            let address = NodeAddress(endpoint: "https://127.0.0.1:\(port)", pin: pin)
+            return Device(id: name, name: "Server", role: "host", platform: "Linux",
+                          client: String(key.prefix(24)), address: address, grants: ["chat"])
+        }
+        let host = server(id, checksum, 17478)
+        var request = LinkWindow(nonce: String(key.prefix(32)), purpose: .coordinator,
+                                 seconds: 120, submitted: true)
+        XCTAssertThrowsError(try request.checked())
+        request.marker = host.cacheMarker
+        XCTAssertThrowsError(try request.checked())
+        request.endpoint = host.address.endpoint
+        XCTAssertTrue(try request.checked().matches(host))
+        XCTAssertFalse(request.matches(server(id, checksum, 17479)))
+        XCTAssertFalse(request.matches(server(id, slot, 17478)))
+        XCTAssertFalse(request.matches(server(UUID().uuidString.lowercased(), checksum, 17478)))
+        XCTAssertThrowsError(try LinkWindow(nonce: request.nonce, purpose: .cache, seconds: 0,
+                                            submitted: false).checked())
+    }
 
     func testAutomaticRecoveryRetainsLegacySendingAndChecksDeadline() throws {
         func read(_ body: String) throws -> SendingState {
@@ -49,6 +87,35 @@ final class DeviceCopyTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    @MainActor func testPrepareLinkDevices() async throws {
+        guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Link Setup QA" else {
+            throw XCTSkip("Dedicated desktop inbox simulator required")
+        }
+        let fleet = Fleet()
+        for (name, filename, grants) in [
+            ("QA Computer", "LinkOrigin.json", ["files", "resume", "sessions"]),
+            ("QA Server", "LinkTarget.json", ["chat", "files", "upload"])
+        ] {
+            if !fleet.devices.contains(where: { $0.name == name }) {
+                let invite = try disposableInvite(filename)
+                guard invite.name == name, invite.grants == grants,
+                      try invite.address.checkedURL().host == "127.0.0.1" else { throw NodeError.invite }
+                try await fleet.pair(invite)
+            }
+        }
+        guard fleet.devices.count == 2,
+              fleet.devices.allSatisfy({ (try? $0.address.checkedURL().host) == "127.0.0.1" })
+        else { throw NodeError.identity }
+        await fleet.refresh()
+        let source = try XCTUnwrap(fleet.devices.first { $0.role == "primary" })
+        let target = try XCTUnwrap(fleet.devices.first { $0.role == "host" })
+        let fresh = try await Node(target).publicPeer(target, purpose: .cache)
+        XCTAssertTrue(fresh.certificate.hasPrefix("-----BEGIN CERTIFICATE-----\n"))
+        XCTAssertEqual(fleet.online[source.id]?.peerSetup, true)
+        XCTAssertEqual(fleet.online[source.id]?.cacheTargets, [])
+        XCTAssertEqual(fleet.online[source.id]?.planTargets, [])
+    }
+
     @MainActor func testPrepareCacheDevices() async throws {
         guard ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] == "Workspace Cache QA" else {
             throw XCTSkip("Only prepare the dedicated cache simulator")

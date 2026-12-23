@@ -67,6 +67,20 @@ final class FieldTests: XCTestCase {
         _ = try await verifiedHost()
     }
 
+    /// Verify the host can supply both public identities without sending them to a computer.
+    func testPairedHostLinkIdentity() async throws {
+        _ = try ticket("LinkIdentity")
+        let host = try await existing("host", ["chat", "files", "upload"])
+        let address = try host.address.checkedURL()
+        for purpose in LinkPurpose.allCases {
+            let peer = try await Node(host).publicPeer(host, purpose: purpose)
+            guard peer.id == host.id, peer.address == address.host, peer.port == address.port,
+                  peer.certificate.hasPrefix("-----BEGIN CERTIFICATE-----\n"),
+                  peer.certificate.hasSuffix("\n-----END CERTIFICATE-----\n")
+            else { throw NodeError.identity }
+        }
+    }
+
     // Only disposable nodes may participate. The second process reconstructs
     // the temporary fleet from its own defaults and the two test keychain items.
     private func privateFleet(_ nonce: String) throws -> (Fleet, UserDefaults) {
